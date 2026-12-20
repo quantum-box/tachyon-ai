@@ -184,6 +184,7 @@ enum BotChange {
 struct BotAPI {
     let session: URLSession
     var console: BotConsole? = nil
+    var macScope: BotMacScope? = nil
     let request: (String, String, [String: String], [String: Any]?) async throws -> URLRequest
 
     private static let root = "v1/ai/bots"
@@ -290,6 +291,32 @@ struct BotAPI {
         case .cancelFollowUp(let followUp):
             return try Self.decode(await call("DELETE", [id, "follow-ups", followUp]))
         }
+    }
+
+    func macRequests(_ id: String) async throws -> [BotMacTarget] {
+        let inbox: BotMacInbox = try Self.decode(await macData(id, body: nil))
+        return inbox.destinations
+    }
+
+    func manageMac(_ id: String, _ action: BotMacAction) async throws -> BotMacTarget? {
+        let receipt: BotMacReceipt = try Self.decode(await macData(id, body: action.fields))
+        return receipt.destination
+    }
+
+    private func macData(_ id: String, body: [String: Any]?) async throws -> Data {
+        var req = try await request(body == nil ? "GET" : "POST", Self.path([id, "mac-requests"]), [:], body)
+        if body?["device_key"] != nil {
+            guard let scope = macScope, req.url?.scheme == "https", req.url?.host == scope.endpoint.host,
+                  req.url?.port == nil, req.url?.user == nil, req.url?.password == nil else {
+                throw TachyonAPI.APIError.badResponse
+            }
+        }
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.setValue("no-store", forHTTPHeaderField: "Cache-Control")
+        let (data, response) = try await session.data(for: req, delegate: BotMacRedirectGuard())
+        try Task.checkCancellation()
+        try TachyonAPI.check(response, data)
+        return data
     }
 
     func friends(_ id: String, selected: String?) async throws -> BotFriendInbox {

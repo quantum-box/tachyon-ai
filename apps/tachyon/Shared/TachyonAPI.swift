@@ -453,12 +453,20 @@ final class TachyonAPI {
     func botAPI() -> BotAPI {
         let context = auth.contextID
         let tenant = auth.tenantID
-        let console = BotConsole(endpoint: Settings.load().apiURL, tenant: tenant)
-        return BotAPI(session: session, console: console) { [self] method, path, query, body in
+        let settings = Settings.load()
+        let console = BotConsole(endpoint: settings.apiURL, tenant: tenant)
+        let scope = BotMacScope(endpoint: settings.apiURL, tenant: tenant,
+                                accessToken: settings.apiKey == nil ? auth.credentials?.accessToken : nil)
+        return BotAPI(session: session, console: console, macScope: scope) { [self] method, path, query, body in
             guard auth.contextID == context else { throw CancellationError() }
             let config = try await auth.config()
             try Task.checkCancellation()
             guard auth.contextID == context, config.operatorID == tenant else { throw CancellationError() }
+            if path.hasSuffix("/mac-requests"), let scope {
+                guard BotMacScope(endpoint: config.apiURL, tenant: config.operatorID, accessToken: config.bearerToken) == scope else {
+                    throw CancellationError()
+                }
+            }
             return try makeRequest(config, method, path, query: query, body: body)
         }
     }

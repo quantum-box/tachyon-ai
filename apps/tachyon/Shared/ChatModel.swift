@@ -598,6 +598,9 @@ final class ChatModel: ObservableObject {
 
     /// The new account must not inherit draft text, files or a still-loading history.
     func resetForAccountChange() {
+        #if os(macOS) && SWIFT_PACKAGE
+        bots.macHost?.stop()
+        #endif
         bots.close()
         bots = BotLibrary(api: api.botAPI())
         resetConversation()

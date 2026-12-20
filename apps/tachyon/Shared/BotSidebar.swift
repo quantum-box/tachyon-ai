@@ -205,13 +205,13 @@ private struct BotEditor: View {
                 Button("共有して保存") { submit() }
                 Button("キャンセル", role: .cancel) {}
             } message: {
-                Text("個人 Bot の友達登録と自動回答の許可はすべて解除されます。再び非公開にしても復活しません。")
+                Text("友達登録、自動回答の許可、Mac の登録と待機中の依頼は解除されます。再び非公開にしても復活しません。")
             }
             .confirmationDialog("「\(bot?.name ?? "")」を削除しますか？", isPresented: $deleting, titleVisibility: .visible) {
                 Button("削除", role: .destructive) { submit(deleting: true) }
                 Button("キャンセル", role: .cancel) {}
             } message: {
-                Text("この Bot は使えなくなり、自動実行も止まります。共有している場合はほかの人も使えなくなります。")
+                Text("この Bot は使えなくなり、自動実行も止まります。友達と Mac の登録、待機中の依頼も解除されます。共有している場合はほかの人も使えなくなります。")
             }
         }
         #if os(macOS)

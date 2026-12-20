@@ -398,6 +398,41 @@ final class BotTests: XCTestCase {
         XCTAssertTrue(fixture.calls.isEmpty)
     }
 
+    func testMacRequestsUseOnlyTheExplicitBriefAndCurrentRequestIdentifier() async throws {
+        let fixture = Fixture()
+        let api = fixture.makeAPI()
+        let idle = #"{"id":"m_1","label":"Work","state":"idle","updated_at":"now"}"#
+        let queued = #"{"id":"m_1","label":"Work","state":"queued","request_id":"q_1","file_name":"src/a.js","instruction":"Add sum","updated_at":"now"}"#
+        fixture.onCall = { call in
+            XCTAssertEqual(call.path, "v1/ai/bots/b_1/mac-requests")
+            XCTAssertTrue(call.query.isEmpty)
+            if call.method == "GET" { return (200, #"{"destinations":[\#(idle)]}"#) }
+            XCTAssertEqual(call.method, "POST")
+            return (200, #"{"destination":\#(queued)}"#)
+        }
+        let list = try await api.macRequests("b_1")
+        let mac = try XCTUnwrap(list.first)
+        let brief = BotMacBrief(file: "src/a.js", instruction: "  Add sum \n")
+        let receipt = try await api.manageMac("b_1", .submit(mac, brief))
+        let sent = try XCTUnwrap(fixture.calls.last)
+        XCTAssertEqual(Set(sent.body.keys), ["action", "destination_id", "file_name", "instruction", "previous_id"])
+        XCTAssertTrue(sent.body["previous_id"] is NSNull)
+        XCTAssertEqual(sent.body["instruction"] as? String, "Add sum")
+        XCTAssertEqual(receipt?.state, .queued)
+        XCTAssertEqual(receipt?.requestId, "q_1")
+        let next = BotMacAction.submit(try XCTUnwrap(receipt), brief)
+        XCTAssertEqual(next.fields["previous_id"] as? String, "q_1")
+        _ = try await api.manageMac("b_1", .cancel("m_1", "q_1"))
+        XCTAssertEqual(fixture.calls.last?.body as? [String: String],
+                       ["action": "cancel", "destination_id": "m_1", "request_id": "q_1"])
+        #if os(macOS) && SWIFT_PACKAGE
+        do {
+            _ = try await api.manageMac("b_1", .poll("m_1", key: "synthetic"))
+            XCTFail("Device key accepted without an authenticated first-party origin")
+        } catch TachyonAPI.APIError.badResponse {}
+        #endif
+    }
+
     func testFriendsNeverUseTheChatOrExposeAnUnreleasedAnswer() async throws {
         let fixture = Fixture()
         let (library, chat) = try await fixture.open()
