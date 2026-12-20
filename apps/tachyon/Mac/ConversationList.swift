@@ -13,7 +13,7 @@ struct ConversationList: View {
     @State private var deletingProject: Project?
 
     var body: some View {
-        ConversationHistory(model: model, projects: model.projects, open: model.open, resume: resume) { project in
+        ConversationHistory(model: model, projects: model.projects, open: model.select, resume: resume) { project in
             projectHeader(project)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {

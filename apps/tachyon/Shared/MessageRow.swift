@@ -84,54 +84,7 @@ struct MessageRow: View {
                     .accessibilityAddTraits(.isHeader)
             }
 
-            if !message.text.isEmpty {
-                MarkdownView(message.text)
-                    .equatable()
-                    .lineSpacing(4)
-            }
-
-            if let failure = message.failure {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label {
-                        Text(failure).textSelection(.enabled)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                    }
-                    if let onRestore {
-                        Button(action: onRestore) {
-                            Label("入力欄に戻す", systemImage: "arrow.uturn.backward")
-                                .frame(minHeight: ChatLayout.target - 12)
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityHint("前のメッセージを編集できます。自動では送信しません。")
-                    }
-                }
-                .padding(12)
-                .background(.orange.opacity(0.10), in: .rect(cornerRadius: 12))
-            }
-
-            if message.stopped {
-                Label("生成を停止しました", systemImage: "stop.circle")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-
-            if let onOption, message.failure == nil, !message.options.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(message.options.indices, id: \.self) { index in
-                        Button {
-                            onOption(message.options[index])
-                        } label: {
-                            Text(message.options[index])
-                                .multilineTextAlignment(.leading)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(minHeight: ChatLayout.target - 14)
-                        }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.roundedRectangle(radius: 16))
-                    }
-                }
-            }
+            assistantContent
 
             if !isStreaming && !message.text.isEmpty {
                 HStack(spacing: 18) {
@@ -152,5 +105,57 @@ struct MessageRow: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Both transcripts use the same Markdown, recovery and option controls.
+    @ViewBuilder var assistantContent: some View {
+        if !message.text.isEmpty {
+            MarkdownView(message.text)
+                .equatable()
+                .lineSpacing(4)
+        }
+
+        if let failure = message.failure {
+            VStack(alignment: .leading, spacing: 8) {
+                Label {
+                    Text(failure).textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
+                if let onRestore {
+                    Button(action: onRestore) {
+                        Label("入力欄に戻す", systemImage: "arrow.uturn.backward")
+                            .frame(minHeight: ChatLayout.target - 12)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("前のメッセージを編集できます。自動では送信しません。")
+                }
+            }
+            .padding(12)
+            .background(.orange.opacity(0.10), in: .rect(cornerRadius: 12))
+        }
+
+        if message.stopped {
+            Label("生成を停止しました", systemImage: "stop.circle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
+
+        if let onOption, message.failure == nil, !message.options.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(message.options.indices, id: \.self) { index in
+                    Button {
+                        onOption(message.options[index])
+                    } label: {
+                        Text(message.options[index])
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(minHeight: ChatLayout.target - 14)
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.roundedRectangle(radius: 16))
+                }
+            }
+        }
     }
 }

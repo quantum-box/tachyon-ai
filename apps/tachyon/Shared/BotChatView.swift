@@ -1,0 +1,349 @@
+import SwiftUI
+
+struct BotChatView: View {
+    @Bindable var chat: BotChat
+    let library: BotLibrary
+    @Environment(\.appearsActive) private var active
+    @FocusState private var focused: Bool
+    @State private var showingSchedule = false
+    @State private var showingMemories = false
+    @State private var showingFriends = false
+    @State private var atBottom = true
+
+    private var visible: Bool {
+        active && !showingSchedule && !showingMemories && !showingFriends && library.sheet == nil
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            transcript
+                .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+        }
+        .navigationTitle(chat.bot.name)
+        .sheet(isPresented: $showingSchedule) { BotActivityView(chat: chat) }
+        .sheet(isPresented: $showingMemories) { BotMemoriesView(chat: chat) }
+        .sheet(isPresented: $showingFriends) {
+            if chat.bot.canHaveFriends { BotFriendsView(inbox: chat.friends, name: chat.bot.name) }
+        }
+        .onChange(of: chat.bot.canHaveFriends) { if !chat.bot.canHaveFriends { showingFriends = false } }
+        .task(id: active && chat.bot.canHaveFriends && !showingFriends) {
+            guard active, chat.bot.canHaveFriends, !showingFriends else { return }
+            while !Task.isCancelled && !chat.friends.unavailable {
+                await chat.friends.refresh()
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            }
+        }
+        .task(id: active) {
+            guard active || !chat.loaded else { return }
+            repeat {
+                await chat.refresh()
+                guard active else { return }
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+            } while !Task.isCancelled
+        }
+        .task(id: active && chat.answering && !chat.sending) {
+            while active && chat.answering && !chat.sending && !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                await chat.refresh()
+            }
+        }
+        .onChange(of: library.unread.contains(chat.bot.id)) {
+            if active && library.unread.contains(chat.bot.id) { Task { await chat.refresh() } }
+        }
+        .task(id: visible && atBottom ? chat.lastUnread : nil) {
+            if visible, atBottom, let notice = chat.lastUnread {
+                await chat.markRead(through: notice)
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Button { showingSchedule = true } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: chat.triggers?.paused == true ? "pause.circle" : "calendar.badge.clock")
+                        .foregroundStyle(.tint)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(chat.triggers?.summary ?? "予定と自動実行")
+                            .zoomedFont(.callout, weight: .medium)
+                        if let check = chat.triggers?.lastCheckedAt {
+                            Text("前回の確認 \(BotClock.display(check))")
+                                .zoomedFont(.caption).foregroundStyle(.secondary)
+                        } else if chat.triggerError != nil {
+                            Text("設定を読み直す").zoomedFont(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .lineLimit(1)
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("予定と自動実行")
+            .help("予定、Gmail、外部接続と Marketplace、一時停止を管理")
+            Spacer(minLength: 0)
+            if chat.bot.canHaveFriends {
+                Button { showingFriends = true } label: {
+                    Label("Bot の友達", systemImage: chat.friends.waiting > 0 ? "person.2.badge.plus" : "person.2")
+                        .foregroundStyle(chat.friends.waiting > 0 ? Color.accentColor : .primary)
+                }
+                .accessibilityValue("未対応 \(chat.friends.waiting)件")
+                .help(chat.friends.waiting > 0 ? "Bot の友達・未対応 \(chat.friends.waiting)件" : "Bot の友達")
+            }
+            Button { showingMemories = true } label: {
+                Label("覚えていること", systemImage: "book.closed")
+            }
+            .help("覚えていること")
+            Button { library.sheet = .edit(chat.bot) } label: {
+                Label("Bot の設定", systemImage: "slider.horizontal.3")
+            }
+            .help("Bot の設定")
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.glass)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if !chat.loaded {
+                        if !chat.needsRefresh {
+                            ProgressView("会話を読み込み中…").frame(maxWidth: .infinity).padding(.top, 50)
+                        }
+                    } else if chat.log.lines.isEmpty {
+                        welcome
+                    }
+                    if chat.before != nil {
+                        Button(chat.loadingEarlier ? "読み込み中…" : "以前の会話を読む") {
+                            let anchor = chat.earlier.first?.id ?? chat.log.lines.first?.id
+                            Task {
+                                await chat.readEarlier()
+                                if let anchor { proxy.scrollTo(anchor, anchor: .top) }
+                            }
+                        }
+                        .buttonStyle(.glass)
+                        .disabled(chat.loadingEarlier)
+                        .frame(maxWidth: .infinity)
+                    }
+                    rows(chat.earlier, history: true)
+                    rows(chat.log.lines, history: false)
+                    if chat.sending || chat.answering {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("返答中です。画面を閉じても続きます。").zoomedFont(.callout)
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                    Color.clear.frame(height: 2).id("bot-bottom")
+                        .onScrollVisibilityChange(threshold: 0.1) { shown in atBottom = shown }
+                }
+                .frame(maxWidth: 780)
+                .padding(16)
+                .frame(maxWidth: .infinity)
+            }
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.top, for: .alignment)
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: chat.log.lines.last?.message.text) {
+                if atBottom || chat.sending || chat.answering {
+                    proxy.scrollTo("bot-bottom", anchor: .bottom)
+                }
+            }
+            .onChange(of: chat.loaded) {
+                if chat.loaded { proxy.scrollTo("bot-bottom", anchor: .bottom) }
+            }
+            .overlay(alignment: .bottom) {
+                if !atBottom && chat.loaded {
+                    Button {
+                        withAnimation { proxy.scrollTo("bot-bottom", anchor: .bottom) }
+                    } label: {
+                        Label(chat.lastUnread == nil ? "最新へ" : "新しいお知らせ", systemImage: "arrow.down")
+                    }
+                    .buttonStyle(.glass)
+                    .padding(.bottom, 8)
+                }
+            }
+        }
+    }
+
+    private func rows(_ lines: [BotLine], history: Bool) -> some View {
+        ForEach(lines.enumerated(), id: \.element.id) { index, line in
+            let latest = !history && index == lines.count - 1
+            let previous = index > 0 ? lines[index - 1] : (history ? nil : chat.earlier.last)
+            let row = MessageRow(message: line.message, isStreaming: latest && chat.sending,
+                                 onOption: latest && chat.canWrite ? { chat.send($0) } : nil)
+            if line.message.role == .user {
+                row
+            } else if !line.message.text.isEmpty || line.message.failure != nil || !line.message.options.isEmpty {
+                let grouped = line.continuesReply(after: previous)
+                VStack(alignment: .leading, spacing: 5) {
+                    BotReplyBubble(row: row, notice: line.notice != nil, grouped: grouped)
+                    if let notice = line.notice, notice.rateable {
+                        HStack(spacing: 12) {
+                            rating(notice, value: "good", icon: "hand.thumbsup", label: "役に立った")
+                            rating(notice, value: "bad", icon: "hand.thumbsdown", label: "知らせなくてよかった")
+                        }
+                        .disabled(chat.rating != nil)
+                        .padding(.leading, 42)
+                    }
+                }
+                .padding(.top, grouped ? -7 : 0)
+            }
+        }
+    }
+
+    private func rating(_ notice: BotNotice, value: String, icon: String, label: String) -> some View {
+        let chosen = notice.rating == value
+        return Button {
+            Task { await chat.rate(notice, value) }
+        } label: {
+            Image(systemName: icon + (chosen ? ".fill" : ""))
+                .foregroundStyle(chosen ? Color.accentColor : Color.secondary)
+                .frame(minWidth: 24, minHeight: 24)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .help(label)
+    }
+
+    private var welcome: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "bubble.left.and.text.bubble.right")
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(.tint)
+                .frame(width: 76, height: 76)
+                .glassEffect(.regular, in: .circle)
+            Text(chat.bot.name).zoomedFont(.title2, weight: .semibold)
+            Text(chat.bot.description.isEmpty ? "この会話はあなただけが読めます。" : chat.bot.description)
+                .foregroundStyle(.secondary).multilineTextAlignment(.center)
+            ForEach(["今日やることを一緒に整理して", "返事は要点を3つまでにして。覚えておいて",
+                     "10分後に一度だけ、休憩しようと教えて"], id: \.self) { prompt in
+                Button(prompt) {
+                    chat.draft = prompt
+                    focused = true
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+            }
+        }
+        .padding(.vertical, 26)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let error = chat.error {
+                HStack {
+                    Text(error).zoomedFont(.callout).foregroundStyle(.red)
+                    Spacer(minLength: 4)
+                    Button(chat.needsRefresh ? "読み直す" : "閉じる") {
+                        if chat.needsRefresh { Task { await chat.refresh() } }
+                        else { chat.error = nil }
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+            if chat.tooLong {
+                Text("メッセージは64 KiB 以内にしてください。").foregroundStyle(.red)
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                TextField("\(chat.bot.name) にメッセージ", text: $chat.draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .zoomedFont(.body)
+                    .lineLimit(1...8)
+                    .focused($focused)
+                    .onSubmit { chat.send() }
+                    .padding(.leading, 6)
+                    .padding(.vertical, 8)
+                Button { chat.send() } label: {
+                    Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white).frame(width: 34, height: 34)
+                        .background(Circle().fill(chat.canSend ? Color.accentColor : Color.secondary.opacity(0.5)))
+                }
+                .buttonStyle(.plain)
+                .disabled(!chat.canSend)
+                .accessibilityLabel("送信")
+                .help("送信")
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+        .padding(11)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 25))
+        .frame(maxWidth: 800)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+}
+
+private struct BotReplyBubble: View {
+    let row: MessageRow
+    let notice: Bool
+    let grouped: Bool
+    @Environment(\.colorScheme) private var scheme
+    #if os(macOS)
+    @State private var hovering = false
+    @FocusState private var copyFocused: Bool
+    #endif
+
+    var body: some View {
+        let bubble = UnevenRoundedRectangle(
+            topLeadingRadius: grouped ? 18 : 6, bottomLeadingRadius: 18,
+            bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous
+        )
+        let text = row.message.text
+        HStack(alignment: .top, spacing: 9) {
+            ChatMark(size: 24)
+                .opacity(grouped ? 0 : 1)
+                .padding(.top, 7)
+            VStack(alignment: .leading, spacing: 8) {
+                if notice {
+                    Label("お知らせ", systemImage: "bell.fill")
+                        .zoomedFont(.caption, weight: .semibold)
+                        .foregroundStyle(scheme == .dark ? Color.cyan : ChatLayout.blue)
+                }
+                row.assistantContent
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 11)
+            .background(notice ? ChatLayout.blue.opacity(scheme == .dark ? 0.23 : 0.07) : .clear, in: bubble)
+            .background(.white.opacity(scheme == .dark ? 0.09 : 0.94), in: bubble)
+            .overlay {
+                bubble.strokeBorder(notice ? Color.accentColor.opacity(0.40) : Color.primary.opacity(0.10))
+                    .allowsHitTesting(false)
+            }
+            .contextMenu {
+                if !text.isEmpty {
+                    Button { CopyTextButton.copy(text) } label: {
+                        Label("返答をコピー", systemImage: "doc.on.doc")
+                    }
+                }
+            }
+            #if os(macOS)
+            if !row.isStreaming && !text.isEmpty {
+                CopyTextButton(text: text)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .focused($copyFocused)
+                    .opacity(hovering || copyFocused ? 1 : 0)
+                    .padding(.top, 3)
+            }
+            #endif
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Tachyon AI")
+        .frame(maxWidth: 675, alignment: .leading)
+        #if os(macOS)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        #else
+        .padding(.trailing, 12)
+        #endif
+    }
+}

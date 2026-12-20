@@ -48,6 +48,8 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
     }
 
     private(set) var credentials: Credentials?
+    /// Invalidates outstanding operations even for a switch away and back to the same tenant.
+    private(set) var contextID = UUID()
     private var webSession: ASWebAuthenticationSession?
     private var windowClosedByUser = false
     private var refreshTask: Task<Credentials, Error>?
@@ -88,13 +90,18 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
         }
         if let refreshTask { return try await refreshTask.value }
 
-        let task = Task { try await self.refresh(current, settings) }
+        let context = contextID
+        let task = Task {
+            try Task.checkCancellation()
+            return try await self.refresh(current, settings, context: context)
+        }
         refreshTask = task
-        defer { refreshTask = nil }
+        defer { if context == contextID { refreshTask = nil } }
         return try await task.value
     }
 
-    private func refresh(_ current: Credentials, _ settings: Settings) async throws -> Credentials {
+    private func refresh(_ current: Credentials, _ settings: Settings, context: UUID) async throws -> Credentials {
+        guard context == contextID else { throw CancellationError() }
         guard let refreshToken = current.refreshToken else {
             logout()
             throw AuthError.notLoggedIn
@@ -104,6 +111,7 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
                 "grant_type": "refresh_token",
                 "refresh_token": refreshToken,
             ])
+            guard context == contextID else { throw CancellationError() }
             var updated = current
             updated.accessToken = tokens.access_token
             // Cognito does not return a new refresh token on refresh.
@@ -112,6 +120,7 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
             store(updated)
             return updated
         } catch AuthError.server {
+            guard context == contextID else { throw CancellationError() }
             // The refresh token itself was rejected: a new login is the only way forward.
             logout()
             throw AuthError.notLoggedIn
@@ -171,6 +180,7 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
         ])
         // Until the user picks one, the first tenant they belong to (same default as the CLI).
         let operatorID = try? await tenants(settings, accessToken: tokens.access_token).first?.id
+        changeContext()
         store(Credentials(
             accessToken: tokens.access_token,
             refreshToken: tokens.refresh_token,
@@ -179,6 +189,7 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
     }
 
     func logout() {
+        changeContext()
         credentials = nil
         try? FileManager.default.removeItem(at: Self.storeURL)
     }
@@ -261,8 +272,15 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
 
     func selectTenant(_ id: String) {
         guard var current = credentials, current.operatorID != id else { return }
+        changeContext()
         current.operatorID = id
         store(current)
+    }
+
+    private func changeContext() {
+        contextID = UUID()
+        refreshTask?.cancel()
+        refreshTask = nil
     }
 
     private func tenants(_ settings: Settings, accessToken: String) async throws -> [Tenant] {

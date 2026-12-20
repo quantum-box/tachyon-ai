@@ -14,6 +14,8 @@ struct Config {
 /// Endpoints and optional overrides from
 /// `~/Library/Application Support/TachyonAI/config.json`.
 struct Settings {
+    /// An opt-in developer build may run alongside the regular dictation app.
+    static let chatOnly = Bundle.main.object(forInfoDictionaryKey: "TachyonChatOnly") as? Bool == true
     var apiURL = URL(string: "https://api.n1.tachy.one")!
     var realtimeURL = URL(string: "wss://api.openai.com/v1/realtime")!
     var cognitoDomain = URL(string: "https://auth-pool.n1.tachy.one")!

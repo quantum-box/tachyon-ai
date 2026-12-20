@@ -1,0 +1,187 @@
+import Foundation
+import Observation
+
+/// The two kinds of conversation have distinct endpoints and must never be
+/// opened through each other's history, delete or submit operations.
+enum ConversationSelection: Hashable {
+    case agent(String)
+    case bot(String)
+}
+
+enum BotSheet: Identifiable {
+    case create
+    case edit(BotInfo)
+    var id: String {
+        switch self {
+        case .create: return "new"
+        case .edit(let bot): return bot.id
+        }
+    }
+}
+
+@MainActor
+@Observable
+final class BotLibrary {
+    let api: BotAPI
+    private(set) var items: [BotInfo] = []
+    private(set) var unread: Set<String> = []
+    private(set) var loaded = false
+    private(set) var error: String?
+    private(set) var chat: BotChat?
+    var sheet: BotSheet?
+    private var drafts: [String: String] = [:]
+    private var revision = 0
+
+    init(api: BotAPI) {
+        self.api = api
+    }
+
+    /// A late list must not undo a creation, deletion, or read receipt.
+    func refresh() async {
+        revision += 1
+        let current = revision
+        do {
+            let list = try await api.list()
+            guard current == revision else { return }
+            error = nil
+            items = list.bots
+            unread = Set(list.unread ?? [])
+            drafts = drafts.filter { entry in items.contains { $0.id == entry.key } }
+            if let chat {
+                if let updated = items.first(where: { $0.id == chat.bot.id }) {
+                    chat.bot = updated
+                } else {
+                    close()
+                    drafts[chat.bot.id] = nil
+                    error = "この Bot は削除されたか、共有が終了しました。"
+                }
+            }
+        } catch {
+            guard current == revision, !Task.isCancelled else { return }
+            self.error = Self.message(error)
+        }
+        loaded = true
+    }
+
+    func open(_ id: String) {
+        guard id != chat?.bot.id, let bot = items.first(where: { $0.id == id }) else { return }
+        close()
+        chat = BotChat(bot: bot, library: self, draft: drafts.removeValue(forKey: id) ?? "")
+    }
+
+    func close() {
+        guard let chat else { return }
+        if !chat.draft.isEmpty { drafts[chat.bot.id] = chat.draft }
+        chat.leave()
+        self.chat = nil
+    }
+
+    func save(_ draft: BotDraft, editing id: String?) async throws {
+        let saved = try await api.save(draft, editing: id)
+        revision += 1
+        items.removeAll { $0.id == saved.id }
+        items.insert(saved, at: 0)
+        loaded = true
+        error = nil
+        sheet = nil
+        if chat?.bot.id == saved.id { chat?.bot = saved }
+        if id == nil { open(saved.id) }
+    }
+
+    func delete(_ id: String) async throws {
+        try await api.delete(id)
+        revision += 1
+        if chat?.bot.id == id { close() }
+        items.removeAll { $0.id == id }
+        unread.remove(id)
+        drafts[id] = nil
+        sheet = nil
+    }
+
+    func didRead(_ id: String) {
+        revision += 1
+        unread.remove(id)
+    }
+
+    func didTalk(_ id: String) {
+        guard let index = items.firstIndex(where: { $0.id == id }), index > 0 else { return }
+        revision += 1
+        let bot = items.remove(at: index)
+        items.insert(bot, at: 0)
+    }
+
+    static func message(_ error: Error) -> String {
+        if case TachyonAPI.APIError.http(let code, _, _) = error {
+            switch code {
+            case 401: return "ログインし直してください。"
+            case 402: return "残高または支払い設定を確認してください。"
+            case 403: return "このテナントでこの操作を行う権限がありません。"
+            case 404: return "この Bot または機能は利用できません。"
+            case 409: return "前のメッセージへの返答を待ってから送信してください。"
+            case 429: return "利用上限に達しました。時間をおいてお試しください。"
+            case 500...599: return "接続先で問題が発生しました。時間をおいてお試しください。"
+            default: break
+            }
+        }
+        return error.localizedDescription
+    }
+}
+
+struct BotLine: Identifiable {
+    var message: ChatMessage
+    var notice: BotNotice?
+    var id: UUID { message.id }
+
+    /// Tool boundaries can split a single reply. Notices always stand alone.
+    func continuesReply(after previous: BotLine?) -> Bool {
+        message.role == .assistant && notice == nil && message.failure == nil
+            && previous?.message.role == .assistant && previous?.notice == nil
+            && previous?.message.failure == nil && previous?.message.text.isEmpty == false
+    }
+
+    static func sameContent(_ lhs: Self, _ rhs: Self) -> Bool {
+        let a = lhs.message
+        let b = rhs.message
+        return a.role == b.role && a.text == b.text && a.options == b.options
+            && a.failure == b.failure && lhs.notice == rhs.notice
+    }
+}
+
+/// The same reducer is used for both the stream and replay. A notice is
+/// always a separate row, even if it follows an assistant's reply.
+struct BotLog {
+    var lines: [BotLine] = []
+    private var continuing = false
+
+    init(_ chunks: [BotChunk] = []) {
+        for chunk in chunks { append(chunk) }
+    }
+
+    mutating func append(_ chunk: BotChunk) {
+        switch chunk {
+        case .user(let text):
+            lines.append(BotLine(message: ChatMessage(role: .user, text: text)))
+        case .text(let text, let completion, let notice):
+            guard !text.isEmpty else { return }
+            if continuing, notice == nil, let index = lines.indices.last {
+                let previous = lines[index].message.raw
+                if completion, previous.trimmingCharacters(in: .whitespacesAndNewlines)
+                    == text.trimmingCharacters(in: .whitespacesAndNewlines) { return }
+                lines[index].message.raw += text
+                lines[index].message.text = SharedSessionText.reply(lines[index].message.raw)
+            } else {
+                lines.append(BotLine(message: ChatMessage(role: .assistant, text: SharedSessionText.reply(text), raw: text),
+                                     notice: notice))
+            }
+            continuing = notice == nil
+            return
+        case .question(let text, let options):
+            lines.append(BotLine(message: ChatMessage(role: .assistant, text: text, options: options)))
+        case .error(let text):
+            lines.append(BotLine(message: ChatMessage(role: .assistant, text: "", failure: text)))
+        case .boundary, .done: break
+        case .ignored: return
+        }
+        continuing = false
+    }
+}

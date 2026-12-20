@@ -6,6 +6,8 @@ import ServiceManagement
 /// Ties the fn key, microphone, transcription and paste together.
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    /// A side-by-side chat build can run without a second global fn-key monitor.
+    private let chatOnly = Settings.chatOnly
     /// Shorter holds are treated as an accidental tap of fn.
     private static let minimumHold: TimeInterval = 0.25
     /// While speaking, this many characters at the end are held back: a filler can only
@@ -43,9 +45,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var errorDismissal: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let panel = OverlayPanel(model: model)
-        panel.orderFrontRegardless()
-        self.panel = panel
         setUpStatusItem()
         setUpMainMenu()
         NotificationCenter.default.addObserver(
@@ -61,18 +60,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fnKey.onPress = { [weak self] in self?.beginDictation() }
         fnKey.onRelease = { [weak self] in self?.endDictation() }
         fnKey.onCancel = { [weak self] in self?.cancelDictation() }
-        fnKey.start()
-        DictationSound.prepare()
-
-        requestPermissions()
+        if !chatOnly {
+            let panel = OverlayPanel(model: model)
+            panel.orderFrontRegardless()
+            self.panel = panel
+            fnKey.start()
+            DictationSound.prepare()
+            requestPermissions()
+        }
         account.onChange = { [weak self] in
             guard let self else { return }
             self.updateLoginItem()
+            self.chatModel.resetForAccountChange()
             if self.account.isLoggedIn {
                 self.prepareStandby()
-            } else {
-                // The conversation on screen belonged to the account that just signed out.
-                self.chatModel.resetForAccountChange()
             }
         }
         account.onTenantChange = { [weak self] in
@@ -89,9 +90,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         // Signed out: show the window with its sign-in button, rather than opening
         // the sign-in page unasked.
-        if !auth.isLoggedIn, Settings.load().apiKey == nil {
+        if chatOnly || (!auth.isLoggedIn && Settings.load().apiKey == nil) {
             chatWindow.show()
         }
+        guard !chatOnly else { return }
         prepareStandby()
         standbyTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.prepareStandby() }
@@ -171,6 +173,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Keeps one connection ready. Called at launch, after each dictation and on a timer,
     /// which replaces a connection that was dropped or has grown old.
     private func prepareStandby() {
+        guard !chatOnly else { return }
         guard auth.isLoggedIn || Settings.load().apiKey != nil else { return }
         // A connection that does not know a word learned since is replaced ahead of the next press.
         if let standby, standby.isUsable, standby.tuning == .dictation() { return }
@@ -358,7 +361,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func setUpStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Tachyon AI")
+        item.button?.image = NSImage(systemSymbolName: chatOnly ? "bubble.left" : "mic.fill",
+                                    accessibilityDescription: "Tachyon AI")
 
         let menu = NSMenu()
         menu.addItem(withTitle: "チャットを開く", action: #selector(openChat), keyEquivalent: "")
@@ -367,14 +371,23 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .target = self
         menu.addItem(withTitle: "アップデートを確認…", action: #selector(checkForUpdates), keyEquivalent: "")
             .target = self
-        menu.addItem(withTitle: "音声入力の履歴…", action: #selector(openHistory), keyEquivalent: "")
-            .target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "fn を押している間、音声入力", action: nil, keyEquivalent: "")
+        if !chatOnly {
+            menu.addItem(withTitle: "音声入力の履歴…", action: #selector(openHistory), keyEquivalent: "")
+                .target = self
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "fn を押している間、音声入力", action: nil, keyEquivalent: "")
+        }
         let loginItem = menu.addItem(withTitle: "", action: #selector(toggleLogin), keyEquivalent: "")
         loginItem.target = self
         self.loginItem = loginItem
         menu.addItem(.separator())
+        if chatOnly {
+            updateLoginItem()
+            menu.addItem(withTitle: "終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+            item.menu = menu
+            statusItem = item
+            return
+        }
         let cleanupMenu = NSMenu()
         for mode in CleanupMode.allCases {
             let item = cleanupMenu.addItem(withTitle: mode.title, action: #selector(selectCleanupMode(_:)), keyEquivalent: "")

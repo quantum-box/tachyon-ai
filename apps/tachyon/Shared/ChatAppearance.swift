@@ -171,7 +171,9 @@ struct ChatWelcome: View {
                             .zoomedFont(.title, weight: .bold)
                             .accessibilityAddTraits(.isHeader)
                         #if os(macOS)
-                        Text("fn キーを押しながら話すと、音声で入力できます。")
+                        Text(Settings.chatOnly
+                             ? "サイドバーから Bot を開くか、新しいチャットを始めましょう。"
+                             : "fn キーを押しながら話すと、音声で入力できます。")
                             .zoomedFont(.callout)
                             .foregroundStyle(.primary.opacity(0.66))
                         #else
