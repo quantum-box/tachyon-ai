@@ -1,40 +1,41 @@
 import SwiftUI
 
-/// The one control for "which model, thinking how hard": a button showing the current
-/// choice, opening a panel with the model menu and the effort slider.
 struct ModelControl: View {
     @ObservedObject var model: ChatModel
-    /// Opens the settings where the offered models are chosen.
     let openSettings: () -> Void
     @State private var isOpen = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        Button {
-            isOpen.toggle()
-        } label: {
-            HStack(spacing: 5) {
-                Text(title).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+        Button { isOpen.toggle() } label: {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    Text(title).lineLimit(1).truncationMode(.middle)
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: ChatLayout.target)
+                Image(systemName: "slider.horizontal.3")
+                    .frame(width: ChatLayout.target, height: ChatLayout.target)
             }
             .font(.callout.weight(.medium))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
             .background(.quaternary, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(model.models.isEmpty)
-        .popover(isPresented: $isOpen, arrowEdge: .top) {
+        .accessibilityLabel("モデルと思考量")
+        .accessibilityValue(title)
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
             ModelPanel(model: model) {
                 isOpen = false
                 openSettings()
             }
+            .dynamicTypeSize(typeSize)
             .presentationCompactAdaptation(.popover)
         }
-        .help("モデルと思考量")
+        .help("モデルと思考量（\(title)）")
     }
 
-    /// The model, plus the effort when one is set and the model honours it.
     private var title: String {
         guard model.effortApplies, model.effort != .standard else { return model.selectedModelName }
         return "\(model.selectedModelName) · \(model.effort.title)"
@@ -44,50 +45,53 @@ struct ModelControl: View {
 private struct ModelPanel: View {
     @ObservedObject var model: ChatModel
     let openSettings: () -> Void
-
-    private static let gradient = LinearGradient(
-        colors: [Color(red: 0.55, green: 0.65, blue: 1), Color(red: 0.55, green: 0.3, blue: 0.95)],
-        startPoint: .leading, endPoint: .trailing)
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                VStack(spacing: 4) {
-                    Text(model.effortApplies ? model.effort.title : "—")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Self.gradient)
-                        .contentTransition(.numericText())
-                    modelMenu
-                }
-                HStack {
-                    Spacer()
-                    Button {
-                        model.effort = .standard
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
+        ViewThatFits(in: .vertical) {
+            controls
+            ScrollView { controls }
+        }
+        .frame(width: 290)
+    }
+
+    private var controls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("モデル").font(.headline)
+            if model.models.isEmpty {
+                Button("モデルを再読み込み") { Task { await model.refreshModels() } }
+                    .buttonStyle(.borderless)
+            } else if model.visibleModels.isEmpty {
+                Text("設定で表示するモデルを選んでください。")
+                    .foregroundStyle(.secondary)
+            } else {
+                modelMenu
+                if model.effortApplies {
+                    Divider()
+                    Text("思考量").font(.headline)
+                    if typeSize.isAccessibilitySize {
+                        effortPicker.pickerStyle(.menu)
+                            .frame(minHeight: ChatLayout.target)
+                    } else {
+                        effortPicker.pickerStyle(.segmented)
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .disabled(!model.effortApplies || model.effort == .standard)
-                    .help("思考量を標準に戻す")
+                } else {
+                    Text("このモデルの思考量は変更できません。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-
-            Slider(value: level, in: 0...Double(ReasoningEffort.allCases.count - 1), step: 1)
-                .tint(Color(red: 0.55, green: 0.4, blue: 0.98))
-                .disabled(!model.effortApplies)
-
-            if !model.effortApplies {
-                Text("このモデルは思考量の指定に対応していません (対応: OpenAI の gpt-5 / gpt-6 系)。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+            Divider()
+            Button(action: openSettings) {
+                Label("表示するモデルを選ぶ", systemImage: "gearshape")
+                    .frame(maxWidth: .infinity, minHeight: ChatLayout.target, alignment: .leading)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(.tint)
         }
         .padding(16)
-        .frame(width: 280)
-        .animation(.snappy, value: model.effort)
     }
 
     private var modelMenu: some View {
@@ -106,24 +110,31 @@ private struct ModelPanel: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
-
-            Divider()
-            Button("表示するモデルを選ぶ…", action: openSettings)
         } label: {
-            HStack(spacing: 3) {
-                Text(model.selectedModelName).lineLimit(1)
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+            HStack(spacing: 8) {
+                Text(model.selectedModelName)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
             }
-            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(minHeight: ChatLayout.target)
+            .background(.quaternary, in: .rect(cornerRadius: 10))
         }
         .menuStyle(.button)
+        .menuIndicator(.hidden)
         .buttonStyle(.plain)
-        .fixedSize()
     }
 
-    private var level: Binding<Double> {
-        Binding(
-            get: { Double(ReasoningEffort.allCases.firstIndex(of: model.effort) ?? 0) },
-            set: { model.effort = ReasoningEffort.allCases[Int($0.rounded())] })
+    private var effortPicker: some View {
+        Picker("思考量", selection: $model.effort) {
+            ForEach(ReasoningEffort.allCases, id: \.self) { effort in
+                Text(effort.title).tag(effort)
+            }
+        }
+        .labelsHidden()
+        .accessibilityLabel("思考量")
     }
 }

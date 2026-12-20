@@ -20,10 +20,7 @@ struct AttachmentChips: View {
                     }
                 }
                 if let error = model.attachmentError {
-                    Label(error, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
+                    ComposerNotice(text: error) { model.attachmentError = nil }
                 }
             }
         }
@@ -37,16 +34,18 @@ struct AttachmentChips: View {
             Button {
                 model.removeAttachment(file.id)
             } label: {
-                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .frame(width: ChatLayout.target, height: ChatLayout.target)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(file.filename) を外す")
         }
         .font(.callout)
         .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .padding(.vertical, 5)
-        .frame(maxWidth: 220)
+        .padding(.trailing, 2)
+        .frame(maxWidth: 240)
         .background(.quaternary, in: Capsule())
     }
 }
@@ -55,6 +54,7 @@ struct AttachmentChips: View {
 struct AttachmentButton: View {
     @ObservedObject var model: ChatModel
     @State private var pickingFiles = false
+    @State private var pickingDraftID: UUID?
     #if os(iOS)
     @State private var pickingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
@@ -68,7 +68,7 @@ struct AttachmentButton: View {
             .fileImporter(
                 isPresented: $pickingFiles, allowedContentTypes: Self.fileTypes, allowsMultipleSelection: true
             ) { result in
-                if case .success(let urls) = result {
+                if pickingDraftID == model.draftID, case .success(let urls) = result {
                     model.attach(urls: urls)
                 }
             }
@@ -78,7 +78,7 @@ struct AttachmentButton: View {
     private var icon: some View {
         Image(systemName: "paperclip")
             .font(.system(size: 15, weight: .medium))
-            .frame(width: 32, height: 32)
+            .frame(width: ChatLayout.target, height: ChatLayout.target)
             .background(.quaternary, in: Circle())
             .contentShape(Circle())
     }
@@ -87,11 +87,13 @@ struct AttachmentButton: View {
         #if os(iOS)
         Menu {
             Button {
+                pickingDraftID = model.draftID
                 pickingPhotos = true
             } label: {
                 Label("写真を選ぶ", systemImage: "photo.on.rectangle")
             }
             Button {
+                pickingDraftID = model.draftID
                 pickingFiles = true
             } label: {
                 Label("ファイルを選ぶ", systemImage: "folder")
@@ -100,21 +102,29 @@ struct AttachmentButton: View {
             icon
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("ファイルを添付")
+        .accessibilityLabel("写真やファイルを添付")
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 4, matching: .images)
         .onChange(of: photos) {
+            guard !photos.isEmpty else { return }
             let picked = photos
             photos = []
+            guard let draftID = pickingDraftID, draftID == model.draftID else { return }
             Task {
                 for (index, item) in picked.enumerated() {
-                    if let data = try? await item.loadTransferable(type: Data.self) {
+                    let result = try? await item.loadTransferable(type: Data.self)
+                    // A slow iCloud download must not attach to a different chat.
+                    guard draftID == model.draftID else { return }
+                    if let data = result {
                         model.attach(imageData: data, name: "photo-\(index + 1).jpg")
+                    } else {
+                        model.attachmentError = "写真を読み込めませんでした。もう一度選んでください。"
                     }
                 }
             }
         }
         #else
         Button {
+            pickingDraftID = model.draftID
             pickingFiles = true
         } label: {
             icon

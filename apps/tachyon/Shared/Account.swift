@@ -75,44 +75,40 @@ struct LoginView: View {
     @ObservedObject var account: Account
 
     var body: some View {
-        VStack(spacing: 22) {
-            Spacer()
-            Image(systemName: "sparkles")
-                .font(.system(size: 44, weight: .medium))
-                .foregroundStyle(.tint)
-                .frame(width: 108, height: 108)
-                .glassEffect(.regular, in: .circle)
-
-            VStack(spacing: 8) {
-                Text("Tachyon AI").font(.largeTitle.weight(.bold))
-                Text("Tachyon のエージェントと会話できます。")
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            if let error = account.loginError {
-                Text(error)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
-            }
-
-            Button(action: account.login) {
-                ZStack {
-                    // Kept in the layout while hidden so the button does not change size.
-                    Text("ログイン").fontWeight(.semibold).opacity(account.isLoggingIn ? 0 : 1)
-                    if account.isLoggingIn {
-                        ProgressView().controlSize(.small)
-                    }
+        ScrollView {
+            VStack(spacing: 24) {
+                ChatMark(size: 80)
+                    .shadow(color: .blue.opacity(0.2), radius: 16, y: 8)
+                VStack(spacing: 8) {
+                    Text("Tachyon AI")
+                        .font(.largeTitle.weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("チャットを始めるには、Tachyon にログインしてください。")
+                        .foregroundStyle(.primary.opacity(0.68))
                 }
-                .frame(maxWidth: 320, minHeight: 28)
+                if let error = account.loginError {
+                    ComposerNotice(text: error) { account.loginError = nil }
+                }
+
+                Button(action: account.login) {
+                    HStack {
+                        if account.isLoggingIn { ProgressView().controlSize(.small) }
+                        Text(account.isLoggingIn ? "ログイン中…" : "ログイン")
+                            .fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 30)
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.large)
+                .disabled(account.isLoggingIn)
             }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
-            .disabled(account.isLoggingIn)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 320)
+            .padding(24)
+            .frame(maxWidth: .infinity)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollBounceBehavior(.basedOnSize)
+        .background { ChatBackdrop(welcoming: true) }
     }
 }

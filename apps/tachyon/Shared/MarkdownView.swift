@@ -1,25 +1,37 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// Renders the Markdown an agent writes: headings, lists, code blocks, quotes, tables.
 ///
 /// SwiftUI's own Markdown support only covers inline styles, so the block structure
 /// is parsed here and each block is laid out as its own view.
-struct MarkdownView: View {
-    let blocks: [MarkdownBlock]
+struct MarkdownView: View, Equatable {
+    let source: String
 
     init(_ source: String) {
-        blocks = MarkdownBlock.parse(source)
+        self.source = source
     }
 
     var body: some View {
+        let blocks = MarkdownBlock.parse(source)
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                view(for: block)
+                MarkdownBlockView(block: block).equatable()
             }
         }
     }
+}
 
-    @ViewBuilder private func view(for block: MarkdownBlock) -> some View {
+/// A stream normally changes only the last block. Do not reparse every link,
+/// list item and heading in a long answer on each new chunk.
+private struct MarkdownBlockView: View, Equatable {
+    let block: MarkdownBlock
+
+    @ViewBuilder var body: some View {
         switch block {
         case .paragraph(let text):
             Text(Self.inline(text)).textSelection(.enabled)
@@ -27,6 +39,9 @@ struct MarkdownView: View {
             Text(Self.inline(text))
                 .zoomedFont(Self.headingSize(level), weight: level == 1 ? .bold : .semibold)
                 .textSelection(.enabled)
+                #if os(iOS)
+                .accessibilityAddTraits(.isHeader)
+                #endif
                 .padding(.top, level <= 2 ? 4 : 0)
         case .listItem(let indent, let marker, let text):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -35,17 +50,31 @@ struct MarkdownView: View {
                     .monospacedDigit()
                 Text(Self.inline(text)).textSelection(.enabled)
             }
-            .padding(.leading, CGFloat(indent) * 16)
+            .padding(.leading, CGFloat(min(indent, 5)) * 16)
             // List items sit closer together than paragraphs.
             .padding(.top, -6)
-        case .code(let code):
-            ScrollView(.horizontal, showsIndicators: false) {
-                Text(code)
-                    .zoomedFont(.callout, design: .monospaced)
-                    .textSelection(.enabled)
-                    .padding(10)
+        case .code(let language, let code):
+            VStack(spacing: 0) {
+                HStack {
+                    Text(language.isEmpty ? "コード" : language)
+                        .lineLimit(1)
+                        .zoomedFont(.callout, weight: .semibold)
+                    Spacer()
+                    CopyTextButton(text: code, label: "コードをコピー")
+                        .buttonStyle(.plain)
+                        .zoomedFont(.callout)
+                }
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                Divider()
+                ScrollView(.horizontal) {
+                    Text(code)
+                        .zoomedFont(.callout, design: .monospaced)
+                        .textSelection(.enabled)
+                        .padding(12)
+                }
             }
-            .background(RoundedRectangle(cornerRadius: 10).fill(.black.opacity(0.28)))
+            .background(.quaternary.opacity(0.65), in: .rect(cornerRadius: 12))
         case .quote(let text):
             Text(Self.inline(text))
                 .foregroundStyle(.secondary)
@@ -57,20 +86,23 @@ struct MarkdownView: View {
         case .rule:
             Divider()
         case .table(let rows):
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                    GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                            Text(Self.inline(cell))
-                                .fontWeight(index == 0 ? .semibold : .regular)
-                                .textSelection(.enabled)
+            ScrollView(.horizontal) {
+                Grid(alignment: .topLeading, horizontalSpacing: 18, verticalSpacing: 8) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        GridRow {
+                            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                                Text(Self.inline(cell))
+                                    .fontWeight(index == 0 ? .semibold : .regular)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: 260, alignment: .leading)
+                            }
                         }
-                    }
-                    if index == 0 {
-                        Divider()
+                        if index == 0 { Divider().gridCellUnsizedAxes(.horizontal) }
                     }
                 }
+                .padding(12)
             }
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12))
         }
     }
 
@@ -89,11 +121,11 @@ struct MarkdownView: View {
     }
 }
 
-enum MarkdownBlock {
+enum MarkdownBlock: Equatable {
     case paragraph(String)
     case heading(level: Int, text: String)
     case listItem(indent: Int, marker: String, text: String)
-    case code(String)
+    case code(language: String, text: String)
     case quote(String)
     case rule
     case table([[String]])
@@ -104,6 +136,7 @@ enum MarkdownBlock {
         var quote: [String] = []
         var table: [[String]] = []
         var code: [String]?
+        var language = ""
 
         func flush() {
             if !paragraph.isEmpty {
@@ -125,10 +158,11 @@ enum MarkdownBlock {
 
             if trimmed.hasPrefix("```") {
                 if let open = code {
-                    blocks.append(.code(open.joined(separator: "\n")))
+                    blocks.append(.code(language: language, text: open.joined(separator: "\n")))
                     code = nil
                 } else {
                     flush()
+                    language = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces)
                     code = []
                 }
                 continue
@@ -166,7 +200,7 @@ enum MarkdownBlock {
         }
         // A reply still streaming may end inside an unclosed code block.
         if let open = code {
-            blocks.append(.code(open.joined(separator: "\n")))
+            blocks.append(.code(language: language, text: open.joined(separator: "\n")))
         }
         flush()
         return blocks
@@ -192,5 +226,43 @@ enum MarkdownBlock {
             return .listItem(indent: indent, marker: "\(digits).", text: String(rest.dropFirst(2)))
         }
         return nil
+    }
+}
+
+/// Copy precisely what was displayed, without selecting individual Markdown blocks.
+struct CopyTextButton: View {
+    let text: String
+    var label = "返答をコピー"
+    @State private var copied = false
+
+    var body: some View {
+        Button {
+            Self.copy(text)
+            copied = true
+        } label: {
+            Label(copied ? "コピー済み" : "コピー", systemImage: copied ? "checkmark" : "doc.on.doc")
+                #if os(macOS)
+                .frame(minHeight: 32)
+                #else
+                .frame(minHeight: 44)
+                #endif
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(copied ? "コピー済み" : label)
+        .help(copied ? "コピー済み" : label)
+        .task(id: copied) {
+            guard copied else { return }
+            try? await Task.sleep(for: .seconds(2))
+            copied = false
+        }
+    }
+
+    static func copy(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
     }
 }

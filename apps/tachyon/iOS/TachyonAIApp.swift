@@ -30,7 +30,7 @@ final class AppState: ObservableObject {
         dictation = Dictation(auth: auth, api: api)
         account.onTenantChange = { [weak chat] in
             // History and models belong to the previous tenant.
-            chat?.startNewChat()
+            chat?.resetForAccountChange()
             Task {
                 await chat?.refreshSessions()
                 await chat?.refreshModels()
@@ -39,7 +39,7 @@ final class AppState: ObservableObject {
         account.onChange = { [weak account, weak chat] in
             // The conversation on screen belonged to the account that just signed out.
             if account?.isLoggedIn == false {
-                chat?.startNewChat()
+                chat?.resetForAccountChange()
             }
         }
     }
@@ -54,20 +54,6 @@ private struct RootView: View {
             ChatScreen(app: app, model: app.chat, dictation: app.dictation)
         } else {
             LoginView(account: account)
-                .background { AppBackdrop() }
         }
-    }
-}
-
-/// Soft colour behind the glass, so there is something for it to refract.
-struct AppBackdrop: View {
-    var body: some View {
-        ZStack {
-            Color(.systemBackground)
-            LinearGradient(
-                colors: [.indigo.opacity(0.28), .purple.opacity(0.16), .clear],
-                startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
-        .ignoresSafeArea()
     }
 }

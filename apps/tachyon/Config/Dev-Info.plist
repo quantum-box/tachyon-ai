@@ -6,6 +6,8 @@
     <string>Tachyon AI</string>
     <key>CFBundleDisplayName</key>
     <string>Tachyon AI</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key>
     <string>one.tachy.ai</string>
     <key>CFBundleExecutable</key>

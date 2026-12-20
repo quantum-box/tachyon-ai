@@ -22,8 +22,8 @@ enum TextSize {
     case title2
     case title
 
+    #if os(macOS)
     var points: CGFloat {
-        #if os(macOS)
         switch self {
         case .caption: return 10
         case .callout: return 12
@@ -32,17 +32,19 @@ enum TextSize {
         case .title2: return 17
         case .title: return 22
         }
-        #else
-        switch self {
-        case .caption: return 12
-        case .callout: return 16
-        case .body: return 17
-        case .title3: return 20
-        case .title2: return 22
-        case .title: return 28
-        }
-        #endif
     }
+    #else
+    var textStyle: Font.TextStyle {
+        switch self {
+        case .caption: return .caption
+        case .callout: return .callout
+        case .body: return .body
+        case .title3: return .title3
+        case .title2: return .title2
+        case .title: return .title
+        }
+    }
+    #endif
 }
 
 private struct ZoomKey: EnvironmentKey {
@@ -63,7 +65,12 @@ private struct ZoomedFont: ViewModifier {
     let design: Font.Design
 
     func body(content: Content) -> some View {
+        #if os(macOS)
         content.font(.system(size: size.points * zoom, weight: weight, design: design))
+        #else
+        // iPhone and iPad use the reader’s Dynamic Type setting.
+        content.font(.system(size.textStyle, design: design, weight: weight))
+        #endif
     }
 }
 

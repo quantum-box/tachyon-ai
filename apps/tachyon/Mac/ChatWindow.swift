@@ -6,15 +6,15 @@ import SwiftUI
 final class ChatWindowController {
     private let model: ChatModel
     private let account: Account
-    private let openSettings: () -> Void
+    private let settings: SettingsWindowController
     private var window: NSWindow?
     /// The side pane; kept here so the menu's tab commands reach it.
     private let pane = BrowserPaneModel()
 
-    init(model: ChatModel, account: Account, openSettings: @escaping () -> Void) {
+    init(model: ChatModel, account: Account, settings: SettingsWindowController) {
         self.model = model
         self.account = account
-        self.openSettings = openSettings
+        self.settings = settings
     }
 
     func show() {
@@ -23,13 +23,13 @@ final class ChatWindowController {
             // title drive the window's own toolbar, which is drawn in Liquid Glass.
             let hosting = NSHostingController(
                 rootView: ChatView(
-                    model: model, account: account, pane: pane, openSettings: openSettings,
+                    model: model, account: account, pane: pane, settings: settings,
                     widenWindow: { [weak self] in self?.widen(toAtLeast: $0) }))
             hosting.sceneBridgingOptions = [.toolbars, .title]
             // Otherwise the window grows to the split view's ideal size (the whole screen).
             hosting.sizingOptions = []
 
-            let size = NSSize(width: 860, height: 680)
+            let size = NSSize(width: 980, height: 720)
             let window = NSWindow(
                 contentRect: NSRect(origin: .zero, size: size),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -86,7 +86,10 @@ final class ChatWindowController {
 
     /// Makes room for the browser pane, without leaving the screen.
     private func widen(toAtLeast width: CGFloat) {
-        guard let window, window.frame.width < width,
+        guard let window else { return }
+        window.minSize.width = pane.isShown
+            ? ChatView.conversationMinWidth + ChatView.paneMinWidth + PaneDivider.thickness : 420
+        guard window.frame.width < width,
               let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
         var frame = window.frame
         frame.size.width = min(width, visible.width)
@@ -114,15 +117,17 @@ extension NSWindow {
 }
 
 /// Conversation list on the left, the open conversation on the right. Everything
-/// is Liquid Glass floating over a blurred view of the desktop.
+/// sits beside an optional browser pane.
 private struct ChatView: View {
     @ObservedObject var model: ChatModel
     @ObservedObject var account: Account
     @ObservedObject var pane: BrowserPaneModel
-    let openSettings: () -> Void
+    let settings: SettingsWindowController
     let widenWindow: (CGFloat) -> Void
     @FocusState private var inputFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var columns = NavigationSplitViewVisibility.all
+    @State private var collapsedForSize = false
     /// The agent's request to read the open page, waiting for the user's answer.
     @State private var shareRequest: ShareRequest?
     /// The agent's request to write a file in the project's folder, waiting for the user.
@@ -137,12 +142,11 @@ private struct ChatView: View {
     static var widthWithPane: CGFloat { 800 + Preferences.browserPaneWidth }
     /// The conversation stays readable at this width however wide the pane is dragged.
     static let conversationMinWidth: CGFloat = 280
-
-    private static let suggestions = [
-        "今日やることを整理したい",
-        "この文章を要約して",
-        "アイデアを一緒に考えて",
-    ]
+    static let paneMinWidth: CGFloat = 240
+    private var expandedMinWidth: CGFloat {
+        Self.conversationMinWidth + ChatLayout.sidebarWidth + 1
+            + (pane.isShown ? Self.paneMinWidth + PaneDivider.thickness : 0)
+    }
 
     var body: some View {
         // An API key in config.json stands in for a signed-in user.
@@ -155,7 +159,6 @@ private struct ChatView: View {
         } else {
             LoginView(account: account)
                 .frame(minWidth: 380, minHeight: 420)
-                .background { WindowBackdrop().ignoresSafeArea() }
                 .navigationTitle("Tachyon AI")
         }
     }
@@ -174,7 +177,7 @@ private struct ChatView: View {
                     // Flexible below the saved width: a pane that insisted on its width made
                     // AppKit grow the window mid-layout, which crashed in a layout loop.
                     BrowserPane(pane: pane)
-                        .frame(minWidth: 240, idealWidth: paneWidth, maxWidth: paneWidth)
+                        .frame(minWidth: Self.paneMinWidth, idealWidth: paneWidth, maxWidth: paneWidth)
                         .layoutPriority(1)
                         .transition(.move(edge: .trailing))
                 }
@@ -184,7 +187,7 @@ private struct ChatView: View {
         .background {
             // ⌘B shows and hides the conversation list, as in other Mac apps.
             Button("サイドバー") {
-                withAnimation { columns = columns == .detailOnly ? .all : .detailOnly }
+                withAnimation(reduceMotion ? nil : .default) { columns = columns == .detailOnly ? .all : .detailOnly }
             }
             .keyboardShortcut("b", modifiers: .command)
             .opacity(0)
@@ -201,12 +204,12 @@ private struct ChatView: View {
                     Label("新規チャット", systemImage: "square.and.pencil")
                 }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(model.sessionID == nil && model.messages.isEmpty)
+                .disabled(model.sessionID == nil && model.messages.isEmpty && !model.hasCurrentDraft)
                 .help("新規チャット")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    withAnimation { pane.isShown.toggle() }
+                    withAnimation(reduceMotion ? nil : .default) { pane.isShown.toggle() }
                 } label: {
                     Label("ブラウザ", systemImage: "sidebar.right")
                 }
@@ -252,8 +255,27 @@ private struct ChatView: View {
         } message: { request in
             Text("「\(request.title.isEmpty ? request.url.host() ?? "" : request.title)」\n\(request.url.absoluteString)\n\nAI が右のペインのページの文字を読もうとしています。ログイン中のページなら、その内容も送られます。「常に許可」はこのサイトだけに効き、ペインの「…」メニューで解除できます。")
         }
+        // At the smallest sizes the two minimum column widths no longer fit.
+        // Keep the conversation usable; explicitly reopening the list makes room.
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width > 0 && proxy.size.width < expandedMinWidth
+        } action: { compact in
+            if compact && columns != .detailOnly {
+                collapsedForSize = true
+                columns = .detailOnly
+            } else if !compact && collapsedForSize {
+                collapsedForSize = false
+                columns = .all
+            }
+        }
+        .onChange(of: columns) {
+            if columns == .all {
+                collapsedForSize = false
+                widenWindow(expandedMinWidth)
+            }
+        }
         .onChange(of: pane.isShown) {
-            if pane.isShown { widenWindow(Self.widthWithPane) }
+            widenWindow(pane.isShown ? Self.widthWithPane : Self.conversationMinWidth)
         }
         .onChange(of: model.sessionID) { old, new in
             // A new chat gets its ID mid-send; its tabs stay with it.
@@ -363,40 +385,40 @@ private struct ChatView: View {
     }
 
     private func startNewChat() {
-        withAnimation(.bouncy) { model.startNewChat() }
+        model.startNewChat()
         inputFocused = true
     }
 
     // MARK: - Sidebar
 
     private var sidebar: some View {
-        ConversationList(model: model) { projectID in
-            withAnimation(.bouncy) { model.startNewChat(in: .some(projectID)) }
+        ConversationList(model: model, startNewChat: { projectID in
+            model.startNewChat(in: .some(projectID))
             inputFocused = true
-        }
+        }, resume: { draft in
+            model.startNewChat(resuming: draft)
+            inputFocused = true
+        }, openSettings: settings.show)
     }
 
     // MARK: - Conversation
 
     private var conversation: some View {
-        transcript
+        ChatTranscript(
+            model: model,
+            focusInput: { inputFocused = true },
+            onOpenFile: { pane.open($0) },
+            onOpenSharedFile: openSharedFile,
+            onOpenReply: openReply)
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-            .frame(minWidth: Self.conversationMinWidth, minHeight: 420)
-            .background { ChatBackdrop() }
-            .navigationTitle(currentTitle)
+            .frame(minWidth: Self.conversationMinWidth, minHeight: 320)
+            .navigationTitle(model.conversationTitle)
             .navigationSubtitle(model.currentProject?.name ?? "")
             // Files can also be dropped anywhere on the conversation.
             .dropDestination(for: URL.self) { urls, _ in
                 model.attach(urls: urls)
                 return true
             }
-    }
-
-    private var currentTitle: String {
-        guard let name = model.sessions.first(where: { $0.id == model.sessionID })?.name, !name.isEmpty else {
-            return "Tachyon AI"
-        }
-        return name
     }
 
     /// Downloads a file Field stored and shows it in the side pane.
@@ -420,140 +442,20 @@ private struct ChatView: View {
         }
     }
 
-    private var transcript: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                // Bubbles share one container so the system can draw them together.
-                // The spacing is below the gap between bubbles, so they never fuse.
-                GlassEffectContainer(spacing: 6) {
-                    LazyVStack(alignment: .leading, spacing: 14) {
-                        if model.isLoadingHistory {
-                            ProgressView()
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 80)
-                        } else if model.messages.isEmpty {
-                            welcome
-                        }
-                        ForEach(model.messages) { message in
-                            MessageRow(
-                                message: message,
-                                // Only the newest question can still be answered.
-                                onOption: message.id == model.messages.last?.id && !model.isRunning
-                                    ? { model.send($0) } : nil,
-                                onOpenFile: { pane.open($0) },
-                                onOpenSharedFile: openSharedFile,
-                                onOpenReply: { openReply(message) })
-                                .transition(.scale(scale: 0.9, anchor: message.role == .user ? .bottomTrailing : .bottomLeading)
-                                    .combined(with: .opacity))
-                        }
-                        if let activity = model.activity {
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text(activity).zoomedFont(.callout)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .glassEffect(.regular, in: .capsule)
-                            .transition(.scale(scale: 0.8, anchor: .leading).combined(with: .opacity))
-                        }
-                        Color.clear.frame(height: 1).id(Self.bottomID)
-                    }
-                    .padding(16)
-                }
-                .animation(.bouncy(duration: 0.4), value: model.messages.count)
-                .animation(.smooth(duration: 0.25), value: model.activity)
-            }
-            .scrollEdgeEffectStyle(.soft, for: .all)
-            .onChange(of: model.messages.last?.text) {
-                proxy.scrollTo(Self.bottomID, anchor: .bottom)
-            }
-            .onChange(of: model.messages.count) {
-                proxy.scrollTo(Self.bottomID, anchor: .bottom)
-            }
-        }
-    }
-
-    private static let bottomID = "bottom"
-
-    private var welcome: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 34, weight: .medium))
-                .foregroundStyle(.tint)
-                .frame(width: 84, height: 84)
-                .glassEffect(.regular.interactive(), in: .circle)
-
-            VStack(spacing: 6) {
-                Text("Tachyon AI").zoomedFont(.title2, weight: .semibold)
-                Text("メッセージを送るか、fn を押しながら話しかけてください。")
-                    .zoomedFont(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            VStack(spacing: 8) {
-                ForEach(Self.suggestions, id: \.self) { suggestion in
-                    Button(suggestion) {
-                        model.draft = suggestion
-                        inputFocused = true
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.large)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 56)
-    }
-
-    /// One glass panel holding the message field and, under it, the controls.
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            AttachmentChips(model: model)
-            TextField("メッセージ", text: $model.draft, axis: .vertical)
+        ChatComposer(model: model, focused: inputFocused) {
+            TextField("メッセージを入力", text: $model.draft, prompt: ChatLayout.placeholder, axis: .vertical)
                 .textFieldStyle(.plain)
                 .zoomedFont(.body)
-                .lineLimit(1...8)
+                .lineLimit(1...max(3, Int(8 / model.zoom)))
                 .focused($inputFocused)
                 .onSubmit { model.send() }
-                .padding(.horizontal, 6)
-                .padding(.top, 4)
-
-            HStack(spacing: 8) {
-                AttachmentButton(model: model)
-                ProjectControl(model: model)
-                ModelControl(model: model, openSettings: openSettings)
-                Spacer(minLength: 0)
-                sendButton
-            }
+        } controls: {
+            ProjectControl(model: model)
+            ModelControl(model: model, openSettings: settings.showModels)
+            Spacer(minLength: 0)
+            SendButton(model: model)
         }
-        .padding(12)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24))
-        .padding(.horizontal, 14)
-        .padding(.bottom, 14)
-        .padding(.top, 6)
-        .animation(.bouncy(duration: 0.35), value: model.isRunning)
-    }
-
-    private var sendButton: some View {
-        Button {
-            if model.isRunning {
-                model.stop()
-            } else {
-                model.send()
-            }
-        } label: {
-            Image(systemName: model.isRunning ? "stop.fill" : "arrow.up")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(model.isRunning ? Color.red : Color.accentColor))
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .buttonStyle(.plain)
-        .disabled(!model.isRunning && !model.canSend)
-        .help(model.isRunning ? "停止" : "送信")
     }
 }
 
@@ -650,8 +552,9 @@ private struct ProjectControl: View {
             .menuStyle(.button)
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
-            .fixedSize()
-            .help("新しい会話のプロジェクト")
+            .accessibilityLabel("プロジェクト")
+            .accessibilityValue(model.currentProject?.name ?? "なし")
+            .help(model.currentProject?.name ?? "新しい会話のプロジェクト")
         } else if let project = model.currentProject {
             capsule(chevron: false)
                 .help(project.folderPath ?? "この会話のプロジェクト")
@@ -660,58 +563,21 @@ private struct ProjectControl: View {
 
     private func capsule(chevron: Bool) -> some View {
         let project = model.currentProject
-        return HStack(spacing: 5) {
-            Image(systemName: project?.folderPath == nil ? "folder" : "folder.fill")
-            Text(project?.name ?? "プロジェクトなし").lineLimit(1)
-            if chevron {
-                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold))
+        let icon = Image(systemName: project?.folderPath == nil ? "folder" : "folder.fill")
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                icon
+                Text(project?.name ?? "プロジェクト").lineLimit(1)
+                if chevron {
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                }
             }
+            .padding(.horizontal, 12)
+            .frame(minHeight: ChatLayout.target)
+            icon.frame(width: ChatLayout.target, height: ChatLayout.target)
         }
         .font(.callout.weight(.medium))
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
         .background(.quaternary, in: Capsule())
         .contentShape(Capsule())
-    }
-}
-
-/// Soft color behind the conversation, drifting slowly so the window does not look flat.
-/// Faint enough that the glass bubbles stay the focus; still when Reduce Motion is on.
-private struct ChatBackdrop: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        if reduceMotion {
-            mesh(at: 0)
-        } else {
-            // 20 fps is plenty for motion this slow.
-            TimelineView(.animation(minimumInterval: 1 / 20)) { context in
-                mesh(at: context.date.timeIntervalSinceReferenceDate)
-            }
-        }
-    }
-
-    private func mesh(at time: TimeInterval) -> some View {
-        // Each inner point circles on its own period, so the pattern never repeats exactly.
-        func drift(_ x: Float, _ y: Float, period: Double, phase: Double) -> SIMD2<Float> {
-            let angle = time / period * 2 * .pi + phase
-            return [x + Float(cos(angle)) * 0.12, y + Float(sin(angle)) * 0.10]
-        }
-        let opacity = colorScheme == .dark ? 0.32 : 0.22
-        return MeshGradient(
-            width: 3, height: 3,
-            points: [
-                [0, 0], drift(0.5, 0, period: 37, phase: 0), [1, 0],
-                drift(0, 0.5, period: 41, phase: 1), drift(0.5, 0.5, period: 29, phase: 2), drift(1, 0.5, period: 43, phase: 3),
-                [0, 1], drift(0.5, 1, period: 31, phase: 4), [1, 1],
-            ],
-            colors: ([
-                .indigo, .clear, .teal,
-                .clear, .purple, .clear,
-                .blue, .clear, .pink,
-            ] as [Color]).map { $0.opacity(opacity) })
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
     }
 }

@@ -1,5 +1,25 @@
 import Foundation
 
+/// Give the reader a next step for common connection failures. Preserve
+/// specific server messages such as a login or billing requirement.
+enum ChatErrorMessage {
+    static func describe(_ error: Error) -> String {
+        guard let network = error as? URLError else { return error.localizedDescription }
+        switch network.code {
+        case .notConnectedToInternet, .dataNotAllowed:
+            return "インターネット接続を確認してください。"
+        case .networkConnectionLost:
+            return "通信が途切れました。接続を確認してからもう一度お試しください。"
+        case .timedOut:
+            return "接続がタイムアウトしました。しばらくしてからもう一度お試しください。"
+        case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed:
+            return "サーバーに接続できません。しばらくしてからもう一度お試しください。"
+        default:
+            return error.localizedDescription
+        }
+    }
+}
+
 struct ChatMessage: Identifiable {
     enum Role {
         case user
@@ -11,7 +31,9 @@ struct ChatMessage: Identifiable {
     var text: String
     /// An assistant reply as it arrived, before tool-call markup is hidden from `text`.
     var raw = ""
-    var failed = false
+    /// A problem with the run is not part of the answer the user can copy.
+    var failure: String?
+    var stopped = false
     /// Answers the agent offered to a question it asked.
     var options: [String] = []
     /// Names of the files sent with a user message.
@@ -70,15 +92,39 @@ struct Transcript {
             messages[index].usage = (messages[index].usage ?? TokenUsage()) + usage
         case .failure(let message):
             let index = replyIndex()
-            if !messages[index].raw.isEmpty {
-                messages[index].raw += "\n\n"
-            }
-            messages[index].raw += message
-            messages[index].text = SharedSessionText.reply(messages[index].raw)
-            messages[index].failed = true
+            messages[index].failure = message.isEmpty ? "返答を取得できませんでした。" : message
+            messages[index].options = []
         case .activity, .openPage, .readPage, .workspace:
             break
         }
+    }
+
+    /// Only offer to put a failed request back when all its files are still
+    /// available locally. This is an edit, never an automatic resend.
+    var recoverableRequest: ChatMessage? {
+        guard messages.last?.failure != nil, let user = messages.dropLast().last,
+              user.role == .user, user.attachments.count == user.files.count,
+              !user.text.isEmpty || !user.files.isEmpty else { return nil }
+        return user
+    }
+
+    /// Usage events and hidden tool markup can create an assistant message
+    /// even when the connection ends without a visible answer.
+    mutating func finishReply() {
+        guard let last = messages.last else { return }
+        if last.role == .assistant {
+            guard last.failure == nil, !last.stopped, last.options.isEmpty,
+                  last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        }
+        apply(.failure("返答がありませんでした。もう一度お試しください。"))
+    }
+
+    /// A cancelled generation may not have emitted any text yet. Leave a
+    /// visible end to the turn, without presenting a network error.
+    mutating func markStopped() {
+        let index = replyIndex()
+        messages[index].stopped = true
+        messages[index].options = []
     }
 
     /// The reply being written: the last message, or a new one after a user message.
@@ -95,6 +141,7 @@ struct Transcript {
 final class ChatModel: ObservableObject {
     @Published private(set) var transcript = Transcript()
     @Published private(set) var sessions: [SessionSummary] = []
+    @Published private(set) var isRefreshingSessions = false
     /// Why the conversation list could not be loaded, if it could not.
     @Published private(set) var sessionsError: String?
     /// Why renaming or deleting a conversation failed, until the user dismisses it.
@@ -103,12 +150,48 @@ final class ChatModel: ObservableObject {
     @Published private(set) var sessionID: String? {
         didSet { Preferences.lastSessionID = sessionID }
     }
-    @Published var draft = ""
-    /// Files waiting to go out with the next message.
-    @Published private(set) var attachments: [Attachment] = []
+    @Published private var drafts = ChatDrafts()
+
+    var draft: String {
+        get { drafts.current.text }
+        set { drafts.current.text = newValue }
+    }
+
+    private(set) var attachments: [Attachment] {
+        get { drafts.current.files }
+        set { drafts.current.files = newValue }
+    }
+
+    var draftID: UUID { drafts.current.id }
+    var hasCurrentDraft: Bool { !drafts.current.isEmpty }
+
+    var unsentChats: [ChatDrafts.Unsent] {
+        // The compact iPhone history replaces the conversation entirely.
+        // It needs a way back even before a new chat has a session ID.
+        #if os(iOS)
+        if sessionID == nil && hasCurrentDraft && messages.isEmpty {
+            return [.init(draft: drafts.current, projectID: newChatProjectID)] + drafts.unsent
+        }
+        #endif
+        return drafts.unsent
+    }
+
+    func discardUnsent(_ id: UUID) {
+        if id == draftID {
+            guard sessionID == nil && messages.isEmpty else { return }
+            attachmentError = nil
+        }
+        drafts.discardUnsent(id)
+    }
+
+    func hasDraft(for id: String) -> Bool {
+        id == sessionID ? hasCurrentDraft : drafts.hasDraft(for: id)
+    }
+
     @Published var attachmentError: String?
     @Published private(set) var isRunning = false
     @Published private(set) var isLoadingHistory = false
+    @Published private(set) var historyError: String?
     /// What the agent is doing while no text is arriving.
     @Published private(set) var activity: String?
 
@@ -223,6 +306,13 @@ final class ChatModel: ObservableObject {
 
     var messages: [ChatMessage] { transcript.messages }
 
+    var conversationTitle: String {
+        guard let sessionID, let session = sessions.first(where: { $0.id == sessionID }) else {
+            return "Tachyon AI"
+        }
+        return session.displayTitle
+    }
+
     private let api: TachyonAPI
     /// The configured default chat model, known once the model list has loaded.
     private var defaultModel: String?
@@ -264,11 +354,21 @@ final class ChatModel: ObservableObject {
 
     /// Whether there is something to send: text, or files on their own.
     var canSend: Bool {
-        !isRunning && !isLoadingHistory
+        !isRunning && !isLoadingHistory && historyError == nil
             && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
     }
 
-    /// Sends `text`, or the draft (with its attachments) when none is given.
+    var canRestoreRequest: Bool {
+        !isRunning && drafts.current.isEmpty && transcript.recoverableRequest != nil
+    }
+
+    func restoreRequest() {
+        guard canRestoreRequest, let user = transcript.recoverableRequest else { return }
+        drafts.current = ChatDrafts.Draft(text: user.text, files: user.files)
+        attachmentError = nil
+    }
+
+    /// Sends the draft and its attachments, or a suggested answer on its own.
     func send(_ text: String? = nil) {
         var task = (text ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         // Attachments belong to the draft, not to a tapped suggestion or answer.
@@ -277,12 +377,11 @@ final class ChatModel: ObservableObject {
             // The API needs a task; files alone are a request to look at them.
             task = "添付したファイルを確認してください。"
         }
-        guard !task.isEmpty, !isRunning, !isLoadingHistory else { return }
+        guard !task.isEmpty, !isRunning, !isLoadingHistory, historyError == nil else { return }
         if text == nil {
             // What the user wrote themselves spells their product and proper names right.
             Vocabulary.shared.learn(fromTyped: task)
-            draft = ""
-            attachments = []
+            drafts.current = ChatDrafts.Draft()
             attachmentError = nil
         }
         transcript.appendUser(task, files: files)
@@ -295,7 +394,10 @@ final class ChatModel: ObservableObject {
         }
 
         let generation = self.generation
+        let selectedModel = self.selectedModel
+        let effort = self.effort
         turn = Task {
+            guard generation == self.generation, !Task.isCancelled else { return }
             do {
                 let sessionID: String
                 if let existing = self.sessionID {
@@ -338,12 +440,10 @@ final class ChatModel: ObservableObject {
                 // Same: the connection was closed on purpose.
             } catch {
                 guard generation == self.generation else { return }
-                transcript.apply(.failure(error.localizedDescription))
+                transcript.apply(.failure(ChatErrorMessage.describe(error)))
             }
             guard generation == self.generation else { return }
-            if transcript.messages.last?.role == .user {
-                transcript.apply(.failure("(応答なし)"))
-            }
+            transcript.finishReply()
             isRunning = false
             activity = nil
             // The run is over (finished, failed or ended by the server): a prompt still
@@ -367,7 +467,7 @@ final class ChatModel: ObservableObject {
                     sessionID: sessionID, toolID: toolID, result: answer.text, isError: answer.isError)
             } catch {
                 guard generation == self.generation else { return }
-                transcript.apply(.failure(error.localizedDescription))
+                transcript.apply(.failure(ChatErrorMessage.describe(error)))
             }
         })
     }
@@ -400,7 +500,7 @@ final class ChatModel: ObservableObject {
                     sessionID: sessionID, toolID: toolID, result: answer.text, isError: answer.isError)
             } catch {
                 guard generation == self.generation else { return }
-                transcript.apply(.failure(error.localizedDescription))
+                transcript.apply(.failure(ChatErrorMessage.describe(error)))
             }
         })
     }
@@ -437,8 +537,15 @@ final class ChatModel: ObservableObject {
 
     /// Closing the connection is how a run is cancelled; there is no cancel endpoint.
     func stop() {
+        guard isRunning else { return }
+        // Ignore late chunks and cancellation errors from the old turn.
+        generation += 1
         turn?.cancel()
+        turn = nil
         cancelPageReads()
+        transcript.markStopped()
+        isRunning = false
+        activity = nil
     }
 
     /// Ends page reads still waiting on the user, which also closes their prompt.
@@ -456,11 +563,35 @@ final class ChatModel: ObservableObject {
     }
 
     /// A new chat, in `projectID` or, by default, in the open conversation's project.
-    func startNewChat(in projectID: String?? = nil) {
-        let project = projectID ?? currentProject?.id
+    func startNewChat(in projectID: String?? = nil, resuming unsent: ChatDrafts.Unsent? = nil) {
+        let project: String?
+        if let unsent {
+            guard unsent.id != draftID, drafts.unsent.contains(where: { $0.id == unsent.id }) else { return }
+            // A project may have been removed since the draft was started.
+            project = unsent.projectID.flatMap(self.project)?.id
+        } else {
+            project = projectID ?? currentProject?.id
+        }
         resetConversation()
+        drafts.switchConversation(from: sessionID, projectID: newChatProjectID, to: nil, resuming: unsent?.id)
         sessionID = nil
         newChatProjectID = project
+    }
+
+    /// The new account must not inherit draft text, files or a still-loading history.
+    func resetForAccountChange() {
+        resetConversation()
+        refreshID += 1
+        modelRefreshID += 1
+        models = []
+        defaultModel = nil
+        isRefreshingSessions = false
+        sessions = []
+        sessionsError = nil
+        sessionActionError = nil
+        drafts = ChatDrafts()
+        sessionID = nil
+        newChatProjectID = nil
     }
 
     func rename(_ id: String, to name: String) async {
@@ -472,7 +603,7 @@ final class ChatModel: ObservableObject {
             try await api.renameSession(id, to: name)
         } catch {
             if let index = sessions.firstIndex(where: { $0.id == id }) { sessions[index].name = old }
-            sessionActionError = error.localizedDescription
+            sessionActionError = ChatErrorMessage.describe(error)
         }
     }
 
@@ -481,17 +612,19 @@ final class ChatModel: ObservableObject {
         do {
             try await api.deleteSession(id)
         } catch {
-            sessionActionError = error.localizedDescription
+            sessionActionError = ChatErrorMessage.describe(error)
             return
         }
         if sessionID == id { startNewChat() }
+        drafts.remove(id)
         sessions.removeAll { $0.id == id }
         pinnedSessionIDs.removeAll { $0 == id }
     }
 
     func open(_ id: String) {
-        guard id != sessionID else { return }
+        guard id != sessionID || historyError != nil else { return }
         resetConversation()
+        drafts.switchConversation(from: sessionID, projectID: newChatProjectID, to: id)
         sessionID = id
         isLoadingHistory = true
 
@@ -505,14 +638,19 @@ final class ChatModel: ObservableObject {
                 transcript = loaded
             } catch {
                 guard generation == self.generation else { return }
-                transcript.apply(.failure(error.localizedDescription))
+                historyError = ChatErrorMessage.describe(error)
             }
             isLoadingHistory = false
         }
     }
 
+    private var modelRefreshID = 0
+
     func refreshModels() async {
-        guard let (models, defaultModel) = try? await api.listModels() else { return }
+        modelRefreshID += 1
+        let requestID = modelRefreshID
+        guard let (models, defaultModel) = try? await api.listModels(),
+              requestID == modelRefreshID else { return }
         self.models = models
         self.defaultModel = defaultModel
         reconcileSelection()
@@ -575,14 +713,24 @@ final class ChatModel: ObservableObject {
         selectedModel = visible.contains(where: { $0.id == defaultModel }) ? defaultModel : visible.first?.id
     }
 
+    private var refreshID = 0
+
     func refreshSessions() async {
+        // A pull to refresh can overlap the automatic reload at the end of a turn.
+        refreshID += 1
+        let requestID = refreshID
+        isRefreshingSessions = true
+        defer {
+            if requestID == refreshID { isRefreshingSessions = false }
+        }
         let latest: [SessionSummary]
         do {
             latest = try await api.listSessions()
+            guard requestID == refreshID else { return }
             sessionsError = nil
         } catch {
-            // Shown in place of the list: an empty history and a failed request look alike otherwise.
-            sessionsError = error.localizedDescription
+            guard requestID == refreshID, !Task.isCancelled else { return }
+            sessionsError = ChatErrorMessage.describe(error)
             return
         }
         // A conversation created a moment ago may not be listed by the server yet.
@@ -601,6 +749,8 @@ final class ChatModel: ObservableObject {
         transcript = Transcript()
         isRunning = false
         isLoadingHistory = false
+        historyError = nil
+        attachmentError = nil
         activity = nil
     }
 }

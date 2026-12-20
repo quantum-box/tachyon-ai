@@ -21,6 +21,11 @@ final class SettingsWindowController {
         show()
     }
 
+    func showModels() {
+        selection.pane = .models
+        show()
+    }
+
     func show() {
         if window == nil {
             let hosting = NSHostingController(

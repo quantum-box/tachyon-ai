@@ -3,6 +3,11 @@
 // (scripts/build-app.sh, scripts/dev.sh, `--transcribe`). Releases are built
 // from TachyonAI.xcodeproj, which also has the iOS app.
 import PackageDescription
+import Foundation
+
+// The development app and generated icons live inside the target directory.
+let buildOutput = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("build")
+let generated = FileManager.default.fileExists(atPath: buildOutput.path) ? ["build"] : []
 
 let package = Package(
     name: "TachyonAI",
@@ -11,7 +16,10 @@ let package = Package(
         .executableTarget(
             name: "TachyonAI",
             path: ".",
-            sources: ["Mac", "Shared"]
-        )
+            exclude: ["Config", "iOS", "scripts", "Tests", "README.md"] + generated,
+            sources: ["Mac", "Shared"],
+            resources: [.copy("Assets/Assets.xcassets/ChatMark.imageset/ChatMark.png")]
+        ),
+        .testTarget(name: "TachyonAITests", dependencies: ["TachyonAI"])
     ]
 )

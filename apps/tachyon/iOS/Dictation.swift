@@ -20,6 +20,7 @@ final class Dictation: ObservableObject {
     private let api: TachyonAPI
     private let audio = AudioCapture()
     private var transcriber: RealtimeTranscriber?
+    private var permissionRequest: UUID?
 
     enum DictationError: LocalizedError {
         case microphoneDenied
@@ -53,10 +54,29 @@ final class Dictation: ObservableObject {
         }
     }
 
-    private func start() {
+    /// Leaving the composer must not leave a live microphone or add words to
+    /// the next conversation when an in-flight transcript comes back.
+    func cancel() {
+        permissionRequest = nil
+        if phase == .recording { audio.stop() }
+        transcriber?.onPartial = nil
+        transcriber?.cancel()
+        transcriber = nil
+        partial = ""
         error = nil
+        phase = .idle
+    }
+
+    private func start() {
+        guard permissionRequest == nil else { return }
+        error = nil
+        let request = UUID()
+        permissionRequest = request
         Task {
-            guard await AVAudioApplication.requestRecordPermission() else {
+            let allowed = await AVAudioApplication.requestRecordPermission()
+            guard request == permissionRequest else { return }
+            permissionRequest = nil
+            guard allowed else {
                 error = DictationError.microphoneDenied.localizedDescription
                 return
             }
@@ -69,7 +89,7 @@ final class Dictation: ObservableObject {
             let auth = self.auth
             let transcriber = RealtimeTranscriber(loadConfig: { try await auth.config() }, tuning: .dictation())
             transcriber.beginTurn()
-            transcriber.onPartial = { [weak self] text in self?.partial = text }
+            transcriber.onPartial = { [weak self = self] text in self?.partial = text }
             transcriber.start()
             self.transcriber = transcriber
             partial = ""
@@ -87,7 +107,11 @@ final class Dictation: ObservableObject {
         DispatchQueue.main.async {
             Task { @MainActor in
                 do {
-                    let text = await self.tidied(try await transcriber.finish())
+                    guard self.transcriber === transcriber else { return }
+                    let raw = try await transcriber.finish()
+                    guard self.transcriber === transcriber else { return }
+                    let text = await self.tidied(raw)
+                    guard self.transcriber === transcriber else { return }
                     if !text.isEmpty {
                         DictationHistory.shared.add(text)
                         Vocabulary.shared.noteDictated(text)
@@ -96,6 +120,7 @@ final class Dictation: ObservableObject {
                         self.error = DictationError.silentMicrophone.localizedDescription
                     }
                 } catch {
+                    guard self.transcriber === transcriber else { return }
                     self.error = error.localizedDescription
                 }
                 self.transcriber = nil

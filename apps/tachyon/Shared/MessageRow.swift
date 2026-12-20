@@ -1,92 +1,156 @@
 import SwiftUI
 
-/// One message in a conversation, drawn as a Liquid Glass bubble.
 struct MessageRow: View {
     let message: ChatMessage
-    /// Sends one of the offered answers; nil when the question can no longer be answered.
+    let isStreaming: Bool
+    /// Only the last question in a finished turn can be answered.
     let onOption: ((String) -> Void)?
-    /// Shows a sent file in full; nil where there is nowhere to show it (iOS).
-    var onOpenFile: ((Attachment) -> Void)? = nil
-    /// Shows a file another client stored; nil where there is nowhere to show it (iOS).
-    var onOpenSharedFile: ((SharedFile) -> Void)? = nil
-    /// Shows the reply in full beside the chat; nil where there is nowhere to show it.
-    var onOpenReply: (() -> Void)? = nil
+    var onRestore: (() -> Void)?
+    var onOpenFile: ((Attachment) -> Void)?
+    var onOpenSharedFile: ((SharedFile) -> Void)?
+    var onOpenReply: (() -> Void)?
 
     var body: some View {
         switch message.role {
         case .user:
-            HStack {
-                Spacer(minLength: 56)
-                VStack(alignment: .trailing, spacing: 6) {
-                    // By position, not name: two files may share a name. `attachments` is
-                    // `files.map(\.filename)` for messages sent in this run.
-                    ForEach(message.attachments.indices, id: \.self) { index in
-                        let name = message.attachments[index]
-                        let file = message.files.indices.contains(index) ? message.files[index] : nil
-                        let shared = message.sharedFiles.indices.contains(index) ? message.sharedFiles[index] : nil
-                        let isImage = file?.isImage ?? shared?.isImage ?? false
-                        let chip = Label(name, systemImage: isImage ? "photo" : "paperclip")
-                            .font(.caption)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .glassEffect(.regular.interactive(), in: .capsule)
-                        if let file, let onOpenFile {
-                            Button { onOpenFile(file) } label: { chip }
-                                .buttonStyle(.plain)
-                                .help("右に表示")
-                        } else if let shared, let onOpenSharedFile {
-                            Button { onOpenSharedFile(shared) } label: { chip }
-                                .buttonStyle(.plain)
-                                .help("右に表示")
-                        } else {
-                            chip
-                        }
-                    }
-                    Text(message.text)
-                        .textSelection(.enabled)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .glassEffect(.regular.tint(.accentColor).interactive(), in: .rect(cornerRadius: 18))
-                }
-            }
+            userMessage
         case .assistant:
-            // Empty until the first text arrives; the activity capsule stands in for it.
-            if !message.text.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        MarkdownView(message.text)
-                            .foregroundStyle(message.failed ? Color.red : Color.primary)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .glassEffect(
-                                message.failed ? .regular.tint(.red.opacity(0.25)) : .regular,
-                                in: .rect(cornerRadius: 18))
-                        Spacer(minLength: 32)
-                    }
-                    if let onOpenReply, !message.failed {
-                        Button(action: onOpenReply) {
-                            Label("右で開く", systemImage: "sidebar.right")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 8)
-                        .help("この返答を右のペインに全文表示")
-                    }
-                    if let onOption, !message.options.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(message.options, id: \.self) { option in
-                                Button(option) { onOption(option) }
-                                    .buttonStyle(.glass)
-                                    .buttonBorderShape(.capsule)
-                            }
-                        }
-                    }
-                }
+            if !message.text.isEmpty || message.failure != nil || message.stopped || !message.options.isEmpty {
+                reply
             }
         }
+    }
+
+    private var userMessage: some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 28)
+            VStack(alignment: .trailing, spacing: 6) {
+                // Use position, not name: two attachments can have the same filename.
+                ForEach(message.attachments.indices, id: \.self) { index in
+                    attachment(at: index)
+                }
+                if !message.text.isEmpty {
+                    Text(message.text)
+                        .textSelection(.enabled)
+                        .lineSpacing(3)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 11)
+                        .background(ChatLayout.blue, in: .rect(cornerRadius: 18))
+                        .contextMenu {
+                            Button {
+                                CopyTextButton.copy(message.text)
+                            } label: {
+                                Label("コピー", systemImage: "doc.on.doc")
+                            }
+                        }
+                }
+            }
+            .frame(maxWidth: 560, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder
+    private func attachment(at index: Int) -> some View {
+        let file = message.files.indices.contains(index) ? message.files[index] : nil
+        let shared = message.sharedFiles.indices.contains(index) ? message.sharedFiles[index] : nil
+        let isImage = file?.isImage ?? shared?.isImage ?? false
+        let label = Label(message.attachments[index], systemImage: isImage ? "photo" : "paperclip")
+            .font(.callout)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.quaternary, in: .capsule)
+        if let file, let onOpenFile {
+            Button { onOpenFile(file) } label: { label }
+                .buttonStyle(.plain)
+                .help("右に表示")
+        } else if let shared, let onOpenSharedFile {
+            Button { onOpenSharedFile(shared) } label: { label }
+                .buttonStyle(.plain)
+                .help("右に表示")
+        } else {
+            label
+        }
+    }
+
+    private var reply: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                ChatMark(size: 22)
+                Text("Tachyon AI")
+                    .zoomedFont(.callout, weight: .semibold)
+                    .accessibilityAddTraits(.isHeader)
+            }
+
+            if !message.text.isEmpty {
+                MarkdownView(message.text)
+                    .equatable()
+                    .lineSpacing(4)
+            }
+
+            if let failure = message.failure {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label {
+                        Text(failure).textSelection(.enabled)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    if let onRestore {
+                        Button(action: onRestore) {
+                            Label("入力欄に戻す", systemImage: "arrow.uturn.backward")
+                                .frame(minHeight: ChatLayout.target - 12)
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityHint("前のメッセージを編集できます。自動では送信しません。")
+                    }
+                }
+                .padding(12)
+                .background(.orange.opacity(0.10), in: .rect(cornerRadius: 12))
+            }
+
+            if message.stopped {
+                Label("生成を停止しました", systemImage: "stop.circle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let onOption, message.failure == nil, !message.options.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(message.options.indices, id: \.self) { index in
+                        Button {
+                            onOption(message.options[index])
+                        } label: {
+                            Text(message.options[index])
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(minHeight: ChatLayout.target - 14)
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.roundedRectangle(radius: 16))
+                    }
+                }
+            }
+
+            if !isStreaming && !message.text.isEmpty {
+                HStack(spacing: 18) {
+                    CopyTextButton(text: message.text)
+                    if let onOpenReply {
+                        Button(action: onOpenReply) {
+                            Label("右で開く", systemImage: "sidebar.right")
+                                .frame(minHeight: ChatLayout.target)
+                                .contentShape(Rectangle())
+                        }
+                        .help("この返答を右のペインに全文表示")
+                    }
+                }
+                .zoomedFont(.callout, weight: .medium)
+                .foregroundStyle(.primary.opacity(0.68))
+                .buttonStyle(.plain)
+                .padding(.vertical, -6)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

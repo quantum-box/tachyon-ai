@@ -22,9 +22,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var api = TachyonAPI(auth: auth)
     private lazy var account = Account(auth: auth)
     private lazy var chatModel = ChatModel(api: api)
-    private lazy var chatWindow = ChatWindowController(model: chatModel, account: account) { [weak self] in
-        self?.openSettingsWindow()
-    }
+    private lazy var chatWindow = ChatWindowController(model: chatModel, account: account, settings: settingsWindow)
     private lazy var settingsWindow = SettingsWindowController(model: chatModel, account: account)
     private var loginItem: NSMenuItem?
     private var launchAtLoginItem: NSMenuItem?
@@ -74,13 +72,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.prepareStandby()
             } else {
                 // The conversation on screen belonged to the account that just signed out.
-                self.chatModel.startNewChat()
+                self.chatModel.resetForAccountChange()
             }
         }
         account.onTenantChange = { [weak self] in
             guard let self else { return }
             // History, models and the open connection all belong to the previous tenant.
-            self.chatModel.startNewChat()
+            self.chatModel.resetForAccountChange()
             self.standby?.cancel()
             self.standby = nil
             self.prepareStandby()
