@@ -166,14 +166,13 @@ final class ChatModel: ObservableObject {
     var hasCurrentDraft: Bool { !drafts.current.isEmpty }
 
     var unsentChats: [ChatDrafts.Unsent] {
-        // The compact iPhone history replaces the conversation entirely.
-        // It needs a way back even before a new chat has a session ID.
-        #if os(iOS)
-        if sessionID == nil && hasCurrentDraft && messages.isEmpty {
-            return [.init(draft: drafts.current, projectID: newChatProjectID)] + drafts.unsent
-        }
+        // A Bot can cover a new chat before it has a session ID. On
+        // iPhone the compact history can also cover the chat by itself.
+        #if os(macOS)
+        guard bots.chat != nil else { return drafts.unsent }
         #endif
-        return drafts.unsent
+        return drafts.visibleUnsent(includeCurrent: sessionID == nil && messages.isEmpty,
+                                    projectID: newChatProjectID)
     }
 
     func discardUnsent(_ id: UUID) {
@@ -314,6 +313,7 @@ final class ChatModel: ObservableObject {
     }
 
     private let api: TachyonAPI
+    @Published private(set) var bots: BotLibrary
     /// The configured default chat model, known once the model list has loaded.
     private var defaultModel: String?
     private var turn: Task<Void, Never>?
@@ -325,6 +325,19 @@ final class ChatModel: ObservableObject {
 
     init(api: TachyonAPI) {
         self.api = api
+        bots = BotLibrary(api: api.botAPI())
+    }
+
+    var selection: ConversationSelection? {
+        if let chat = bots.chat { return .bot(chat.bot.id) }
+        return sessionID.map(ConversationSelection.agent)
+    }
+
+    func select(_ destination: ConversationSelection) {
+        switch destination {
+        case .bot(let id): bots.open(id)
+        case .agent(let id): open(id)
+        }
     }
 
     // MARK: - Shared files
@@ -558,7 +571,7 @@ final class ChatModel: ObservableObject {
 
     /// Reopens the conversation that was on screen when the app last quit.
     func restoreLastConversation() {
-        guard sessionID == nil, messages.isEmpty, let last = Preferences.lastSessionID else { return }
+        guard bots.chat == nil, sessionID == nil, messages.isEmpty, let last = Preferences.lastSessionID else { return }
         open(last)
     }
 
@@ -566,12 +579,17 @@ final class ChatModel: ObservableObject {
     func startNewChat(in projectID: String?? = nil, resuming unsent: ChatDrafts.Unsent? = nil) {
         let project: String?
         if let unsent {
-            guard unsent.id != draftID, drafts.unsent.contains(where: { $0.id == unsent.id }) else { return }
+            if unsent.id == draftID {
+                bots.close()
+                return
+            }
+            guard drafts.unsent.contains(where: { $0.id == unsent.id }) else { return }
             // A project may have been removed since the draft was started.
             project = unsent.projectID.flatMap(self.project)?.id
         } else {
             project = projectID ?? currentProject?.id
         }
+        bots.close()
         resetConversation()
         drafts.switchConversation(from: sessionID, projectID: newChatProjectID, to: nil, resuming: unsent?.id)
         sessionID = nil
@@ -580,6 +598,8 @@ final class ChatModel: ObservableObject {
 
     /// The new account must not inherit draft text, files or a still-loading history.
     func resetForAccountChange() {
+        bots.close()
+        bots = BotLibrary(api: api.botAPI())
         resetConversation()
         refreshID += 1
         modelRefreshID += 1
@@ -622,6 +642,7 @@ final class ChatModel: ObservableObject {
     }
 
     func open(_ id: String) {
+        bots.close()
         guard id != sessionID || historyError != nil else { return }
         resetConversation()
         drafts.switchConversation(from: sessionID, projectID: newChatProjectID, to: id)

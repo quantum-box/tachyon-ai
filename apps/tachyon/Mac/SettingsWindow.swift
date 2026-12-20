@@ -139,10 +139,13 @@ private struct SettingsView: View {
     @ObservedObject var model: ChatModel
     let account: Account
     @ObservedObject var selection: SettingsSelection
+    private var panes: [SettingsPane] {
+        Settings.chatOnly ? [.general, .models, .usage, .updates] : SettingsPane.allCases
+    }
 
     var body: some View {
         NavigationSplitView {
-            List(SettingsPane.allCases, selection: $selection.pane) { pane in
+            List(panes, selection: $selection.pane) { pane in
                 Label {
                     Text(pane.title)
                 } icon: {

@@ -24,7 +24,27 @@ struct ChatScreen: View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
             sidebar
         } detail: {
-            conversation
+            if let selected = model.bots.chat {
+                BotChatView(chat: selected, library: model.bots)
+                    .id(ObjectIdentifier(selected))
+                    .background { ChatBackdrop() }
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            BotMenu(library: model.bots)
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(action: startNewChat) { Label("新規チャット", systemImage: "square.and.pencil") }
+                                .keyboardShortcut("n", modifiers: .command)
+                        }
+                    }
+            } else {
+                conversation
+            }
+        }
+        .botLibrary(model.bots, models: model.models)
+        .onChange(of: model.bots.chat?.bot.id) {
+            if model.bots.chat != nil { column = .detail }
         }
         .sheet(item: $sheet) { route in
             switch route {
@@ -57,8 +77,8 @@ struct ChatScreen: View {
     }
 
     private var sidebar: some View {
-        ConversationHistory(model: model, open: { id in
-            model.open(id)
+        ConversationHistory(model: model, open: { destination in
+            model.select(destination)
             column = .detail
         }, resume: { draft in
             model.startNewChat(resuming: draft)
@@ -96,6 +116,9 @@ struct ChatScreen: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    BotMenu(library: model.bots)
+                }
                 // In split view these actions already live above the history.
                 if horizontalSizeClass == .compact || visibility == .detailOnly {
                     ToolbarItem(placement: .topBarTrailing) {

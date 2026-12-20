@@ -36,11 +36,9 @@ final class AppState: ObservableObject {
                 await chat?.refreshModels()
             }
         }
-        account.onChange = { [weak account, weak chat] in
-            // The conversation on screen belonged to the account that just signed out.
-            if account?.isLoggedIn == false {
-                chat?.resetForAccountChange()
-            }
+        account.onChange = { [weak chat] in
+            // A Bot library is bound to the credentials present at creation.
+            chat?.resetForAccountChange()
         }
     }
 }

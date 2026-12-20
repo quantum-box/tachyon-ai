@@ -43,7 +43,7 @@ struct ConversationSections {
 struct ConversationHistory<ProjectHeader: View>: View {
     @ObservedObject var model: ChatModel
     var projects: [Project] = []
-    let open: (String) -> Void
+    let open: (ConversationSelection) -> Void
     let resume: (ChatDrafts.Unsent) -> Void
     @ViewBuilder let projectHeader: (Project) -> ProjectHeader
 
@@ -60,9 +60,10 @@ struct ConversationHistory<ProjectHeader: View>: View {
         let sections = ConversationSections(
             sessions: model.sessions, pins: model.pinnedSessionIDs, projects: projects, search: search)
         List(selection: Binding(
-            get: { model.sessionID },
+            get: { model.selection },
             set: { if let id = $0 { open(id) } }
         )) {
+            BotSidebar(library: model.bots, search: query)
             if !unsent.isEmpty {
                 Section {
                     ForEach(unsent) { chat in
@@ -93,11 +94,12 @@ struct ConversationHistory<ProjectHeader: View>: View {
                     Text("最近のチャット").foregroundStyle(Color.primary.opacity(0.66))
                 }
             }
-            if model.sessionsError != nil || (model.sessions.isEmpty && drafts.isEmpty) {
+            if model.sessionsError != nil || (model.sessions.isEmpty && drafts.isEmpty && model.bots.items.isEmpty) {
                 emptyState
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-            } else if unsent.isEmpty && sections.recent.isEmpty && sections.pinned.isEmpty && sections.projects.isEmpty {
+            } else if !query.isEmpty && unsent.isEmpty && sections.recent.isEmpty && sections.pinned.isEmpty
+                        && sections.projects.isEmpty && !model.bots.items.contains(where: { $0.name.localizedStandardContains(query) }) {
                 VStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").font(.title2)
                     Text("一致するチャットはありません")
@@ -114,11 +116,14 @@ struct ConversationHistory<ProjectHeader: View>: View {
         }
         .scrollContentBackground(.hidden)
         #if os(macOS)
-        .searchable(text: $search, placement: .sidebar, prompt: "チャット名を検索")
+        .searchable(text: $search, placement: .sidebar, prompt: "チャット名・Bot 名を検索")
         .navigationSplitViewColumnWidth(min: 206, ideal: ChatLayout.sidebarWidth, max: 360)
         #else
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "チャット名を検索")
-        .refreshable { await model.refreshSessions() }
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "チャット名・Bot 名を検索")
+        .refreshable {
+            await model.refreshSessions()
+            await model.bots.refresh()
+        }
         #endif
         .alert("チャット名を変更", isPresented: Binding(
             get: { renaming != nil }, set: { if !$0 { renaming = nil } }
@@ -248,7 +253,7 @@ struct ConversationHistory<ProjectHeader: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .accessibilityElement(children: .combine)
-            .tag(session.id)
+            .tag(ConversationSelection.agent(session.id))
             .contextMenu {
                 pinButton(session, pinned: pinned)
                 renameButton(session)
@@ -268,7 +273,7 @@ struct ConversationHistory<ProjectHeader: View>: View {
     }
 
     private func iconStyle(for session: SessionSummary, pinned: Bool) -> AnyShapeStyle {
-        if model.sessionID == session.id { return AnyShapeStyle(.primary) }
+        if model.selection == .agent(session.id) { return AnyShapeStyle(.primary) }
         return pinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary)
     }
 

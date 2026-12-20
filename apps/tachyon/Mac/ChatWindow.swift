@@ -152,6 +152,7 @@ private struct ChatView: View {
         // An API key in config.json stands in for a signed-in user.
         if account.isLoggedIn || Settings.load().apiKey != nil {
             chat
+                .botLibrary(model.bots, models: model.models)
                 .task(id: account.isLoggedIn) {
                     await model.refreshSessions()
                     await model.refreshModels()
@@ -170,7 +171,14 @@ private struct ChatView: View {
             // A plain panel rather than `.inspector`: the inspector column's real width
             // drifted from the width its content was laid out at, clipping the pane.
             HStack(spacing: 0) {
-                conversation
+                if let selected = model.bots.chat {
+                    BotChatView(chat: selected, library: model.bots)
+                        .id(ObjectIdentifier(selected))
+                        .frame(minWidth: Self.conversationMinWidth, minHeight: 420)
+                        .background { ChatBackdrop() }
+                } else {
+                    conversation
+                }
                 if pane.isShown {
                     PaneDivider(width: $paneWidth,
                                 maxWidth: detailWidth - Self.conversationMinWidth - PaneDivider.thickness)
@@ -200,11 +208,14 @@ private struct ChatView: View {
         .background { WindowBackdrop().ignoresSafeArea() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
+                BotMenu(library: model.bots)
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button(action: startNewChat) {
                     Label("新規チャット", systemImage: "square.and.pencil")
                 }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(model.sessionID == nil && model.messages.isEmpty && !model.hasCurrentDraft)
+                .disabled(model.bots.chat == nil && model.sessionID == nil && model.messages.isEmpty && !model.hasCurrentDraft)
                 .help("新規チャット")
             }
             ToolbarItem(placement: .primaryAction) {

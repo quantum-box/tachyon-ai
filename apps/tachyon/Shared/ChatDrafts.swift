@@ -31,6 +31,12 @@ struct ChatDrafts {
 
     func hasDraft(for id: String) -> Bool { saved[id] != nil }
 
+    /// Returning from a Bot must not make a second copy of the active draft.
+    func visibleUnsent(includeCurrent: Bool, projectID: String?) -> [Unsent] {
+        guard includeCurrent, !current.isEmpty else { return unsent }
+        return [Unsent(draft: current, projectID: projectID)] + unsent
+    }
+
     /// Starting a fresh chat must never pick up an unrelated draft or
     /// attachment. Unsent chats are resumed explicitly from the sidebar.
     mutating func switchConversation(

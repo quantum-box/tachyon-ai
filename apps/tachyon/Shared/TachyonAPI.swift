@@ -448,6 +448,21 @@ final class TachyonAPI {
         return withFraction.date(from: string) ?? ISO8601DateFormatter().date(from: string)
     }
 
+    /// Every Bot operation, including work resumed after a token refresh, belongs
+    /// to the account and tenant that opened the sidebar.
+    func botAPI() -> BotAPI {
+        let context = auth.contextID
+        let tenant = auth.tenantID
+        let console = BotConsole(endpoint: Settings.load().apiURL, tenant: tenant)
+        return BotAPI(session: session, console: console) { [self] method, path, query, body in
+            guard auth.contextID == context else { throw CancellationError() }
+            let config = try await auth.config()
+            try Task.checkCancellation()
+            guard auth.contextID == context, config.operatorID == tenant else { throw CancellationError() }
+            return try makeRequest(config, method, path, query: query, body: body)
+        }
+    }
+
     // MARK: - HTTP
 
     private func makeRequest(
@@ -470,7 +485,7 @@ final class TachyonAPI {
         return request
     }
 
-    private static func check(_ response: URLResponse, _ data: Data) throws {
+    static func check(_ response: URLResponse, _ data: Data) throws {
         guard let http = response as? HTTPURLResponse else { throw APIError.badResponse }
         guard !(200..<300).contains(http.statusCode) else { return }
         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
