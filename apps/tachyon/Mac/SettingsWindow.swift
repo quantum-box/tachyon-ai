@@ -26,6 +26,12 @@ final class SettingsWindowController {
         show()
     }
 
+    func showUpdates() {
+        selection.updateRequest += 1
+        selection.pane = .updates
+        show()
+    }
+
     func show() {
         if window == nil {
             let hosting = NSHostingController(
@@ -50,7 +56,9 @@ final class SettingsWindowController {
             self.window = window
         }
         window?.bringToFront()
-        Task { await model.refreshModels() }
+        if selection.pane != .updates {
+            Task { await model.refreshModels() }
+        }
     }
 }
 
@@ -58,6 +66,7 @@ final class SettingsWindowController {
 @MainActor
 private final class SettingsSelection: ObservableObject {
     @Published var pane: SettingsPane? = .general
+    @Published var updateRequest = 0
 }
 
 /// The sections of the settings window, listed in the sidebar like System Settings.
@@ -69,6 +78,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
     case background
     case models
     case usage
+    case updates
 
     var id: String { rawValue }
 
@@ -81,6 +91,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .background: return "背景情報"
         case .models: return "モデル"
         case .usage: return "使用量"
+        case .updates: return "アップデート"
         }
     }
 
@@ -93,6 +104,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .background: return "あなたの仕事や使う言葉を書いておくと、聞き間違いを文脈から直します。"
         case .models: return "チャットのモデルメニューに表示するモデルを選びます。"
         case .usage: return "チャットで使ったトークン数と料金を確認します。"
+        case .updates: return "アプリのバージョンと更新を確認します。"
         }
     }
 
@@ -105,6 +117,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .background: return "person.text.rectangle.fill"
         case .models: return "sparkles"
         case .usage: return "chart.bar.fill"
+        case .updates: return "arrow.triangle.2.circlepath"
         }
     }
 
@@ -117,6 +130,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .background: return .blue
         case .models: return .purple
         case .usage: return .green
+        case .updates: return .blue
         }
     }
 }
@@ -140,24 +154,29 @@ private struct SettingsView: View {
             .navigationSplitViewColumnWidth(min: 190, ideal: 210, max: 260)
         } detail: {
             let pane = selection.pane ?? .general
-            Form {
-                Section {
-                    PaneHeader(pane: pane)
+            if pane == .updates {
+                AppUpdateView().id(selection.updateRequest)
+            } else {
+                Form {
+                    Section {
+                        PaneHeader(pane: pane)
+                    }
+                    switch pane {
+                    case .general:
+                        TenantPane(account: account)
+                        GeneralPane()
+                    case .dictation: DictationPane()
+                    case .history: HistoryPane()
+                    case .vocabulary: VocabularyPane()
+                    case .background: BackgroundPane()
+                    case .models: ModelsPane(model: model)
+                    case .usage: UsagePane(model: model)
+                    case .updates: EmptyView()
+                    }
                 }
-                switch pane {
-                case .general:
-                    TenantPane(account: account)
-                    GeneralPane()
-                case .dictation: DictationPane()
-                case .history: HistoryPane()
-                case .vocabulary: VocabularyPane()
-                case .background: BackgroundPane()
-                case .models: ModelsPane(model: model)
-                case .usage: UsagePane(model: model)
-                }
+                .formStyle(.grouped)
+                .navigationTitle(pane.title)
             }
-            .formStyle(.grouped)
-            .navigationTitle(pane.title)
         }
     }
 }
