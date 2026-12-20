@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 extension BotInfo {
-    var canHaveFriends: Bool { canEdit && visibility == "private" }
+    var isPrivateOwner: Bool { canEdit && visibility == "private" }
+    var canHaveFriends: Bool { isPrivateOwner }
 }
 
 struct BotFriend: Identifiable, Decodable, Equatable {

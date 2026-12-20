@@ -8,10 +8,11 @@ struct BotChatView: View {
     @State private var showingSchedule = false
     @State private var showingMemories = false
     @State private var showingFriends = false
+    @State private var showingMac = false
     @State private var atBottom = true
 
     private var visible: Bool {
-        active && !showingSchedule && !showingMemories && !showingFriends && library.sheet == nil
+        active && !showingSchedule && !showingMemories && !showingFriends && !showingMac && library.sheet == nil
     }
 
     var body: some View {
@@ -26,7 +27,12 @@ struct BotChatView: View {
         .sheet(isPresented: $showingFriends) {
             if chat.bot.canHaveFriends { BotFriendsView(inbox: chat.friends, name: chat.bot.name) }
         }
-        .onChange(of: chat.bot.canHaveFriends) { if !chat.bot.canHaveFriends { showingFriends = false } }
+        .sheet(isPresented: $showingMac) {
+            if chat.bot.isPrivateOwner { BotMacRequestsView(library: library, bot: chat.bot) }
+        }
+        .onChange(of: chat.bot.isPrivateOwner) {
+            if !chat.bot.isPrivateOwner { showingFriends = false; showingMac = false }
+        }
         .task(id: active && chat.bot.canHaveFriends && !showingFriends) {
             guard active, chat.bot.canHaveFriends, !showingFriends else { return }
             while !Task.isCancelled && !chat.friends.unavailable {
@@ -58,21 +64,34 @@ struct BotChatView: View {
         }
     }
 
+    private var hasProposal: Bool {
+        #if os(macOS) && SWIFT_PACKAGE
+        library.macHost?.hasProposal(bot: chat.bot.id) == true
+        #else
+        false
+        #endif
+    }
+
     private var header: some View {
         HStack(spacing: 8) {
             Button { showingSchedule = true } label: {
                 HStack(spacing: 7) {
                     Image(systemName: chat.triggers?.paused == true ? "pause.circle" : "calendar.badge.clock")
                         .foregroundStyle(.tint)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(chat.triggers?.summary ?? "予定と自動実行")
-                            .zoomedFont(.callout, weight: .medium)
-                        if let check = chat.triggers?.lastCheckedAt {
-                            Text("前回の確認 \(BotClock.display(check))")
-                                .zoomedFont(.caption).foregroundStyle(.secondary)
-                        } else if chat.triggerError != nil {
-                            Text("設定を読み直す").zoomedFont(.caption).foregroundStyle(.secondary)
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(chat.triggers?.summary ?? "予定と自動実行")
+                                .zoomedFont(.callout, weight: .medium)
+                            if let check = chat.triggers?.lastCheckedAt {
+                                Text("前回の確認 \(BotClock.display(check))")
+                                    .zoomedFont(.caption).foregroundStyle(.secondary)
+                            } else if chat.triggerError != nil {
+                                Text("設定を読み直す").zoomedFont(.caption).foregroundStyle(.secondary)
+                            }
+                        }.fixedSize()
+                        Text(chat.triggers?.paused == true ? "停止中" : "予定")
+                            .zoomedFont(.callout, weight: .medium).fixedSize()
+                        Color.clear.frame(width: 0, height: 0)
                     }
                     .lineLimit(1)
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
@@ -81,8 +100,17 @@ struct BotChatView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("予定と自動実行")
+            .accessibilityValue(chat.triggers?.summary ?? "")
             .help("予定、Gmail、外部接続と Marketplace、一時停止を管理")
             Spacer(minLength: 0)
+            if chat.bot.isPrivateOwner {
+                Button { showingMac = true } label: {
+                    Label("Mac に実装を依頼", systemImage: "laptopcomputer")
+                        .foregroundStyle(hasProposal ? Color.accentColor : .primary)
+                }
+                .help(hasProposal ? "Mac で差分を確認できます" : "Mac に実装を依頼")
+                .accessibilityValue(hasProposal ? "変更案あり" : "")
+            }
             if chat.bot.canHaveFriends {
                 Button { showingFriends = true } label: {
                     Label("Bot の友達", systemImage: chat.friends.waiting > 0 ? "person.2.badge.plus" : "person.2")

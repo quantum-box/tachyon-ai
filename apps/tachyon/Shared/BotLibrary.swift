@@ -23,6 +23,9 @@ enum BotSheet: Identifiable {
 @Observable
 final class BotLibrary {
     let api: BotAPI
+    #if os(macOS) && SWIFT_PACKAGE
+    let macHost: BotMacHost?
+    #endif
     private(set) var items: [BotInfo] = []
     private(set) var unread: Set<String> = []
     private(set) var loaded = false
@@ -34,6 +37,9 @@ final class BotLibrary {
 
     init(api: BotAPI) {
         self.api = api
+        #if os(macOS) && SWIFT_PACKAGE
+        macHost = BotMacHost.start(api: api)
+        #endif
     }
 
     /// A late list must not undo a creation, deletion, or read receipt.
@@ -85,11 +91,17 @@ final class BotLibrary {
         error = nil
         sheet = nil
         if chat?.bot.id == saved.id { chat?.bot = saved }
+        #if os(macOS) && SWIFT_PACKAGE
+        if saved.visibility != "private" { try? macHost?.reconcile(bot: saved.id, targets: []) }
+        #endif
         if id == nil { open(saved.id) }
     }
 
     func delete(_ id: String) async throws {
         try await api.delete(id)
+        #if os(macOS) && SWIFT_PACKAGE
+        try? macHost?.reconcile(bot: id, targets: [])
+        #endif
         revision += 1
         if chat?.bot.id == id { close() }
         items.removeAll { $0.id == id }
