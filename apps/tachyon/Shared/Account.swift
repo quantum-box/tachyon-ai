@@ -73,6 +73,7 @@ final class Account: ObservableObject {
 /// The screen shown while signed out: what the app is, and a button to sign in.
 struct LoginView: View {
     @ObservedObject var account: Account
+    let checkForUpdates: () -> Void
 
     var body: some View {
         ScrollView {
@@ -101,6 +102,15 @@ struct LoginView: View {
                 .buttonStyle(.glassProminent)
                 .controlSize(.large)
                 .disabled(account.isLoggingIn)
+
+                Button(action: checkForUpdates) {
+                    Text("アップデートを確認")
+                        .frame(minHeight: ChatLayout.target)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .font(.callout)
+                .foregroundStyle(.tint)
             }
             .multilineTextAlignment(.center)
             .frame(maxWidth: 320)

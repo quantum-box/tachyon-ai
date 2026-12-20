@@ -157,7 +157,7 @@ private struct ChatView: View {
                     await model.refreshModels()
                 }
         } else {
-            LoginView(account: account)
+            LoginView(account: account, checkForUpdates: settings.showUpdates)
                 .frame(minWidth: 380, minHeight: 420)
                 .navigationTitle("Tachyon AI")
         }

@@ -39,6 +39,12 @@ struct SettingsScreen: View {
                 NavigationLink("使用量") {
                     Form { UsagePane(model: model) }.navigationTitle("使用量")
                 }
+                NavigationLink {
+                    AppUpdateView()
+                        .navigationBarTitleDisplayMode(.inline)
+                } label: {
+                    LabeledContent("アップデートを確認", value: AppUpdates.Installed.current.version)
+                }
 
                 Section {
                     Button("ログアウト", role: .destructive) {

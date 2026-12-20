@@ -48,12 +48,24 @@ final class AppState: ObservableObject {
 private struct RootView: View {
     let app: AppState
     @ObservedObject var account: Account
+    @State private var showingUpdates = false
 
     var body: some View {
         if account.isLoggedIn {
             ChatScreen(app: app, model: app.chat, dictation: app.dictation)
         } else {
-            LoginView(account: account)
+            LoginView(account: account) { showingUpdates = true }
+                .sheet(isPresented: $showingUpdates) {
+                    NavigationStack {
+                        AppUpdateView()
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("完了") { showingUpdates = false }
+                                }
+                            }
+                    }
+                }
         }
     }
 }

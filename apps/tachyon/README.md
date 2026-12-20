@@ -120,6 +120,17 @@ afconvert -f WAVE -d LEI16@24000 -c 1 speech.m4a speech.wav
 
 `./scripts/dev.sh` を端末で動かしておくと、`./scripts/build-app.sh` で新しいビルドができるたびにアプリが自動で再起動し、開いていた会話も復元される。
 
+## アップデートを確認する
+
+- Mac はアプリメニューまたはメニューバーの「アップデートを確認…」を選ぶ。設定の「アップデート」からも開ける。
+- iPhone / iPad は「設定」>「アップデートを確認」を開く。ログイン前はどの端末でもログインボタンの下から確認できる。
+
+画面を開いたときと再確認を選んだときに、バージョンとビルド番号を確認する。更新のインストールは TestFlight または App Store で行う。更新確認のリクエストに Tachyon の認証情報やチャットの内容は含めない。
+
+- TestFlight 版は、GitHub Actions の公開 API でこの端末向けのアップロードに成功したビルド番号と比較する。Apple の処理やテスターグループへの配信状況によっては、表示されたビルドにすぐ更新できないことがある。
+- App Store 版は、利用地域の Apple の公開情報とバージョンを比較する。端末向けの情報を取得できない場合は、App Store で直接確認できる。
+- 開発版はビルド番号の管理が異なるため、TestFlight に送信されたビルド番号を参考として表示する。
+
 ## TestFlight への自動配信
 
 `main` に `apps/tachyon` の変更が入ると、GitHub Actions (`.github/workflows/testflight.yml`) が iOS 版と Mac 版をビルドして TestFlight にアップロードする。`v*` タグと手動実行でも動く。ビルド番号には実行回数を使う。

@@ -365,6 +365,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .target = self
         menu.addItem(withTitle: "設定…", action: #selector(openSettingsWindow), keyEquivalent: "")
             .target = self
+        menu.addItem(withTitle: "アップデートを確認…", action: #selector(checkForUpdates), keyEquivalent: "")
+            .target = self
         menu.addItem(withTitle: "音声入力の履歴…", action: #selector(openHistory), keyEquivalent: "")
             .target = self
         menu.addItem(.separator())
@@ -421,6 +423,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsWindow.show()
     }
 
+    @objc private func checkForUpdates() {
+        settingsWindow.showUpdates()
+    }
+
     @objc private func openHistory() {
         settingsWindow.showHistory()
     }
@@ -432,6 +438,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "設定…", action: #selector(openSettingsWindow), keyEquivalent: ",")
+            .target = self
+        appMenu.addItem(withTitle: "アップデートを確認…", action: #selector(checkForUpdates), keyEquivalent: "")
             .target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Tachyon AI を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
