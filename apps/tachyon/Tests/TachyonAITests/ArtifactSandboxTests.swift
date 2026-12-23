@@ -170,27 +170,37 @@ final class ArtifactSandboxTests: XCTestCase {
         XCTAssertEqual(servers.map { String(decoding: $0.data, as: UTF8.self) }, servers.map { _ in "" })
     }
 
-    /// Looking a name up already tells its owner something, and the test cannot see that:
-    /// the CI job watches the DNS traffic for these names (`.github/workflows/mac-tests.yml`).
-    func testNamesForTheDNSCheck() async throws {
+    /// Looking a name up, or knocking at an address, already tells its owner something, and
+    /// a server on this Mac cannot see that. The CI job watches the network for these names
+    /// and addresses (`.github/workflows/mac-tests.yml`). They are reserved for documentation,
+    /// or unused, so nobody is behind them.
+    func testNamesAndAddressesForTheNetworkCheck() async throws {
+        let click = "const a = document.createElement('a'); a.href = '@';"
         let ways = [
             ("img", "<img src='@'>"),
             ("prefetch", "<meta http-equiv=x-dns-prefetch-control content=on><link rel=dns-prefetch href='@'>"),
             ("preconnect", "<link rel=preconnect href='@'>"),
-            ("anchor", "<script>const a = document.createElement('a'); a.href = '@'; document.body.append(a); a.click()</script>"),
-            ("detached", "<script>const a = document.createElement('a'); a.href = '@'; a.click()</script>"),
             ("location", "<script>location.href = '@'</script>"),
+            ("anchor", "<script>\(click) document.body.append(a); a.click()</script>"),
+            ("blank", "<script>\(click) a.target = '_blank'; document.body.append(a); a.click()</script>"),
+            ("detached", "<script>\(click) a.click()</script>"),
+            ("event", "<script>\(click) a.dispatchEvent(new MouseEvent('click'))</script>"),
+            ("download", "<script>\(click) a.download = 'x'; document.body.append(a); a.click()</script>"),
         ]
         var pages: [AnyObject] = []
-        for (name, html) in ways {
-            let page = WebPage()
-            _ = page.load(html: "<body>" + html.replacingOccurrences(of: "@", with: "https://outside-\(name).example.com/"),
-                          baseURL: URL(string: "http://localhost/")!)
-            pages.append(page)
-            let sandbox = try await ArtifactSandbox(
-                html: "<!doctype html><body>" + html.replacingOccurrences(of: "@", with: "https://inside-\(name).example.com/"))
-            _ = await sandbox.load(settling: .zero)
-            pages.append(sandbox)
+        for (number, way) in ways.enumerated() {
+            for host in ["outside-\(way.0).example.com", "198.51.100.\(number + 1)"] {
+                let page = WebPage()
+                _ = page.load(html: "<body>" + way.1.replacingOccurrences(of: "@", with: "https://\(host)/"),
+                              baseURL: URL(string: "http://localhost/")!)
+                pages.append(page)
+            }
+            for host in ["inside-\(way.0).example.com", "192.0.2.\(number + 1)", "10.254.253.\(number + 1)", "[2001:db8::\(number + 1)]"] {
+                let sandbox = try await ArtifactSandbox(
+                    html: "<!doctype html><body>" + way.1.replacingOccurrences(of: "@", with: "https://\(host)/"))
+                _ = await sandbox.load(settling: .zero)
+                pages.append(sandbox)
+            }
         }
         try await Task.sleep(for: .seconds(5))
         withExtendedLifetime(pages) {}

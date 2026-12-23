@@ -4,21 +4,10 @@ on:
     branches: [cfeature/artifacts]
 permissions:
   contents: read
-concurrency:
-  group: spike
-  cancel-in-progress: true
 jobs:
-  build:
+  net:
     runs-on: macos-26
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - scheme: TachyonAI
-            destination: generic/platform=iOS
-          - scheme: TachyonAIMac
-            destination: generic/platform=macOS
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -26,5 +15,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          xcodebuild -project TachyonAI.xcodeproj -scheme ${{ matrix.scheme }} -destination '${{ matrix.destination }}' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO build > /tmp/b.txt 2>&1 || { grep -E 'error' /tmp/b.txt | sort -u | head -30; tail -5 /tmp/b.txt; exit 1; }
-          tail -3 /tmp/b.txt; find /tmp/dd -name 'ChatMark.png' | head -3
+          swift build --build-tests > /tmp/b.txt 2>&1 || { grep error: /tmp/b.txt | sort -u; exit 1; }
+          sudo tcpdump -i any -l -n 'port 53 or net 198.51.100.0/24 or net 192.0.2.0/24 or net 10.254.253.0/24 or ip6 net 2001:db8::/32' > /tmp/n.txt &
+          sleep 2; swift test --skip-build --filter NetworkCheck 2>&1 | grep -E "' (passed|failed)|error:" || true
+          sleep 2; sudo pkill tcpdump; ifconfig | grep 'inet '
+          grep -oE '(inside|outside)-[a-z]+\.example\.com|(198\.51\.100|192\.0\.2|10\.254\.253)\.[0-9]+|2001:db8::[0-9]+' /tmp/n.txt | sort | uniq -c
