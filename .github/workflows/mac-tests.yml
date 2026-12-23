@@ -1,0 +1,28 @@
+# Runs the Mac app's tests on pull requests that touch the app.
+name: Mac tests
+
+on:
+  pull_request:
+    paths:
+      - "apps/tachyon/**"
+      - ".github/workflows/mac-tests.yml"
+      - "!**.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/tachyon
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: swift test

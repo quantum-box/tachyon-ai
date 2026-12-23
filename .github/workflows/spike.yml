@@ -1,0 +1,23 @@
+name: spike
+on:
+  push:
+    branches: [cfeature/artifacts]
+permissions:
+  contents: read
+jobs:
+  t:
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/tachyon
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers; swift --version; swift build --build-tests 2>&1 | tail -60
+      - run: |
+          sudo tcpdump -i any -l -n port 53 or port 5353 > /tmp/dns.txt 2>/tmp/dns.err &
+          swift test --skip-build --filter 'DNSSpike' 2>&1 | tail -20
+          sleep 2; sudo pkill tcpdump; sleep 1
+          grep -oE '(inside|outside)-[a-z]+\.example\.com' /tmp/dns.txt | sort | uniq -c; tail -3 /tmp/dns.err
+      - if: always()
+        run: swift test --skip-build --filter 'ArtifactSandbox' 2>&1 | tail -200

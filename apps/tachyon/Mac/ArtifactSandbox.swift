@@ -1,0 +1,135 @@
+import Foundation
+import WebKit
+
+/// Runs the page an agent wrote, cut off from everything around it.
+///
+/// The code is not trusted: the agent may have been steered by a web page it read.
+/// So a page gets no network, no other pages, no storage, none of the browser pane's
+/// sign-ins and no channel to the app. Several independent layers hold the network
+/// shut, because no single one covers every way out:
+///
+/// - The page is served by the app itself with a CSP that allows only inline code and
+///   `data:`/`blob:` resources, and sandboxes it into an origin of its own.
+/// - Content rules stop anything that reaches the network layer anyway.
+/// - The navigation decider refuses to leave the page, which CSP does not cover.
+/// - Lockdown Mode turns off WebRTC, which neither CSP nor content rules cover.
+///
+/// `ArtifactSandboxTests` tries the ways out one by one against a real server.
+@MainActor
+final class ArtifactSandbox {
+    let page: WebPage
+    private static let scheme = "tachyon-artifact"
+
+    /// Where the app's own script records problems. The page cannot see this world.
+    private static let monitor = WKContentWorld.world(name: "artifact-monitor")
+
+    static let contentSecurityPolicy = [
+        "default-src 'none'",
+        "script-src 'unsafe-inline' 'unsafe-eval' blob:",
+        "style-src 'unsafe-inline'",
+        "img-src data: blob:",
+        "font-src data:",
+        "media-src data: blob:",
+        "worker-src blob:",
+        "connect-src 'none'",
+        "frame-src 'none'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'none'",
+        // Forms are allowed so that their submit handlers run; `form-action` stops sending.
+        "sandbox allow-scripts allow-forms",
+    ].joined(separator: "; ")
+
+    /// Never falls back to a page without the content rules: no rules, no page.
+    init(html: String) async throws {
+        var configuration = WebPage.Configuration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.urlSchemeHandlers[URLScheme(Self.scheme)!] = ArtifactSchemeHandler(html: html)
+        configuration.defaultNavigationPreferences.isLockdownModeEnabled = true
+        configuration.userContentController.add(try await Self.networkBlock())
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: Self.monitorScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.monitor))
+        page = WebPage(configuration: configuration, navigationDecider: StayOnPage(scheme: Self.scheme))
+    }
+
+    /// Loads the page and returns the problems it ran into, for the agent to fix.
+    ///
+    /// Only what happens while loading is reported. Later errors could carry what the
+    /// user typed, and the agent can reach the web.
+    func load(settling: Duration = .milliseconds(1500)) async -> [String] {
+        do {
+            for try await _ in page.load(URLRequest(url: URL(string: "\(Self.scheme)://artifact/")!)) {}
+        } catch {
+            return ["The page did not load: \(error.localizedDescription)"]
+        }
+        try? await Task.sleep(for: settling)
+        let problems = try? await page.callJavaScript("return globalThis.problems ?? [];", contentWorld: Self.monitor)
+        return problems as? [String] ?? []
+    }
+
+    private static let monitorScript = """
+        globalThis.problems = [];
+        const note = (text) => {
+            if (problems.length < 10) problems.push(String(text).slice(0, 500));
+        };
+        addEventListener("error", (event) => {
+            if (event.message) note(`${event.message} (line ${event.lineno})`);
+        }, true);
+        addEventListener("unhandledrejection", (event) => {
+            note(`Unhandled rejection: ${event.reason?.message ?? event.reason}`);
+        });
+        addEventListener("securitypolicyviolation", (event) => {
+            note(`Blocked by the sandbox (${event.effectiveDirective}): ${event.blockedURI}`);
+        });
+        """
+
+    private static func networkBlock() async throws -> WKContentRuleList {
+        // Everything but the page itself and resources that live inside it.
+        let rules = """
+            [{"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+             {"trigger": {"url-filter": "^\(scheme):"}, "action": {"type": "ignore-previous-rules"}},
+             {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
+             {"trigger": {"url-filter": "^blob:"}, "action": {"type": "ignore-previous-rules"}}]
+            """
+        guard let list = try await WKContentRuleListStore.default()
+            .compileContentRuleList(forIdentifier: "artifact-network-block", encodedContentRuleList: rules) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        return list
+    }
+}
+
+/// Serves the artifact's HTML, with the policy as a real response header.
+private struct ArtifactSchemeHandler: URLSchemeHandler {
+    let html: String
+
+    func reply(for request: URLRequest) -> AsyncThrowingStream<URLSchemeTaskResult, any Error> {
+        AsyncThrowingStream { continuation in
+            let response = HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Content-Security-Policy": ArtifactSandbox.contentSecurityPolicy,
+                    "Referrer-Policy": "no-referrer",
+                    "X-DNS-Prefetch-Control": "off",
+                ])!
+            continuation.yield(.response(response))
+            continuation.yield(.data(Data(html.utf8)))
+            continuation.finish()
+        }
+    }
+}
+
+/// The page may load itself once and go nowhere else, in any frame or window.
+private struct StayOnPage: WebPage.NavigationDeciding {
+    let scheme: String
+
+    func decidePolicy(
+        for action: WebPage.NavigationAction, preferences: inout WebPage.NavigationPreferences
+    ) async -> WKNavigationActionPolicy {
+        guard let target = action.target, target.isMainFrame, let url = action.request.url,
+              url.scheme == scheme, url.host() == "artifact" else { return .cancel }
+        preferences.isLockdownModeEnabled = true
+        return .allow
+    }
+}
