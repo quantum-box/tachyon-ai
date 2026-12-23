@@ -40,15 +40,15 @@ final class ArtifactSandbox {
     ].joined(separator: "; ")
 
     /// Never falls back to a page without the content rules: no rules, no page.
-    init(html: String) async throws {
+    init(html: String, lockdown: Bool = true) async throws {
         var configuration = WebPage.Configuration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.urlSchemeHandlers[URLScheme(Self.scheme)!] = ArtifactSchemeHandler(html: html)
-        configuration.defaultNavigationPreferences.isLockdownModeEnabled = true
+        configuration.defaultNavigationPreferences.isLockdownModeEnabled = lockdown
         configuration.userContentController.add(try await Self.networkBlock())
         configuration.userContentController.addUserScript(WKUserScript(
             source: Self.monitorScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.monitor))
-        page = WebPage(configuration: configuration, navigationDecider: StayOnPage(scheme: Self.scheme))
+        page = WebPage(configuration: configuration, navigationDecider: StayOnPage(scheme: Self.scheme, lockdown: lockdown))
     }
 
     /// Loads the page and returns the problems it ran into, for the agent to fix.
@@ -122,13 +122,14 @@ private struct ArtifactSchemeHandler: URLSchemeHandler {
 /// The page may load itself once and go nowhere else, in any frame or window.
 private struct StayOnPage: WebPage.NavigationDeciding {
     let scheme: String
+    let lockdown: Bool
 
     func decidePolicy(
         for action: WebPage.NavigationAction, preferences: inout WebPage.NavigationPreferences
     ) async -> WKNavigationActionPolicy {
         guard let target = action.target, target.isMainFrame, let url = action.request.url,
               url.scheme == scheme, url.host() == "artifact" else { return .cancel }
-        preferences.isLockdownModeEnabled = true
+        preferences.isLockdownModeEnabled = lockdown
         return .allow
     }
 }

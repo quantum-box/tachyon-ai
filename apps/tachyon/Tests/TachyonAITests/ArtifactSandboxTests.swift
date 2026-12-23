@@ -192,7 +192,7 @@ final class ArtifactSandboxTests: XCTestCase {
 }
 
 /// A server on this Mac that remembers which paths were asked for.
-private final class LeakServer: @unchecked Sendable {
+final class LeakServer: @unchecked Sendable {
     private let http: NWListener
     private let tcp: NWListener
     private let udp: NWListener
