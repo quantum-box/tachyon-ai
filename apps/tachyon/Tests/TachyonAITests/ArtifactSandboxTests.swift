@@ -146,6 +146,30 @@ final class ArtifactSandboxTests: XCTestCase {
         return out
     }
 
+    /// WebKit does not send connections to this Mac itself through the proxy, so clicking a
+    /// link to one of its ports still opens a connection. It stays on this Mac and says nothing.
+    func testAConnectionToThisMacItselfCarriesNothing() async throws {
+        var sandboxes: [ArtifactSandbox] = []
+        var servers: [LeakServer] = []
+        for host in ["localhost", "127.0.0.1", "[::1]"] {
+            for script in ["document.body.append(a); a.click()", "a.click()", "a.download = 'x'; a.click()"] {
+                let server = try await LeakServer.start()
+                let sandbox = try await ArtifactSandbox(html: """
+                    <!doctype html><body><script>
+                    const a = document.createElement('a'); a.href = '\(server.url(for: "secret", host: host))'; \(script)
+                    </script>
+                    """)
+                _ = await sandbox.load(settling: .zero)
+                sandboxes.append(sandbox)
+                servers.append(server)
+            }
+        }
+        try await Task.sleep(for: .seconds(5))
+        sandboxes = []
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(servers.map { String(decoding: $0.data, as: UTF8.self) }, servers.map { _ in "" })
+    }
+
     /// Looking a name up already tells its owner something, and the test cannot see that:
     /// the CI job watches the DNS traffic for these names (`.github/workflows/mac-tests.yml`).
     func testNamesForTheDNSCheck() async throws {
@@ -198,6 +222,13 @@ final class ArtifactSandboxTests: XCTestCase {
         XCTAssertTrue(problems.contains("cdn.example.com"), problems)
     }
 
+    func testAnEndlessLoopIsReportedInsteadOfWaitedFor() async throws {
+        let sandbox = try await ArtifactSandbox(html: "<!doctype html><script>while (true) {}</script>")
+        let problems = await sandbox.load(limit: .seconds(3))
+        XCTAssertEqual(problems.count, 1)
+        XCTAssertTrue(problems.first?.contains("endless loop") == true, "\(problems)")
+    }
+
     func testThePageHasNoChannelToTheAppAndLeavesNothingBehind() async throws {
         let first = try await ArtifactSandbox(html: "<!doctype html><script>localStorage.setItem('a', 1)</script>")
         let problems = await first.load(settling: .zero)
@@ -219,12 +250,13 @@ final class ArtifactSandboxTests: XCTestCase {
 }
 
 /// A server on this Mac that remembers whether anything contacted it.
-final class LeakServer: @unchecked Sendable {
+private final class LeakServer: @unchecked Sendable {
     private let tcp: NWListener
     private let udp: NWListener
     private let queue = DispatchQueue(label: "leak-server")
     private let lock = NSLock()
     private var reached = false
+    private var received = Data()
 
     static func start() async throws -> LeakServer {
         let server = try LeakServer()
@@ -245,7 +277,8 @@ final class LeakServer: @unchecked Sendable {
                 self?.markReached()
                 connection.start(queue: queue)
                 // Answered, so that pages which wait for one request go on to the next.
-                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
+                    self?.keep(data)
                     let reply = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
                 }
@@ -260,14 +293,17 @@ final class LeakServer: @unchecked Sendable {
     }
 
     private func markReached() { lock.withLock { reached = true } }
+    private func keep(_ data: Data?) { lock.withLock { received += data ?? Data() } }
     var wasReached: Bool { lock.withLock { reached } }
+    var data: Data { lock.withLock { received } }
 
-    func url(for name: String) -> URL { URL(string: "http://localhost:\(tcp.port!.rawValue)/\(name)")! }
+    func url(for name: String, host: String = address) -> URL { URL(string: "http://\(host):\(tcp.port!.rawValue)/\(name)")! }
     var tcpHost: String { "\(Self.address):\(tcp.port!.rawValue)" }
     var udpHost: String { "\(Self.address):\(udp.port!.rawValue)" }
 
-    /// This Mac's own address on the network: WebRTC does not use the loopback one.
-    private static let address: String = {
+    /// This Mac's own address on the network. The loopback one would not do: WebRTC does
+    /// not use it, and proxies do not apply to it.
+    static let address: String = {
         var list: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&list) == 0 else { return "127.0.0.1" }
         defer { freeifaddrs(list) }

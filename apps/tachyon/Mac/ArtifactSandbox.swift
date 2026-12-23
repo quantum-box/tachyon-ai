@@ -6,8 +6,9 @@ import WebKit
 ///
 /// The code is not trusted: the agent may have been steered by a web page it read.
 /// So a page gets no network, no other pages, nothing of the browser pane's sign-ins or
-/// of another artifact, and no channel to the app. What it stores is gone when it closes. Several independent layers hold the network
-/// shut, because no single one covers every way out:
+/// of another artifact, and no channel to the app. What it stores is gone when it closes.
+/// Several independent layers hold the network shut, because no single one covers every
+/// way out:
 ///
 /// - The page is served by the app itself with a CSP that allows only inline code and
 ///   `data:`/`blob:` resources. (No `sandbox` directive: it adds no protection here and
@@ -15,6 +16,8 @@ import WebKit
 /// - Content rules stop anything that reaches the network layer anyway.
 /// - The navigation decider refuses to leave the page, which CSP does not cover.
 /// - Lockdown Mode turns off WebRTC, which neither CSP nor content rules cover.
+/// - The proxy leads nowhere. When a link is clicked, also by a script, WebKit looks up
+///   and connects to its host before it asks the decider, and a host name can carry data.
 ///
 /// `ArtifactSandboxTests` tries the ways out one by one against a real server.
 @MainActor
@@ -41,12 +44,10 @@ final class ArtifactSandbox {
     ].joined(separator: "; ")
 
     /// Never falls back to a page without the content rules: no rules, no page.
-    init(html: String, proxied: Int = 1) async throws {
+    init(html: String) async throws {
         var configuration = WebPage.Configuration()
         let store = WKWebsiteDataStore.nonPersistent()
-        let nowhere = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
-        if proxied == 1 { store.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: nowhere)] }
-        if proxied == 2 { store.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: nowhere)] }
+        store.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: 1))]
         configuration.websiteDataStore = store
         configuration.urlSchemeHandlers[URLScheme(Self.scheme)!] = ArtifactSchemeHandler(html: html)
         configuration.defaultNavigationPreferences.isLockdownModeEnabled = true
@@ -60,7 +61,23 @@ final class ArtifactSandbox {
     ///
     /// Only what happens while loading is reported. Later errors could carry what the
     /// user typed, and the agent can reach the web.
-    func load(settling: Duration = .milliseconds(1500)) async -> [String] {
+    func load(settling: Duration = .milliseconds(1500), limit: Duration = .seconds(15)) async -> [String] {
+        // A page in an endless loop never finishes loading and answers no questions, so
+        // the wait ends on its own.
+        let answer = FirstAnswer()
+        let loading = Task { answer.give(await loadAndCollect(settling: settling)) }
+        let waiting = Task {
+            try await Task.sleep(for: limit)
+            answer.give(["The page did not finish loading; it may be stuck in an endless loop."])
+        }
+        defer {
+            loading.cancel()
+            waiting.cancel()
+        }
+        return await answer.value
+    }
+
+    private func loadAndCollect(settling: Duration) async -> [String] {
         do {
             for try await _ in page.load(URLRequest(url: URL(string: "\(Self.scheme)://artifact/")!)) {}
         } catch {
@@ -100,6 +117,27 @@ final class ArtifactSandbox {
             throw CocoaError(.featureUnsupported)
         }
         return list
+    }
+}
+
+/// Whichever of two answers comes first; the other one is dropped.
+@MainActor
+private final class FirstAnswer {
+    private var given: [String]?
+    private var waiting: CheckedContinuation<[String], Never>?
+
+    func give(_ answer: [String]) {
+        guard given == nil else { return }
+        given = answer
+        waiting?.resume(returning: answer)
+        waiting = nil
+    }
+
+    var value: [String] {
+        get async {
+            if let given { return given }
+            return await withCheckedContinuation { waiting = $0 }
+        }
     }
 }
 

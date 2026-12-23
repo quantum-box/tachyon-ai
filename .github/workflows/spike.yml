@@ -8,9 +8,17 @@ concurrency:
   group: spike
   cancel-in-progress: true
 jobs:
-  t:
+  build:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: TachyonAI
+            destination: generic/platform=iOS
+          - scheme: TachyonAIMac
+            destination: generic/platform=macOS
     defaults:
       run:
         shell: bash
@@ -18,11 +26,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          if ! swift build --build-tests > /tmp/b.txt 2>&1; then grep -E 'error|warning' /tmp/b.txt | sort | uniq -c | sort -rn | head -40; exit 1; fi
-          grep -E 'warning:.*(Artifact|Library)' /tmp/b.txt | sort -u | head || true
-      - run: |
-          sudo tcpdump -i any -l -n port 53 or port 5353 > /tmp/dns.txt 2>/tmp/dns.err &
-          swift test --skip-build --filter 'DNSSpike' 2>&1 | grep -E 'WAY|error|failed'
-          swift test --skip-build --filter 'ArtifactSandbox' 2>&1 | grep -E 'error|passed|failed' | cut -c1-1500 || true
-          sleep 2; sudo pkill tcpdump; sleep 1
-          grep -oE '(p[0-9]|inside|outside)-[a-z-]+\.example\.com' /tmp/dns.txt | sort | uniq -c
+          xcodebuild -project TachyonAI.xcodeproj -scheme ${{ matrix.scheme }} -destination '${{ matrix.destination }}' -derivedDataPath /tmp/dd CODE_SIGNING_ALLOWED=NO build > /tmp/b.txt 2>&1 || { grep -E 'error' /tmp/b.txt | sort -u | head -30; tail -5 /tmp/b.txt; exit 1; }
+          tail -3 /tmp/b.txt; find /tmp/dd -name 'ChatMark.png' | head -3

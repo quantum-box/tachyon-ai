@@ -185,7 +185,7 @@ private struct ChatView: View {
                     // Flexible below the saved width: a pane that insisted on its width made
                     // AppKit grow the window mid-layout, which crashed in a layout loop.
                     BrowserPane(pane: pane, artifactActions: ArtifactActions(
-                        canAsk: !model.isRunning && !model.isLoadingHistory && model.historyError == nil,
+                        canAsk: model.artifactsEnabled && !model.isRunning && !model.isLoadingHistory && model.historyError == nil,
                         ask: { model.send($0) },
                         suggest: { text in
                             model.draft = model.draft.isEmpty ? text : model.draft + "\n\n" + text

@@ -21,8 +21,20 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
+        shell: bash
         working-directory: apps/tachyon
     steps:
       - uses: actions/checkout@v4
       - name: Test
-        run: swift test
+        run: |
+          # An artifact's page must not even look a name up, which the tests cannot see.
+          sudo tcpdump -i any -l -n port 53 or port 5353 > "$RUNNER_TEMP/dns.txt" &
+          swift test
+          sleep 2
+          sudo pkill tcpdump
+      - name: Check that no name was looked up from inside the artifact sandbox
+        run: |
+          grep -oE '(inside|outside)-[a-z]+\.example\.com' "$RUNNER_TEMP/dns.txt" | sort | uniq -c
+          # Ordinary pages do look names up; without this the check would prove nothing.
+          grep -q 'outside-anchor\.example\.com' "$RUNNER_TEMP/dns.txt"
+          ! grep -q 'inside-[a-z]*\.example\.com' "$RUNNER_TEMP/dns.txt"
