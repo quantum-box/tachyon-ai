@@ -220,6 +220,7 @@ final class LeakServer: @unchecked Sendable {
             let port = http.port!.rawValue
             connection.start(queue: queue)
             // Counted when it arrives, even if nothing is ever asked for.
+            print("connected", port, Date())
             record("connection")
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, _, _ in
                 print("server got", port, Date(), data.map { String(decoding: $0.prefix(80), as: UTF8.self) } ?? "nothing")

@@ -44,6 +44,8 @@ struct ChatMessage: Identifiable {
     /// Files another client (Field) stored and listed with the message; by position
     /// in `attachments`, like `files`.
     var sharedFiles: [SharedFile] = []
+    /// What this reply made or changed: the last version of each artifact.
+    var artifacts: [ArtifactReference] = []
     /// What an assistant reply used, summed over its model round trips.
     var usage: TokenUsage?
 }
@@ -52,6 +54,7 @@ struct ChatMessage: Identifiable {
 /// and for a conversation replayed from history.
 struct Transcript {
     private(set) var messages: [ChatMessage] = []
+    private(set) var artifacts = ArtifactLibrary()
     private var lastSource: AgentEvent.TextSource?
     /// Field lists every file of the conversation with each message; a file is shown
     /// only with the message that first listed it.
@@ -94,9 +97,23 @@ struct Transcript {
             let index = replyIndex()
             messages[index].failure = message.isEmpty ? "返答を取得できませんでした。" : message
             messages[index].options = []
+        case .artifact(let name, _, let args):
+            runArtifactTool(name, args: args)
         case .activity, .openPage, .readPage, .workspace:
             break
         }
+    }
+
+    /// The same for a live call and one replayed from history, so both give the same versions.
+    @discardableResult
+    mutating func runArtifactTool(_ name: String, args: [String: Any]) -> ArtifactLibrary.Outcome {
+        let outcome = artifacts.run(name, args: args)
+        if case .changed(let reference) = outcome {
+            let index = replyIndex()
+            messages[index].artifacts.removeAll { $0.artifactID == reference.artifactID }
+            messages[index].artifacts.append(reference)
+        }
+        return outcome
     }
 
     /// Only offer to put a failed request back when all its files are still
@@ -113,7 +130,7 @@ struct Transcript {
     mutating func finishReply() {
         guard let last = messages.last else { return }
         if last.role == .assistant {
-            guard last.failure == nil, !last.stopped, last.options.isEmpty,
+            guard last.failure == nil, !last.stopped, last.options.isEmpty, last.artifacts.isEmpty,
                   last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         }
         apply(.failure("返答がありませんでした。もう一度お試しください。"))
@@ -213,6 +230,17 @@ final class ChatModel: ObservableObject {
     /// Asks the user whether the agent may write a file in the project's folder.
     /// Without it, writes are declined unless the project allows them.
     var onConfirmWrite: ((Project, WorkspaceTools.WriteRequest) async -> Bool)?
+    /// Shows a new version of an artifact and returns the problems its page ran into.
+    /// Without it, the agent is not offered artifacts (iOS).
+    var onArtifact: ((Artifact, ArtifactReference) async -> [String])?
+
+    static let artifactsFeature = "aip.artifacts"
+    /// Off until the server says that this tenant has artifacts.
+    @Published private(set) var artifactsEnabled = false
+
+    func artifact(_ id: Artifact.ID) -> Artifact? { transcript.artifacts[id] }
+
+    func libraryAPI() -> LibraryAPI { api.libraryAPI() }
 
     // MARK: - Projects
 
@@ -405,6 +433,10 @@ final class ChatModel: ObservableObject {
         if project?.folderBookmark != nil {
             tools += WorkspaceTools.definitions
         }
+        let offersArtifacts = artifactsEnabled && onArtifact != nil
+        if offersArtifacts {
+            tools += ArtifactTools.definitions
+        }
 
         let generation = self.generation
         let selectedModel = self.selectedModel
@@ -424,7 +456,8 @@ final class ChatModel: ObservableObject {
                 }
                 let events = api.execute(
                     sessionID: sessionID, task: task, model: selectedModel, effort: effort,
-                    attachments: files, clientTools: tools, instructions: project?.agentInstructions)
+                    attachments: files, clientTools: tools, instructions: project?.agentInstructions,
+                    maximumOutputTokens: offersArtifacts ? ArtifactTools.maximumOutputTokens : nil)
                 for try await event in events {
                     guard generation == self.generation else { return }
                     if case .usage(let usage) = event {
@@ -439,6 +472,10 @@ final class ChatModel: ObservableObject {
                     }
                     if case .workspace(let name, let toolID, let args) = event {
                         answerWorkspace(name, args: args, project: project, sessionID: sessionID, toolID: toolID)
+                    }
+                    if case .artifact(let name, let toolID, let args) = event {
+                        answerArtifact(name, args: args, sessionID: sessionID, toolID: toolID)
+                        continue
                     }
                     if case .activity(let description) = event {
                         activity = description
@@ -506,6 +543,35 @@ final class ChatModel: ObservableObject {
                 }
             } else {
                 answer = ("The project's folder is not available on this device.", true)
+            }
+            guard !Task.isCancelled, generation == self.generation else { return }
+            do {
+                try await api.submitToolResult(
+                    sessionID: sessionID, toolID: toolID, result: answer.text, isError: answer.isError)
+            } catch {
+                guard generation == self.generation else { return }
+                transcript.apply(.failure(ChatErrorMessage.describe(error)))
+            }
+        })
+    }
+
+    /// Runs an artifact tool at once, so versions follow the order of the calls, then shows
+    /// the page and tells the agent how that went.
+    private func answerArtifact(_ name: String, args: [String: Any], sessionID: String, toolID: String) {
+        let generation = self.generation
+        let outcome = transcript.runArtifactTool(name, args: args)
+        activity = "画面を準備中…"
+        pageReads.append(Task {
+            let answer: (text: String, isError: Bool)
+            switch outcome {
+            case .changed(let reference):
+                guard let artifact = transcript.artifacts[reference.artifactID] else { return }
+                let problems = await onArtifact?(artifact, reference) ?? []
+                answer = (ArtifactTools.result(reference, problems: problems), false)
+            case .read(let text):
+                answer = (text, false)
+            case .failed(let reason):
+                answer = (reason, true)
             }
             guard !Task.isCancelled, generation == self.generation else { return }
             do {
@@ -608,6 +674,7 @@ final class ChatModel: ObservableObject {
         modelRefreshID += 1
         models = []
         defaultModel = nil
+        artifactsEnabled = false
         isRefreshingSessions = false
         sessions = []
         sessionsError = nil
@@ -673,6 +740,10 @@ final class ChatModel: ObservableObject {
     func refreshModels() async {
         modelRefreshID += 1
         let requestID = modelRefreshID
+        // Kept as it was when the server cannot be reached.
+        if let features = try? await api.enabledFeatures([Self.artifactsFeature]), requestID == modelRefreshID {
+            artifactsEnabled = features.contains(Self.artifactsFeature)
+        }
         guard let (models, defaultModel) = try? await api.listModels(),
               requestID == modelRefreshID else { return }
         self.models = models

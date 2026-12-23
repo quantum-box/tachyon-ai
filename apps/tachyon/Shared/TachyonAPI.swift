@@ -70,6 +70,8 @@ enum AgentEvent {
     case readPage(toolID: String)
     /// The agent called one of the project folder's tools; it waits for `submitToolResult`.
     case workspace(name: String, toolID: String, args: [String: Any])
+    /// The agent called one of the artifact tools; live, it waits for `submitToolResult`.
+    case artifact(name: String, toolID: String, args: [String: Any])
 }
 
 struct ModelInfo: Identifiable, Equatable {
@@ -203,7 +205,8 @@ final class TachyonAPI {
     /// Cancelling the consuming task closes the connection, which stops the run.
     func execute(
         sessionID: String, task: String, model: String?, effort: ReasoningEffort,
-        attachments: [Attachment] = [], clientTools: [[String: Any]] = [], instructions: String? = nil
+        attachments: [Attachment] = [], clientTools: [[String: Any]] = [], instructions: String? = nil,
+        maximumOutputTokens: Int? = nil
     ) -> AsyncThrowingStream<AgentEvent, Error> {
         AsyncThrowingStream { continuation in
             let work = Task { @MainActor in
@@ -218,6 +221,9 @@ final class TachyonAPI {
                     ]
                     if !clientTools.isEmpty {
                         body["client_tools"] = clientTools
+                    }
+                    if let maximumOutputTokens {
+                        body["max_output_tokens"] = maximumOutputTokens
                     }
                     if let instructions, !instructions.isEmpty {
                         body["user_custom_instructions"] = instructions
@@ -280,7 +286,7 @@ final class TachyonAPI {
         "url_fetch": "ページを読み込み中…",
     ]
 
-    private static func events(from chunk: [String: Any]) -> [AgentEvent] {
+    static func events(from chunk: [String: Any]) -> [AgentEvent] {
         // Chunks from sub-agents are tagged with `agent`; only the main reply is shown.
         guard chunk["agent"] == nil else { return [] }
 
@@ -316,6 +322,10 @@ final class TachyonAPI {
             if let name = chunk["tool_name"] as? String, WorkspaceTools.names.contains(name),
                let toolID = chunk["tool_id"] as? String {
                 return [.workspace(name: name, toolID: toolID, args: chunk["args"] as? [String: Any] ?? [:])]
+            }
+            if let name = chunk["tool_name"] as? String, ArtifactTools.names.contains(name),
+               let toolID = chunk["tool_id"] as? String {
+                return [.artifact(name: name, toolID: toolID, args: chunk["args"] as? [String: Any] ?? [:])]
             }
             // Fire-and-forget client tools: the server does not wait for a result.
             guard chunk["tool_name"] as? String == ClientTools.openInBrowser,
@@ -366,6 +376,34 @@ final class TachyonAPI {
                 provider: item["provider"] as? String ?? "")
         }
         return (list, config.chatModel)
+    }
+
+    // MARK: - Feature flags
+
+    /// Which of `keys` are on for this tenant.
+    func enabledFeatures(_ keys: [String]) async throws -> Set<String> {
+        let config = try await auth.config()
+        let request = try makeRequest(config, "POST", "v1/feature-flags/values", body: ["keys": keys])
+        let (data, response) = try await session.data(for: request)
+        try Self.check(response, data)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let values = json["values"] as? [[String: Any]] else {
+            throw APIError.badResponse
+        }
+        return Set(values.compactMap { $0["enabled"] as? Bool == true ? $0["key"] as? String : nil })
+    }
+
+    // MARK: - Library
+
+    /// Library, for placing artifacts, as the signed-in user.
+    func libraryAPI() -> LibraryAPI {
+        let context = auth.contextID
+        return LibraryAPI(session: session) { [self] method, path, query, body in
+            guard auth.contextID == context else { throw CancellationError() }
+            let config = try await auth.config()
+            guard auth.contextID == context else { throw CancellationError() }
+            return try makeRequest(config, method, path, query: query, body: body, base: Settings.load().libraryAPIURL)
+        }
     }
 
     // MARK: - Stored files
@@ -475,10 +513,10 @@ final class TachyonAPI {
 
     private func makeRequest(
         _ config: Config, _ method: String, _ path: String,
-        query: [String: String] = [:], body: [String: Any]? = nil
+        query: [String: String] = [:], body: [String: Any]? = nil, base: URL? = nil
     ) throws -> URLRequest {
         var components = URLComponents(
-            url: config.apiURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+            url: (base ?? config.apiURL).appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty {
             components.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
         }

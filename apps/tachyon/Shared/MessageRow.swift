@@ -9,13 +9,15 @@ struct MessageRow: View {
     var onOpenFile: ((Attachment) -> Void)?
     var onOpenSharedFile: ((SharedFile) -> Void)?
     var onOpenReply: (() -> Void)?
+    var onOpenArtifact: ((ArtifactReference) -> Void)?
 
     var body: some View {
         switch message.role {
         case .user:
             userMessage
         case .assistant:
-            if !message.text.isEmpty || message.failure != nil || message.stopped || !message.options.isEmpty {
+            if !message.text.isEmpty || message.failure != nil || message.stopped || !message.options.isEmpty
+                || !message.artifacts.isEmpty {
                 reply
             }
         }
@@ -75,6 +77,27 @@ struct MessageRow: View {
         }
     }
 
+    /// Opens the page beside the chat; where there is no side pane, it only names it.
+    @ViewBuilder
+    private func artifact(_ reference: ArtifactReference) -> some View {
+        let label = Label("\(reference.title) 版\(reference.version)", systemImage: "wand.and.sparkles")
+            .font(.callout)
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.quaternary, in: .capsule)
+        if let onOpenArtifact {
+            Button { onOpenArtifact(reference) } label: { label }
+                .buttonStyle(.plain)
+                .help("右に表示")
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                label
+                Text("Mac 版で開けます").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var reply: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 7) {
@@ -113,6 +136,10 @@ struct MessageRow: View {
             MarkdownView(message.text)
                 .equatable()
                 .lineSpacing(4)
+        }
+
+        ForEach(message.artifacts, id: \.artifactID) { reference in
+            artifact(reference)
         }
 
         if let failure = message.failure {

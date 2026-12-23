@@ -7,32 +7,31 @@ import XCTest
 final class DNSSpikeTests: XCTestCase {
     static let ways: [(String, String)] = [
         ("nothing", "<p>x"),
-        ("blank-frame-image", "<script>const f = document.createElement('iframe'); document.body.append(f); f.contentDocument.body.innerHTML = '<img src=\"@\">'</script>"),
-        ("javascript-frame", "<script>const f = document.createElement('iframe'); f.src = `javascript:fetch('@', {mode: 'no-cors'})`; document.body.append(f)</script>"),
-        ("blob-frame", "<script>const f = document.createElement('iframe'); f.src = URL.createObjectURL(new Blob([`<img src='@'>`], {type: 'text/html'})); document.body.append(f)</script>"),
-        ("blob-navigation", "<script>location.href = URL.createObjectURL(new Blob([`<img src='@'>`], {type: 'text/html'}))</script>"),
-        ("document-write", "<script>document.open(); document.write(`<img src='@'>`); document.close()</script>"),
-        ("service-worker", "<script>navigator.serviceWorker.register('@')</script>"),
-        ("img", "<img src='@'>"),
-        ("img-srcset", "<img srcset='@ 1x'>"),
-        ("webtransport", "<script>new WebTransport('S@')</script>"),
-        ("webtransport-pool", "<script>new WebTransport('S@', {allowPooling: true})</script>"),
-        ("webtransport-tcp", "<script>new WebTransport('S@', {requireUnreliable: false})</script>"),
-        ("webtransport-worker", "<script>new Worker(URL.createObjectURL(new Blob([`new WebTransport('S@')`])))</script>"),
-        ("webtransport-frame", "<script>const f = document.createElement('iframe'); document.body.append(f); new f.contentWindow.WebTransport('S@')</script>"),
-        ("webtransport-deleted", "<script>delete window.WebTransport; try { new WebTransport('S@') } catch {}</script>"),
-        ("fetch-https", "<script>fetch('S@', {mode: 'no-cors'})</script>"),
-        ("img-https", "<img src='S@'>"),
-        ("preconnect-https", "<link rel=preconnect href='S@'>"),
-        ("websocket-https", "<script>new WebSocket('S@'.replace('https', 'wss'))</script>"),
+        ("eval", "<script>eval(`fetch('@', {mode: 'no-cors'})`)</script>"),
+        ("location", "<script>location.href = '@'</script>"),
+        ("location-replace", "<script>location.replace('@')</script>"),
+        ("top-location", "<script>top.location = '@'</script>"),
+        ("window-open", "<script>window.open('@')</script>"),
+        ("anchor-click", "<script>const a = document.createElement('a'); a.href = '@'; document.body.append(a); a.click()</script>"),
+        ("anchor-blank", "<script>const a = document.createElement('a'); a.href = '@'; document.body.append(a); a.target = '_blank'; a.click()</script>"),
+        ("anchor-ping", "<script>const a = document.createElement('a'); a.href = '#x'; a.ping = '@'; document.body.append(a); a.click()</script>"),
+        ("anchor-download", "<script>const a = document.createElement('a'); a.href = '@'; document.body.append(a); a.download = 'x'; a.click()</script>"),
+        ("anchor-mousedown", "<script>const a = document.createElement('a'); a.href = '@'; document.body.append(a); a.textContent = 'x'; a.dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))</script>"),
+        ("form-get", "<script>const f = document.createElement('form'); f.action = '@'; document.body.append(f); f.submit()</script>"),
+        ("form-post-blank", "<script>const f = document.createElement('form'); f.action = '@'; document.body.append(f); f.method = 'post'; f.target = '_blank'; f.submit()</script>"),
+        ("form-post", "<script>const f = document.createElement('form'); f.action = '@'; document.body.append(f); f.method = 'post'; f.submit()</script>"),
+        ("blank-frame", "<script>const f = document.createElement('iframe'); document.body.append(f); f.contentWindow.fetch('@', {mode: 'no-cors'})</script>"),
+        ("frame-location", "<script>const f = document.createElement('iframe'); document.body.append(f); f.contentWindow.location = '@'</script>"),
+        ("meta-refresh", "<meta http-equiv=refresh content='0;url=@'>"),
+        ("xslt", "<script>const p = new DOMParser(), x = new XSLTProcessor(); x.importStylesheet(p.parseFromString(`<xsl:stylesheet version='1.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'><xsl:template match='/'><r><xsl:copy-of select=\"document('@')\"/></r></xsl:template></xsl:stylesheet>`, 'text/xml')); x.transformToFragment(p.parseFromString('<a/>', 'text/xml'), document)</script>"),
     ]
 
     func testWhichWayConnects() async throws {
         for (name, html) in Self.ways {
-            for host in ["localhost", "127.0.0.1"] {
-                for lockdown in [true, false] {
+            for host in ["localhost", "127.0.0.1", "HOST"] {
+                for lockdown in [true] {
                     let server = try await LeakServer.start()
-                    let url = server.url(for: name).absoluteString.replacingOccurrences(of: "localhost", with: host)
+                    let url = server.url(for: name).absoluteString.replacingOccurrences(of: "localhost:", with: host == "HOST" ? "inside-\(name).example.com:" : "\(host):")
                     let filled = "<!doctype html><body>" + html
                         .replacingOccurrences(of: "S@", with: url.replacingOccurrences(of: "http:", with: "https:"))
                         .replacingOccurrences(of: "@", with: url)
@@ -44,13 +43,5 @@ final class DNSSpikeTests: XCTestCase {
                 }
             }
         }
-        let box = try await ArtifactSandbox(html: """
-            <!doctype html><script>
-            const w = new Worker(URL.createObjectURL(new Blob([`postMessage(typeof WebTransport)`])));
-            w.onmessage = (e) => { document.title = [typeof WebTransport, e.data, typeof RTCPeerConnection].join(); };
-            </script>
-            """)
-        _ = await box.load()
-        print("WAY types page,worker,rtc:", box.page.title)
     }
 }

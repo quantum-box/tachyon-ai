@@ -18,6 +18,7 @@ struct Settings {
     static let chatOnly = Bundle.main.object(forInfoDictionaryKey: "TachyonChatOnly") as? Bool == true
     var apiURL = URL(string: "https://api.n1.tachy.one")!
     var realtimeURL = URL(string: "wss://api.openai.com/v1/realtime")!
+    var libraryAPIURL = URL(string: "https://library-api.txcloud.app")!
     var cognitoDomain = URL(string: "https://auth-pool.n1.tachy.one")!
     /// Tachyon's own services: the side pane's menu opens them, and the agent knows them by name.
     var sites = [
@@ -49,6 +50,7 @@ struct Settings {
     private struct File: Decodable {
         var apiURL: String?
         var realtimeURL: String?
+        var libraryAPIURL: String?
         var cognitoDomain: String?
         /// Replaces the list of sites.
         var sites: [FileSite]?
@@ -75,6 +77,7 @@ struct Settings {
         }
         if let url = file.apiURL.flatMap(URL.init(string:)) { settings.apiURL = url }
         if let url = file.realtimeURL.flatMap(URL.init(string:)) { settings.realtimeURL = url }
+        if let url = file.libraryAPIURL.flatMap(URL.init(string:)) { settings.libraryAPIURL = url }
         if let url = file.cognitoDomain.flatMap(URL.init(string:)) { settings.cognitoDomain = url }
         if let sites = file.sites {
             settings.sites = sites.compactMap { site in

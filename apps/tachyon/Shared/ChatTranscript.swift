@@ -9,6 +9,7 @@ struct ChatTranscript: View {
     var onOpenFile: ((Attachment) -> Void)?
     var onOpenSharedFile: ((SharedFile) -> Void)?
     var onOpenReply: ((ChatMessage) -> Void)?
+    var onOpenArtifact: ((ArtifactReference) -> Void)?
 
     var body: some View {
         Group {
@@ -59,7 +60,8 @@ struct ChatTranscript: View {
                         } : nil,
                         onOpenFile: onOpenFile,
                         onOpenSharedFile: onOpenSharedFile,
-                        onOpenReply: onOpenReply.map { show in { show(message) } })
+                        onOpenReply: onOpenReply.map { show in { show(message) } },
+                        onOpenArtifact: onOpenArtifact)
                 }
                 if let status {
                     HStack(spacing: 10) {
