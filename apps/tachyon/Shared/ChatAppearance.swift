@@ -21,14 +21,13 @@ struct ChatMark: View {
 
     private static let mark: Image = {
         #if SWIFT_PACKAGE
-        // SwiftPM puts resources in a separate bundle. The standalone dev
-        // app copies the PNG into its own Resources directory instead.
-        let bundle = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main : Bundle.module
-        if let url = bundle.url(forResource: "ChatMark", withExtension: "png"),
-           let image = NSImage(contentsOf: url) {
-            return Image(nsImage: image)
-        }
-        return Image("ChatMark", bundle: bundle)
+        // SwiftPM cannot reach into an asset catalog on every Xcode. The standalone
+        // dev app has a copy of the PNG in its Resources; tests read the source file.
+        let url = Bundle.main.url(forResource: "ChatMark", withExtension: "png")
+            ?? URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Assets/Assets.xcassets/ChatMark.imageset/ChatMark.png")
+        return NSImage(contentsOf: url).map(Image.init(nsImage:)) ?? Image(systemName: "sparkle")
         #else
         return Image(.chatMark)
         #endif

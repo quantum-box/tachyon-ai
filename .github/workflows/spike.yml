@@ -4,29 +4,24 @@ on:
     branches: [cfeature/artifacts]
 permissions:
   contents: read
+concurrency:
+  group: spike
+  cancel-in-progress: true
 jobs:
   t:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: apps/tachyon
     steps:
       - uses: actions/checkout@v4
-      - run: ls -d /Applications/Xcode*; for x in /Applications/Xcode_*.app; do DEVELOPER_DIR=$x swift --version 2>/dev/null | head -1; done; swift package describe 2>&1 | head -40
-      - name: build
-        run: |
-          set -o pipefail
-          for x in "" $(ls -rd /Applications/Xcode_2*.app); do
-            [ -n "$x" ] && export DEVELOPER_DIR=$x/Contents/Developer
-            rm -rf .build; echo "== $x"
-            if swift build --build-tests > /tmp/b.txt 2>&1; then echo ok; echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> $GITHUB_ENV; exit 0; fi
-            grep -E 'error|warning: .*(esource|unhandled)' /tmp/b.txt | sort | uniq -c | head -20
-          done
-          exit 1
+      - run: |
+          if ! swift build --build-tests > /tmp/b.txt 2>&1; then grep -E 'error|warning' /tmp/b.txt | sort | uniq -c | sort -rn | head -40; exit 1; fi
       - run: |
           sudo tcpdump -i any -l -n port 53 or port 5353 > /tmp/dns.txt 2>/tmp/dns.err &
-          swift test --skip-build --filter 'DNSSpike' 2>&1 | tail -20
+          swift test --skip-build --filter 'DNSSpike' 2>&1 | tail -8
           sleep 2; sudo pkill tcpdump; sleep 1
           grep -oE '(inside|outside)-[a-z]+\.example\.com' /tmp/dns.txt | sort | uniq -c; tail -3 /tmp/dns.err
       - run: swift test --skip-build --filter 'ArtifactSandbox' 2>&1 | tail -200
+      - run: swift test --skip-build --skip 'ArtifactSandbox|DNSSpike' 2>&1 | tail -20

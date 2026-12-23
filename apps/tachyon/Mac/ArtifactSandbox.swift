@@ -23,7 +23,7 @@ final class ArtifactSandbox {
     /// Where the app's own script records problems. The page cannot see this world.
     private static let monitor = WKContentWorld.world(name: "artifact-monitor")
 
-    static let contentSecurityPolicy = [
+    nonisolated static let contentSecurityPolicy = [
         "default-src 'none'",
         "script-src 'unsafe-inline' 'unsafe-eval' blob:",
         "style-src 'unsafe-inline'",

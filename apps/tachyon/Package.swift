@@ -16,9 +16,8 @@ let package = Package(
         .executableTarget(
             name: "TachyonAI",
             path: ".",
-            exclude: ["Config", "iOS", "scripts", "Tests", "README.md"] + generated,
-            sources: ["Mac", "Shared"],
-            resources: [.copy("Assets/Assets.xcassets/ChatMark.imageset/ChatMark.png")]
+            exclude: ["Assets", "Config", "iOS", "scripts", "Tests", "README.md"] + generated,
+            sources: ["Mac", "Shared"]
         ),
         .testTarget(name: "TachyonAITests", dependencies: ["TachyonAI"])
     ]
