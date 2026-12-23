@@ -1,0 +1,42 @@
+# Runs the Mac app's tests on pull requests that touch the app.
+name: Mac tests
+
+on:
+  pull_request:
+    paths:
+      - "apps/tachyon/**"
+      - ".github/workflows/mac-tests.yml"
+      - "!**.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/tachyon
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: |
+          # An artifact's page must not even look a name up or knock at an address, which the
+          # tests themselves cannot see.
+          sudo tcpdump -i any -l -n 'port 53 or port 5353 or net 198.51.100.0/24 or net 192.0.2.0/24 or net 10.254.253.0/24 or ip6 net 2001:db8::/32' > "$RUNNER_TEMP/network.txt" &
+          swift test
+          sleep 2
+          sudo pkill tcpdump
+      - name: Check that nothing reached the network from inside the artifact sandbox
+        run: |
+          grep -oE '(inside|outside)-[a-z]+\.example\.com|(198\.51\.100|192\.0\.2|10\.254\.253)\.[0-9]+|2001:db8::[0-9]+' "$RUNNER_TEMP/network.txt" | sort | uniq -c
+          # Ordinary pages do reach out; without this the check would prove nothing.
+          grep -q 'outside-anchor\.example\.com' "$RUNNER_TEMP/network.txt"
+          grep -q '198\.51\.100\.5\.' "$RUNNER_TEMP/network.txt"
+          ! grep -E 'inside-[a-z]+\.example\.com|192\.0\.2\.|10\.254\.253\.|2001:db8::' "$RUNNER_TEMP/network.txt"

@@ -184,7 +184,14 @@ private struct ChatView: View {
                                 maxWidth: detailWidth - Self.conversationMinWidth - PaneDivider.thickness)
                     // Flexible below the saved width: a pane that insisted on its width made
                     // AppKit grow the window mid-layout, which crashed in a layout loop.
-                    BrowserPane(pane: pane)
+                    BrowserPane(pane: pane, artifactActions: ArtifactActions(
+                        canAsk: model.artifactsEnabled && !model.isRunning && !model.isLoadingHistory && model.historyError == nil,
+                        ask: { model.send($0) },
+                        suggest: { text in
+                            model.draft = model.draft.isEmpty ? text : model.draft + "\n\n" + text
+                            inputFocused = true
+                        },
+                        library: { model.libraryAPI() }))
                         .frame(minWidth: Self.paneMinWidth, idealWidth: paneWidth, maxWidth: paneWidth)
                         .layoutPriority(1)
                         .transition(.move(edge: .trailing))
@@ -240,6 +247,11 @@ private struct ChatView: View {
             // in, adds a web view to a layout pass already under way.
             model.onOpenPage = { [pane] url in DispatchQueue.main.async { pane.open(url) } }
             model.onReadPage = { await readPageForAgent() }
+            model.onArtifact = { [pane] artifact, reference in
+                // After the current update, as with web pages.
+                await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+                return await pane.open(artifact, version: reference.version)
+            }
             model.onConfirmWrite = { project, request in await confirmWrite(project, request) }
         }
         .alert(
@@ -420,7 +432,11 @@ private struct ChatView: View {
             focusInput: { inputFocused = true },
             onOpenFile: { pane.open($0) },
             onOpenSharedFile: openSharedFile,
-            onOpenReply: openReply)
+            onOpenReply: openReply,
+            onOpenArtifact: { reference in
+                guard let artifact = model.artifact(reference.artifactID) else { return }
+                Task { await pane.open(artifact, version: reference.version) }
+            })
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .frame(minWidth: Self.conversationMinWidth, minHeight: 320)
             .navigationTitle(model.conversationTitle)

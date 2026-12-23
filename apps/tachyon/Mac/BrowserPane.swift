@@ -10,6 +10,7 @@ final class BrowserTab: Identifiable {
         /// A reply, rendered as Markdown, or a text file, shown as it is.
         case document(title: String, text: String, isMarkdown: Bool)
         case image(title: String, image: NSImage)
+        case artifact(ArtifactTab)
     }
 
     let id = UUID()
@@ -31,6 +32,8 @@ final class BrowserTab: Identifiable {
             return page.url?.host() ?? "新しいタブ"
         case .document(let title, _, _), .image(let title, _):
             return title
+        case .artifact(let tab):
+            return tab.shown.title
         }
     }
 
@@ -164,6 +167,21 @@ final class BrowserPaneModel: ObservableObject {
         }
     }
 
+    /// Shows a version of an artifact, in the tab it already has if there is one, and
+    /// returns the problems its page ran into.
+    @discardableResult
+    func open(_ artifact: Artifact, version: Int) async -> [String] {
+        for tab in tabs {
+            guard case .artifact(let open) = tab.content, open.artifact.id == artifact.id else { continue }
+            selectedTabID = tab.id
+            isShown = true
+            return await open.show(artifact, version: version)
+        }
+        let open = ArtifactTab(artifact: artifact, version: version)
+        insert(BrowserTab(content: .artifact(open)))
+        return await open.show(artifact, version: version)
+    }
+
     /// The selected tab's page as text for the agent: nil when no web page is open.
     /// URL, title and text come from one evaluation, so they describe the same document
     /// even if the tab navigates meanwhile: the URL decides whether the user is asked.
@@ -230,6 +248,7 @@ final class BrowserPaneModel: ObservableObject {
 /// The tab strip and the selected page.
 struct BrowserPane: View {
     @ObservedObject var pane: BrowserPaneModel
+    var artifactActions: ArtifactActions?
     @State private var importing = false
 
     var body: some View {
@@ -246,6 +265,9 @@ struct BrowserPane: View {
                         .id(tab.id)
                 case .image(_, let image):
                     ImageTabView(image: image)
+                        .id(tab.id)
+                case .artifact(let artifact):
+                    ArtifactView(tab: artifact, actions: artifactActions)
                         .id(tab.id)
                 }
             } else {
@@ -364,6 +386,7 @@ private struct TabChip: View {
         case .document(_, _, true): return "doc.richtext"
         case .document: return "doc.plaintext"
         case .image: return "photo"
+        case .artifact: return "wand.and.sparkles"
         }
     }
 }
