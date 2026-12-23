@@ -4,12 +4,13 @@ import WebKit
 /// Runs the page an agent wrote, cut off from everything around it.
 ///
 /// The code is not trusted: the agent may have been steered by a web page it read.
-/// So a page gets no network, no other pages, no storage, none of the browser pane's
-/// sign-ins and no channel to the app. Several independent layers hold the network
+/// So a page gets no network, no other pages, nothing of the browser pane's sign-ins or
+/// of another artifact, and no channel to the app. What it stores is gone when it closes. Several independent layers hold the network
 /// shut, because no single one covers every way out:
 ///
 /// - The page is served by the app itself with a CSP that allows only inline code and
-///   `data:`/`blob:` resources, and sandboxes it into an origin of its own.
+///   `data:`/`blob:` resources. (No `sandbox` directive: it adds no protection here and
+///   hides the text of script errors, which the agent needs.)
 /// - Content rules stop anything that reaches the network layer anyway.
 /// - The navigation decider refuses to leave the page, which CSP does not cover.
 /// - Lockdown Mode turns off WebRTC, which neither CSP nor content rules cover.
@@ -36,8 +37,6 @@ final class ArtifactSandbox {
         "object-src 'none'",
         "base-uri 'none'",
         "form-action 'none'",
-        // Forms are allowed so that their submit handlers run; `form-action` stops sending.
-        "sandbox allow-scripts allow-forms",
     ].joined(separator: "; ")
 
     /// Never falls back to a page without the content rules: no rules, no page.

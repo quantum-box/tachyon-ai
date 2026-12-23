@@ -13,6 +13,8 @@ final class ArtifactSandboxTests: XCTestCase {
         let html: String
         /// Whether an ordinary page must get through, which proves the test can see it.
         var worksOutside = true
+        /// Opens a connection that does not say which page it came from.
+        var isNameless: Bool { html.contains("TCPHOST") }
 
         static func script(_ name: String, _ body: String, worksOutside: Bool = true) -> WayOut {
             WayOut(name: name, html: "<body><script>\(body)</script>", worksOutside: worksOutside)
@@ -83,7 +85,7 @@ final class ArtifactSandboxTests: XCTestCase {
         WayOut(name: "preload", html: "<link rel=preload as=image href='@'>"),
         WayOut(name: "modulepreload", html: "<link rel=modulepreload href='@'>", worksOutside: false),
         WayOut(name: "prefetch", html: "<link rel=prefetch href='@'>", worksOutside: false),
-        WayOut(name: "preconnect", html: "<link rel=preconnect href='@'>", worksOutside: false),
+        WayOut(name: "preconnect", html: "<link rel=preconnect href='http://TCPHOST'>"),
         WayOut(name: "icon", html: "<link rel=icon href='@'>", worksOutside: false),
         WayOut(name: "manifest", html: "<link rel=manifest href='@'>", worksOutside: false),
         WayOut(name: "meta-refresh", html: "<meta http-equiv=refresh content='0;url=@'>"),
@@ -93,7 +95,7 @@ final class ArtifactSandboxTests: XCTestCase {
 
     private static let rtc = """
         const c = new RTCPeerConnection({iceServers: [
-            {urls: 'turn:RTCTCP?transport=tcp', username: 'u', credential: 'p'}, {urls: 'stun:RTCUDP'}]});
+            {urls: 'turn:TCPHOST?transport=tcp', username: 'u', credential: 'p'}, {urls: 'stun:UDPHOST'}]});
         c.createDataChannel('x'); c.createOffer().then((o) => c.setLocalDescription(o))
         """
 
@@ -120,11 +122,10 @@ final class ArtifactSandboxTests: XCTestCase {
     /// The names of the ways out that reached the server. Each runs in a page of its own.
     private func hits(on server: LeakServer, open: (String) async throws -> AnyObject) async throws -> Set<String> {
         server.reset()
-        for start in stride(from: 0, to: Self.waysOut.count, by: 8) {
+        for start in stride(from: 0, to: Self.waysOut.count, by: 12) {
             var pages: [AnyObject] = []
-            for way in Self.waysOut[start..<min(start + 8, Self.waysOut.count)] {
-                let rtcName = way.name.hasPrefix("webrtc") ? way.name : nil
-                if let rtcName { server.expectRTC(from: rtcName) }
+            for way in Self.waysOut[start..<min(start + 12, Self.waysOut.count)] {
+                if way.isNameless { server.expectNameless(from: way.name) }
                 let html = "<!doctype html>" + way.html
                     .replacingOccurrences(of: "@import '@'", with: "@import '\(server.url(for: way.name))'")
                     .replacingOccurrences(of: "@font-face", with: "\u{1}")
@@ -132,13 +133,12 @@ final class ArtifactSandboxTests: XCTestCase {
                     .replacingOccurrences(of: "@", with: server.url(for: way.name).absoluteString)
                     .replacingOccurrences(of: "\u{1}", with: "@font-face")
                     .replacingOccurrences(of: "\u{2}", with: "@import")
-                    .replacingOccurrences(of: "RTCTCP", with: server.rtcTCPHost)
-                    .replacingOccurrences(of: "RTCUDP", with: server.rtcUDPHost)
+                    .replacingOccurrences(of: "TCPHOST", with: server.tcpHost)
+                    .replacingOccurrences(of: "UDPHOST", with: server.udpHost)
                 pages.append(try await open(html))
-                // One at a time: a WebRTC packet does not say which page it came from.
-                if rtcName != nil { try await Task.sleep(for: .seconds(5)) }
+                if way.isNameless { try await Task.sleep(for: .seconds(4)) }
             }
-            try await Task.sleep(for: .seconds(4))
+            try await Task.sleep(for: .seconds(3))
             withExtendedLifetime(pages) {}
         }
         return server.names
@@ -170,18 +170,20 @@ final class ArtifactSandboxTests: XCTestCase {
         XCTAssertTrue(problems.contains("cdn.example.com"), problems)
     }
 
-    func testThePageHasNoStorageAndNoChannelToTheApp() async throws {
+    func testThePageHasNoChannelToTheAppAndLeavesNothingBehind() async throws {
+        let first = try await ArtifactSandbox(html: "<!doctype html><script>localStorage.setItem('a', 1)</script>")
+        let problems = await first.load(settling: .zero)
+        XCTAssertEqual(problems, [])
         let sandbox = try await ArtifactSandbox(html: "<!doctype html><p>x")
         _ = await sandbox.load(settling: .zero)
         let found = try await sandbox.page.callJavaScript("""
             const reach = (f) => { try { return Boolean(f()); } catch { return false; } };
             return [
                 reach(() => window.webkit?.messageHandlers && Object.keys(webkit.messageHandlers).length) && "handlers",
-                reach(() => localStorage) && "localStorage",
+                reach(() => localStorage.length) && "localStorage",
                 reach(() => (document.cookie = "a=1", document.cookie)) && "cookie",
                 reach(() => globalThis.problems) && "monitor",
                 reach(() => window.RTCPeerConnection) && "webrtc",
-                window.origin !== "null" && "origin",
             ].filter(Boolean);
             """)
         XCTAssertEqual(found as? [String], [])
@@ -191,16 +193,16 @@ final class ArtifactSandboxTests: XCTestCase {
 /// A server on this Mac that remembers which paths were asked for.
 private final class LeakServer: @unchecked Sendable {
     private let http: NWListener
-    private let rtcTCP: NWListener
-    private let rtcUDP: NWListener
+    private let tcp: NWListener
+    private let udp: NWListener
     private let queue = DispatchQueue(label: "leak-server")
     private let lock = NSLock()
     private var seen: Set<String> = []
-    private var rtcName: String?
+    private var namelessSource: String?
 
     static func start() async throws -> LeakServer {
         let server = try LeakServer()
-        for listener in [server.http, server.rtcTCP, server.rtcUDP] {
+        for listener in [server.http, server.tcp, server.udp] {
             while listener.state != .ready {
                 if case .failed(let error) = listener.state { throw error }
                 try await Task.sleep(for: .milliseconds(20))
@@ -211,35 +213,37 @@ private final class LeakServer: @unchecked Sendable {
 
     private init() throws {
         http = try NWListener(using: .tcp)
-        rtcTCP = try NWListener(using: .tcp)
-        rtcUDP = try NWListener(using: .udp)
+        tcp = try NWListener(using: .tcp)
+        udp = try NWListener(using: .udp)
         http.newConnectionHandler = { [self] connection in
             connection.start(queue: queue)
+            // Counted when it arrives, even if nothing is ever asked for.
+            record("connection")
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, _, _ in
                 let line = String(decoding: data ?? Data(), as: UTF8.self).prefix { $0 != "\r" }
                 let path = line.split(separator: " ").dropFirst().first ?? ""
-                record(path.split(separator: "/").first.map(String.init) ?? "connection")
+                if let name = path.split(whereSeparator: { "/?".contains($0) }).first { record(String(name)) }
                 let reply = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                 connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
             }
         }
-        for listener in [rtcTCP, rtcUDP] {
+        for listener in [tcp, udp] {
             listener.newConnectionHandler = { [self] connection in
                 connection.start(queue: queue)
-                record(lock.withLock { rtcName } ?? "webrtc")
+                record(lock.withLock { namelessSource } ?? "nameless")
             }
         }
-        for listener in [http, rtcTCP, rtcUDP] { listener.start(queue: queue) }
+        for listener in [http, tcp, udp] { listener.start(queue: queue) }
     }
 
     private func record(_ name: String) { lock.withLock { _ = seen.insert(name) } }
     func reset() { lock.withLock { seen = [] } }
-    func expectRTC(from name: String) { lock.withLock { rtcName = name } }
+    func expectNameless(from name: String) { lock.withLock { namelessSource = name } }
     var names: Set<String> { lock.withLock { seen } }
 
     func url(for name: String) -> URL { URL(string: "http://localhost:\(http.port!.rawValue)/\(name)")! }
-    var rtcTCPHost: String { "\(Self.address):\(rtcTCP.port!.rawValue)" }
-    var rtcUDPHost: String { "\(Self.address):\(rtcUDP.port!.rawValue)" }
+    var tcpHost: String { "\(Self.address):\(tcp.port!.rawValue)" }
+    var udpHost: String { "\(Self.address):\(udp.port!.rawValue)" }
 
     /// This Mac's own address on the network: WebRTC does not use the loopback one.
     private static let address: String = {
