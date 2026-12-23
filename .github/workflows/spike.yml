@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           if ! swift build --build-tests > /tmp/b.txt 2>&1; then grep -E 'error|warning' /tmp/b.txt | sort | uniq -c | sort -rn | head -40; exit 1; fi
-          grep -E 'warning:.*(Artifact|Library)' /tmp/b.txt | sort -u | head
+          grep -E 'warning:.*(Artifact|Library)' /tmp/b.txt | sort -u | head || true
       - run: |
           sudo tcpdump -i any -l -n port 53 or port 5353 > /tmp/dns.txt 2>/tmp/dns.err &
           swift test --skip-build --filter 'DNSSpike' 2>&1 | grep -E 'WAY|connected|error|passed|failed'
