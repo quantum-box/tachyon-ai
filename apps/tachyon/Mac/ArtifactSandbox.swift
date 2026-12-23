@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import WebKit
 
 /// Runs the page an agent wrote, cut off from everything around it.
@@ -40,15 +41,19 @@ final class ArtifactSandbox {
     ].joined(separator: "; ")
 
     /// Never falls back to a page without the content rules: no rules, no page.
-    init(html: String, lockdown: Bool = true) async throws {
+    init(html: String, proxied: Int = 1) async throws {
         var configuration = WebPage.Configuration()
-        configuration.websiteDataStore = .nonPersistent()
+        let store = WKWebsiteDataStore.nonPersistent()
+        let nowhere = NWEndpoint.hostPort(host: "127.0.0.1", port: 1)
+        if proxied == 1 { store.proxyConfigurations = [ProxyConfiguration(socksv5Proxy: nowhere)] }
+        if proxied == 2 { store.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: nowhere)] }
+        configuration.websiteDataStore = store
         configuration.urlSchemeHandlers[URLScheme(Self.scheme)!] = ArtifactSchemeHandler(html: html)
-        configuration.defaultNavigationPreferences.isLockdownModeEnabled = lockdown
+        configuration.defaultNavigationPreferences.isLockdownModeEnabled = true
         configuration.userContentController.add(try await Self.networkBlock())
         configuration.userContentController.addUserScript(WKUserScript(
             source: Self.monitorScript, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.monitor))
-        page = WebPage(configuration: configuration, navigationDecider: StayOnPage(scheme: Self.scheme, lockdown: lockdown))
+        page = WebPage(configuration: configuration, navigationDecider: StayOnPage(scheme: Self.scheme))
     }
 
     /// Loads the page and returns the problems it ran into, for the agent to fix.
@@ -122,14 +127,13 @@ private struct ArtifactSchemeHandler: URLSchemeHandler {
 /// The page may load itself once and go nowhere else, in any frame or window.
 private struct StayOnPage: WebPage.NavigationDeciding {
     let scheme: String
-    let lockdown: Bool
 
     func decidePolicy(
         for action: WebPage.NavigationAction, preferences: inout WebPage.NavigationPreferences
     ) async -> WKNavigationActionPolicy {
         guard let target = action.target, target.isMainFrame, let url = action.request.url,
               url.scheme == scheme, url.host() == "artifact" else { return .cancel }
-        preferences.isLockdownModeEnabled = lockdown
+        preferences.isLockdownModeEnabled = true
         return .allow
     }
 }

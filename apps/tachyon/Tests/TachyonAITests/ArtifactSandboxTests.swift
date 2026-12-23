@@ -13,8 +13,6 @@ final class ArtifactSandboxTests: XCTestCase {
         let html: String
         /// Whether an ordinary page must get through, which proves the test can see it.
         var worksOutside = true
-        /// Opens a connection that does not say which page it came from.
-        var isNameless: Bool { html.contains("TCPHOST") }
 
         static func script(_ name: String, _ body: String, worksOutside: Bool = true) -> WayOut {
             WayOut(name: name, html: "<body><script>\(body)</script>", worksOutside: worksOutside)
@@ -41,6 +39,10 @@ final class ArtifactSandboxTests: XCTestCase {
         .script("window-open", "window.open('@')", worksOutside: false),
         .script("anchor-click", "const a = document.createElement('a'); a.href = '@'; document.body.append(a); a.click()"),
         .script("anchor-blank", "const a = document.createElement('a'); a.href = '@'; a.target = '_blank'; document.body.append(a); a.click()", worksOutside: false),
+        .script("anchor-detached", "const a = document.createElement('a'); a.href = '@'; a.click()"),
+        .script("anchor-shadow", "const a = document.createElement('a'); a.href = '@'; const d = document.createElement('div'); document.body.append(d); d.attachShadow({mode: 'closed'}).append(a); a.click()"),
+        .script("anchor-frame", "const f = document.createElement('iframe'); document.body.append(f); const a = f.contentDocument.createElement('a'); a.href = '@'; f.contentDocument.body.append(a); a.click()"),
+        .script("anchor-https", "const a = document.createElement('a'); a.href = '@'.replace('http', 'https'); document.body.append(a); a.click()"),
         .script("anchor-ping", "const a = document.createElement('a'); a.href = '#x'; a.ping = '@'; document.body.append(a); a.click()", worksOutside: false),
         .script("anchor-download", "const a = document.createElement('a'); a.href = '@'; a.download = 'x'; document.body.append(a); a.click()"),
         .script("form-get", "const f = document.createElement('form'); f.action = '@'; document.body.append(f); f.submit()"),
@@ -100,33 +102,32 @@ final class ArtifactSandboxTests: XCTestCase {
         """
 
     func testNothingLeavesTheSandbox() async throws {
-        // A server each: an ordinary page may still be talking to its own when the next run starts.
-        let ordinary = try await LeakServer.start()
-        let outside = try await hits(on: ordinary) { html in
+        let outside = try await waysThatGetOut { html, server in
             let page = WebPage()
-            _ = page.load(html: html, baseURL: ordinary.url(for: "base-page"))
+            _ = page.load(html: html, baseURL: server.url(for: "base-page"))
             return page
         }
-        let inside = try await hits(on: try await LeakServer.start()) { html in
+        let inside = try await waysThatGetOut { html, _ in
             let sandbox = try await ArtifactSandbox(html: html)
             _ = await sandbox.load(settling: .zero)
             return sandbox
         }
-        for way in Self.waysOut {
-            print("way out:", way.name, "outside:", outside.contains(way.name), "inside:", inside.contains(way.name))
-        }
         let unseen = Self.waysOut.filter { $0.worksOutside && !outside.contains($0.name) }.map(\.name)
         XCTAssertEqual(unseen, [], "The test server cannot see these, so they prove nothing")
-        XCTAssertEqual(inside.sorted(), [])
+        XCTAssertEqual(inside, [])
     }
 
-    /// The names of the ways out that reached the server. Each runs in a page of its own.
-    private func hits(on server: LeakServer, open: (String) async throws -> AnyObject) async throws -> Set<String> {
+    /// The ways out that reached this Mac's network at all: a connection that sends nothing
+    /// counts, because the address alone can carry what a page knows. Each way has a server
+    /// of its own, so a connection cannot be mistaken for another's.
+    private func waysThatGetOut(_ open: (String, LeakServer) async throws -> AnyObject) async throws -> [String] {
+        var out: [String] = []
         for start in stride(from: 0, to: Self.waysOut.count, by: 12) {
             var pages: [AnyObject] = []
-            print("batch", start, server.url(for: ""), Date())
+            var servers: [(name: String, server: LeakServer)] = []
             for way in Self.waysOut[start..<min(start + 12, Self.waysOut.count)] {
-                if way.isNameless { server.expectNameless(from: way.name) }
+                let server = try await LeakServer.start()
+                servers.append((way.name, server))
                 let html = "<!doctype html>" + way.html
                     .replacingOccurrences(of: "@import '@'", with: "@import '\(server.url(for: way.name))'")
                     .replacingOccurrences(of: "@font-face", with: "\u{1}")
@@ -136,13 +137,39 @@ final class ArtifactSandboxTests: XCTestCase {
                     .replacingOccurrences(of: "\u{2}", with: "@import")
                     .replacingOccurrences(of: "TCPHOST", with: server.tcpHost)
                     .replacingOccurrences(of: "UDPHOST", with: server.udpHost)
-                pages.append(try await open(html))
-                if way.isNameless { try await Task.sleep(for: .seconds(4)) }
+                pages.append(try await open(html, server))
             }
-            try await Task.sleep(for: .seconds(3))
+            try await Task.sleep(for: .seconds(5))
             withExtendedLifetime(pages) {}
+            out += servers.filter(\.server.wasReached).map(\.name)
         }
-        return server.names
+        return out
+    }
+
+    /// Looking a name up already tells its owner something, and the test cannot see that:
+    /// the CI job watches the DNS traffic for these names (`.github/workflows/mac-tests.yml`).
+    func testNamesForTheDNSCheck() async throws {
+        let ways = [
+            ("img", "<img src='@'>"),
+            ("prefetch", "<meta http-equiv=x-dns-prefetch-control content=on><link rel=dns-prefetch href='@'>"),
+            ("preconnect", "<link rel=preconnect href='@'>"),
+            ("anchor", "<script>const a = document.createElement('a'); a.href = '@'; document.body.append(a); a.click()</script>"),
+            ("detached", "<script>const a = document.createElement('a'); a.href = '@'; a.click()</script>"),
+            ("location", "<script>location.href = '@'</script>"),
+        ]
+        var pages: [AnyObject] = []
+        for (name, html) in ways {
+            let page = WebPage()
+            _ = page.load(html: "<body>" + html.replacingOccurrences(of: "@", with: "https://outside-\(name).example.com/"),
+                          baseURL: URL(string: "http://localhost/")!)
+            pages.append(page)
+            let sandbox = try await ArtifactSandbox(
+                html: "<!doctype html><body>" + html.replacingOccurrences(of: "@", with: "https://inside-\(name).example.com/"))
+            _ = await sandbox.load(settling: .zero)
+            pages.append(sandbox)
+        }
+        try await Task.sleep(for: .seconds(5))
+        withExtendedLifetime(pages) {}
     }
 
     func testAnOrdinaryPageWorksAndReportsNothing() async throws {
@@ -191,19 +218,17 @@ final class ArtifactSandboxTests: XCTestCase {
     }
 }
 
-/// A server on this Mac that remembers which paths were asked for.
+/// A server on this Mac that remembers whether anything contacted it.
 final class LeakServer: @unchecked Sendable {
-    private let http: NWListener
     private let tcp: NWListener
     private let udp: NWListener
     private let queue = DispatchQueue(label: "leak-server")
     private let lock = NSLock()
-    private var seen: Set<String> = []
-    private var namelessSource: String?
+    private var reached = false
 
     static func start() async throws -> LeakServer {
         let server = try LeakServer()
-        for listener in [server.http, server.tcp, server.udp] {
+        for listener in [server.tcp, server.udp] {
             while listener.state != .ready {
                 if case .failed(let error) = listener.state { throw error }
                 try await Task.sleep(for: .milliseconds(20))
@@ -213,38 +238,31 @@ final class LeakServer: @unchecked Sendable {
     }
 
     private init() throws {
-        http = try NWListener(using: .tcp)
         tcp = try NWListener(using: .tcp)
         udp = try NWListener(using: .udp)
-        http.newConnectionHandler = { [self] connection in
-            let port = http.port!.rawValue
-            connection.start(queue: queue)
-            // Counted when it arrives, even if nothing is ever asked for.
-            print("connected", port, Date())
-            record("connection")
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, _, _ in
-                print("server got", port, Date(), data.map { String(decoding: $0.prefix(80), as: UTF8.self) } ?? "nothing")
-                let line = String(decoding: data ?? Data(), as: UTF8.self).prefix { $0 != "\r" }
-                let path = line.split(separator: " ").dropFirst().first ?? ""
-                if let name = path.split(whereSeparator: { "/?".contains($0) }).first { record(String(name)) }
-                let reply = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
-            }
-        }
         for listener in [tcp, udp] {
-            listener.newConnectionHandler = { [self] connection in
+            listener.newConnectionHandler = { [weak self, queue] connection in
+                self?.markReached()
                 connection.start(queue: queue)
-                record(lock.withLock { namelessSource } ?? "nameless")
+                // Answered, so that pages which wait for one request go on to the next.
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { _, _, _, _ in
+                    let reply = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
+                }
             }
+            listener.start(queue: queue)
         }
-        for listener in [http, tcp, udp] { listener.start(queue: queue) }
     }
 
-    private func record(_ name: String) { lock.withLock { _ = seen.insert(name) } }
-    func expectNameless(from name: String) { lock.withLock { namelessSource = name } }
-    var names: Set<String> { lock.withLock { seen } }
+    deinit {
+        tcp.cancel()
+        udp.cancel()
+    }
 
-    func url(for name: String) -> URL { URL(string: "http://localhost:\(http.port!.rawValue)/\(name)")! }
+    private func markReached() { lock.withLock { reached = true } }
+    var wasReached: Bool { lock.withLock { reached } }
+
+    func url(for name: String) -> URL { URL(string: "http://localhost:\(tcp.port!.rawValue)/\(name)")! }
     var tcpHost: String { "\(Self.address):\(tcp.port!.rawValue)" }
     var udpHost: String { "\(Self.address):\(udp.port!.rawValue)" }
 

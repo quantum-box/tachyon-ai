@@ -22,8 +22,7 @@ jobs:
           grep -E 'warning:.*(Artifact|Library)' /tmp/b.txt | sort -u | head || true
       - run: |
           sudo tcpdump -i any -l -n port 53 or port 5353 > /tmp/dns.txt 2>/tmp/dns.err &
-          swift test --skip-build --filter 'DNSSpike' 2>&1 | grep -E 'WAY|connected|error|passed|failed'
+          swift test --skip-build --filter 'DNSSpike' 2>&1 | grep -E 'WAY|error|failed'
+          swift test --skip-build --filter 'ArtifactSandbox' 2>&1 | grep -E 'error|passed|failed' | cut -c1-1500 || true
           sleep 2; sudo pkill tcpdump; sleep 1
-          grep -oE 'inside-[a-z-]+\.example\.com' /tmp/dns.txt | sort | uniq -c
-      - if: always()
-        run: swift test --skip-build --skip 'ArtifactSandbox|DNSSpike' 2>&1 | grep -vE "' (passed|started)" | tail -40
+          grep -oE '(p[0-9]|inside|outside)-[a-z-]+\.example\.com' /tmp/dns.txt | sort | uniq -c
