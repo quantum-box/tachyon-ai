@@ -100,13 +100,14 @@ final class ArtifactSandboxTests: XCTestCase {
         """
 
     func testNothingLeavesTheSandbox() async throws {
-        let server = try await LeakServer.start()
-        let outside = try await hits(on: server) { html in
+        // A server each: an ordinary page may still be talking to its own when the next run starts.
+        let ordinary = try await LeakServer.start()
+        let outside = try await hits(on: ordinary) { html in
             let page = WebPage()
-            _ = page.load(html: html, baseURL: server.url(for: "base-page"))
+            _ = page.load(html: html, baseURL: ordinary.url(for: "base-page"))
             return page
         }
-        let inside = try await hits(on: server) { html in
+        let inside = try await hits(on: try await LeakServer.start()) { html in
             let sandbox = try await ArtifactSandbox(html: html)
             _ = await sandbox.load(settling: .zero)
             return sandbox
@@ -121,9 +122,9 @@ final class ArtifactSandboxTests: XCTestCase {
 
     /// The names of the ways out that reached the server. Each runs in a page of its own.
     private func hits(on server: LeakServer, open: (String) async throws -> AnyObject) async throws -> Set<String> {
-        server.reset()
         for start in stride(from: 0, to: Self.waysOut.count, by: 12) {
             var pages: [AnyObject] = []
+            print("batch", start, server.url(for: ""), Date())
             for way in Self.waysOut[start..<min(start + 12, Self.waysOut.count)] {
                 if way.isNameless { server.expectNameless(from: way.name) }
                 let html = "<!doctype html>" + way.html
@@ -216,10 +217,12 @@ private final class LeakServer: @unchecked Sendable {
         tcp = try NWListener(using: .tcp)
         udp = try NWListener(using: .udp)
         http.newConnectionHandler = { [self] connection in
+            let port = http.port!.rawValue
             connection.start(queue: queue)
             // Counted when it arrives, even if nothing is ever asked for.
             record("connection")
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [self] data, _, _, _ in
+                print("server got", port, Date(), data.map { String(decoding: $0.prefix(80), as: UTF8.self) } ?? "nothing")
                 let line = String(decoding: data ?? Data(), as: UTF8.self).prefix { $0 != "\r" }
                 let path = line.split(separator: " ").dropFirst().first ?? ""
                 if let name = path.split(whereSeparator: { "/?".contains($0) }).first { record(String(name)) }
@@ -237,7 +240,6 @@ private final class LeakServer: @unchecked Sendable {
     }
 
     private func record(_ name: String) { lock.withLock { _ = seen.insert(name) } }
-    func reset() { lock.withLock { seen = [] } }
     func expectNameless(from name: String) { lock.withLock { namelessSource = name } }
     var names: Set<String> { lock.withLock { seen } }
 
