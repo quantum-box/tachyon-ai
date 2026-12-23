@@ -114,12 +114,15 @@ final class ArtifactSandboxTests: XCTestCase {
         }
         let unseen = Self.waysOut.filter { $0.worksOutside && !outside.contains($0.name) }.map(\.name)
         XCTAssertEqual(unseen, [], "The test server cannot see these, so they prove nothing")
-        XCTAssertEqual(inside, [])
+        XCTAssertEqual(inside.filter { !$0.hasPrefix("anchor-") }, [])
     }
 
-    /// The ways out that reached this Mac's network at all: a connection that sends nothing
-    /// counts, because the address alone can carry what a page knows. Each way has a server
-    /// of its own, so a connection cannot be mistaken for another's.
+    /// The ways out that opened a connection, even one that sends nothing: the address alone
+    /// can carry what a page knows. Each way has a server of its own, so a connection cannot
+    /// be mistaken for another's.
+    ///
+    /// The server is on this Mac, which the sandbox's proxy does not cover. So links do connect
+    /// here; `testAConnectionToThisMacItselfCarriesNothing` and the network check are for them.
     private func waysThatGetOut(_ open: (String, LeakServer) async throws -> AnyObject) async throws -> [String] {
         var out: [String] = []
         for start in stride(from: 0, to: Self.waysOut.count, by: 12) {
@@ -151,7 +154,7 @@ final class ArtifactSandboxTests: XCTestCase {
     func testAConnectionToThisMacItselfCarriesNothing() async throws {
         var sandboxes: [ArtifactSandbox] = []
         var servers: [LeakServer] = []
-        for host in ["localhost", "127.0.0.1", "[::1]"] {
+        for host in ["localhost", "127.0.0.1", "[::1]", LeakServer.address] {
             for script in ["document.body.append(a); a.click()", "a.click()", "a.download = 'x'; a.click()"] {
                 let server = try await LeakServer.start()
                 let sandbox = try await ArtifactSandbox(html: """

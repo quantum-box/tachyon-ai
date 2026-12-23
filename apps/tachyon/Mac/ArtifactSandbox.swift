@@ -18,6 +18,7 @@ import WebKit
 /// - Lockdown Mode turns off WebRTC, which neither CSP nor content rules cover.
 /// - The proxy leads nowhere. When a link is clicked, also by a script, WebKit looks up
 ///   and connects to its host before it asks the decider, and a host name can carry data.
+///   Only this Mac's own addresses bypass the proxy; such a connection stays empty.
 ///
 /// `ArtifactSandboxTests` tries the ways out one by one against a real server.
 @MainActor
