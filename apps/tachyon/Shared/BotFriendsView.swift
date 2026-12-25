@@ -44,7 +44,7 @@ struct BotFriendsView: View {
             .id(inbox.selected)
             .formStyle(.grouped)
             .disabled(inbox.busy)
-            .navigationTitle(inbox.friend?.displayName ?? "Bot の友達")
+            .navigationTitle(inbox.friend.map(inbox.name) ?? "Bot の友達")
             .toolbar {
                 if inbox.selected != nil {
                     ToolbarItem(placement: .cancellationAction) {
@@ -52,7 +52,12 @@ struct BotFriendsView: View {
                     }
                 }
                 ToolbarItem(placement: .automatic) {
-                    Button { Task { await inbox.refresh() } } label: {
+                    Button {
+                        Task {
+                            await inbox.refresh()
+                            await inbox.loadCandidates()
+                        }
+                    } label: {
                         Label("更新", systemImage: "arrow.clockwise")
                     }
                     .disabled(inbox.busy)
@@ -81,6 +86,7 @@ struct BotFriendsView: View {
         .frame(width: 540, height: 590)
         #endif
         .interactiveDismissDisabled(inbox.busy)
+        .task { await inbox.loadCandidates() }
         .task {
             while !Task.isCancelled {
                 if compose == nil && confirmation == nil { await inbox.refresh() }
@@ -124,7 +130,7 @@ struct BotFriendsView: View {
                         HStack {
                             Button("承認…") {
                                 confirmation = Decision("友達として承認しますか？", "承認する", .accept(friend.id),
-                                    "\(friend.displayName)\n\(friend.peerBotId)\n質問を受け取れるようになります。自動回答はオフのままです。")
+                                    "\(inbox.name(friend))\n\(friend.peerBotId)\n質問を受け取れるようになります。自動回答はオフのままです。")
                             }
                             Button("断る…") { remove(friend) }
                         }
@@ -143,7 +149,7 @@ struct BotFriendsView: View {
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(verbatim: friend.displayName).fontWeight(.medium)
+                                Text(verbatim: inbox.name(friend)).fontWeight(.medium)
                                 Text("更新 \(BotClock.display(friend.latestAt))").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -156,6 +162,32 @@ struct BotFriendsView: View {
                     }
                     .buttonStyle(.plain)
                 }
+            }
+        }
+
+        if let invitable = inbox.invitable {
+            Section {
+                if invitable.isEmpty {
+                    Text("申請できる相手はいません。").foregroundStyle(.secondary)
+                }
+                ForEach(invitable) { candidate in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: candidate.ownerName).fontWeight(.medium)
+                            Text(verbatim: "Bot: \(candidate.botName)").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("申請…") {
+                            confirmation = Decision("友達申請を送りますか？", "申請を送る", .invite(candidate.botId),
+                                "宛先　\(candidate.ownerName)（\(candidate.botName)）\n相手にはあなたの Bot 名・Bot ID・利用者 ID が表示されます。")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            } header: {
+                Text("同じ会社の人")
+            } footer: {
+                Text("同じ会社の人が自分の非公開 Bot を作ると、ここに出ます。")
             }
         }
 
@@ -184,7 +216,11 @@ struct BotFriendsView: View {
             Section("承認待ち") {
                 ForEach(outgoing) { friend in
                     HStack {
-                        Text(friend.peerBotId).font(.caption.monospaced()).textSelection(.enabled)
+                        if let candidate = inbox.candidate(friend) {
+                            Text(verbatim: "\(candidate.ownerName)（\(candidate.botName)）")
+                        } else {
+                            Text(friend.peerBotId).font(.caption.monospaced()).textSelection(.enabled)
+                        }
                         Spacer()
                         Button("取り消す…") { remove(friend) }.buttonStyle(.borderless)
                     }
@@ -195,7 +231,7 @@ struct BotFriendsView: View {
 
     private func identity(_ friend: BotFriend) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: friend.displayName).fontWeight(.medium)
+            Text(verbatim: inbox.name(friend)).fontWeight(.medium)
             Text(friend.peerBotId).font(.caption.monospaced()).foregroundStyle(.secondary)
             if let owner = friend.peerOwnerId {
                 Text("所有者　\(owner)").font(.caption).foregroundStyle(.secondary)
@@ -213,7 +249,7 @@ struct BotFriendsView: View {
         let note = friend.status == .accepted
             ? "\nお互いの自動回答の許可が取り消され、これまでのやり取りは一覧から消えます。" : ""
         confirmation = Decision(title, button, .remove(friend.id),
-                                friend.displayName + note, destructive: true)
+                                inbox.name(friend) + note, destructive: true)
     }
 
     @ViewBuilder private func thread(_ friend: BotFriend) -> some View {

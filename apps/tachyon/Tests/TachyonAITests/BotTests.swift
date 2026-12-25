@@ -488,6 +488,38 @@ final class BotTests: XCTestCase {
         XCTAssertEqual(fixture.calls.count, count)
     }
 
+    func testFriendCandidatesAreNamedAndLeaveOnceRequested() async throws {
+        let fixture = Fixture()
+        let (_, chat) = try await fixture.open()
+        let friends = chat.friends
+        var requested = false
+        var enabled = true
+        fixture.onCall = { call in
+            if call.path == "v1/ai/bots/b_1/friends/candidates" {
+                return (200, """
+                {"enabled":\(enabled),"candidates":[{"bot_id":"bot_2","bot_name":"経理",
+                "owner_id":"us_2","owner_name":"佐藤"}]}
+                """)
+            }
+            let row = """
+            {"id":"bf_1","status":"outgoing","peer_bot_id":"bot_2","peer_name":null,
+            "peer_owner_id":null,"pending_questions":0,"latest_at":"2026-12-25T00:00:00Z"}
+            """
+            return (200, #"{"friends":["# + (requested ? row : "") + #"],"exchanges":[]}"#)
+        }
+        await friends.refresh()
+        XCTAssertNil(friends.invitable)
+        await friends.loadCandidates()
+        XCTAssertEqual(friends.invitable?.map(\.ownerName), ["佐藤"])
+        requested = true
+        await friends.refresh()
+        XCTAssertEqual(friends.invitable, [])
+        XCTAssertEqual(friends.name(try XCTUnwrap(friends.friends.first)), "佐藤")
+        enabled = false
+        await friends.loadCandidates()
+        XCTAssertNil(friends.invitable)
+    }
+
     func testFriendsHideAfterUnsharingAndOnOlderServers() async throws {
         let fixture = Fixture()
         let (library, chat) = try await fixture.open()
