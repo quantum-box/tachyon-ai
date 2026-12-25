@@ -117,7 +117,7 @@ struct ChatLoadFailure: View {
 /// Only a reader's gesture can turn off following. An incoming line of text,
 /// resizing a window or showing the keyboard also changes the distance to the
 /// bottom, but none of those should stop a live reply from following.
-private struct TranscriptScrollView<Content: View>: View {
+struct TranscriptScrollView<Content: View>: View {
     let sending: Bool
     @ViewBuilder let content: () -> Content
     @State private var position = ScrollPosition(edge: .bottom)

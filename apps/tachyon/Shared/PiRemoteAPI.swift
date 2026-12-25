@@ -1,0 +1,110 @@
+import CryptoKit
+import Foundation
+
+/// A Mac that serves the signed-in person, as the server lists it.
+struct PiRemoteHost: Decodable, Equatable, Identifiable {
+    struct Client: Decodable, Equatable {
+        let id: String
+        let publicKey: String
+    }
+
+    let id: String
+    let label: String
+    let lastConnectedAt: String?
+    let clients: [Client]
+
+    @MainActor var lastConnected: Date? { lastConnectedAt.flatMap(TachyonAPI.parseDate) }
+}
+
+struct PiRemoteHosts: Decodable, Equatable {
+    let enabled: Bool
+    let hosts: [PiRemoteHost]
+}
+
+/// Which devices belong to whom. Nothing about a conversation goes through here.
+@MainActor
+struct PiRemoteAPI {
+    static let path = "v1/ai/remote-hosts"
+
+    /// Separates what is stored on this device by account and tenant.
+    let scope: String
+    /// GET without a body, POST with one.
+    let call: ([String: Any]?) async throws -> Data
+
+    func hosts() async throws -> PiRemoteHosts {
+        try BotAPI.decode(await call(nil))
+    }
+
+    /// Works once, for 60 seconds. A phone that is not paired yet has no key to name.
+    func ticket(host: String, publicKey: String?) async throws -> String {
+        struct Receipt: Decodable {
+            struct Ticket: Decodable { let ticket: String }
+            let ticket: Ticket?
+        }
+        var body = ["action": "ticket", "host_id": host, "role": publicKey == nil ? "pairing" : "client"]
+        if let publicKey { body["public_key"] = publicKey }
+        let receipt: Receipt = try BotAPI.decode(await call(body))
+        guard let ticket = receipt.ticket?.ticket, !ticket.isEmpty else { throw TachyonAPI.APIError.badResponse }
+        return ticket
+    }
+
+    func unpair(host: String, client: String) async throws {
+        _ = try await call(["action": "unpair", "host_id": host, "client_id": client])
+    }
+}
+
+/// What the QR code of `pi remote pair` says.
+struct PiRemoteLink: Equatable {
+    enum Failure: Error, Equatable { case invalid, version }
+
+    let host: String
+    let key: Data
+    let secret: Data
+
+    init(_ text: String) throws {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.utf8.count <= 512, text.utf8.allSatisfy({ (0x21...0x7e).contains($0) }), !text.contains("%"),
+              let parts = URLComponents(string: text),
+              parts.scheme == "tachyon-ai", parts.host == "pi-remote", parts.path.isEmpty,
+              parts.user == nil, parts.password == nil, parts.port == nil, parts.fragment == nil,
+              let items = parts.queryItems else { throw Failure.invalid }
+        let values = Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+        // Another reader of the same code could pick the other value of a repeated name.
+        guard values.count == items.count, let version = values["v"], !version.isEmpty,
+              version.utf8.allSatisfy({ (0x30...0x39).contains($0) }) else { throw Failure.invalid }
+        guard version == "1" else { throw Failure.version }
+        guard Set(values.keys) == ["v", "host", "key", "secret"],
+              let host = values["host"], host.wholeMatch(of: #/rh_[a-z0-9]{26}/#) != nil,
+              let key = values["key"].flatMap(Self.publicKey),
+              let secret = values["secret"].flatMap(Self.secret) else { throw Failure.invalid }
+        self.host = host
+        self.key = key
+        self.secret = secret
+    }
+
+    private static func publicKey(_ hex: String) -> Data? {
+        let digits = hex.utf8.compactMap { digit -> UInt8? in
+            switch digit {
+            case 0x30...0x39: digit - 0x30
+            case 0x61...0x66: digit - 0x61 + 10
+            default: nil
+            }
+        }
+        guard hex.utf8.count == 64, digits.count == 64, digits.contains(where: { $0 != 0 }) else { return nil }
+        return Data(stride(from: 0, to: 64, by: 2).map { digits[$0] << 4 | digits[$0 + 1] })
+    }
+
+    private static func secret(_ text: String) -> Data? {
+        let text = text.count == 44 && text.hasSuffix("=") ? String(text.dropLast()) : text
+        guard text.count == 43, !text.contains(where: { "+/=".contains($0) }) else { return nil }
+        let standard = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") + "="
+        guard let data = Data(base64Encoded: standard), data.count == 32,
+              data.base64EncodedString() == standard else { return nil }
+        return data
+    }
+}
+
+extension Curve25519.KeyAgreement.PublicKey {
+    /// The form in which the server and the QR code carry a key.
+    var hex: String { rawRepresentation.map { String(format: "%02x", $0) }.joined() }
+}

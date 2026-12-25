@@ -45,6 +45,8 @@ struct ConversationHistory<ProjectHeader: View>: View {
     var projects: [Project] = []
     let open: (ConversationSelection) -> Void
     let resume: (ChatDrafts.Unsent) -> Void
+    /// Shows the person's Macs. Nil where they are not available.
+    var openMacs: (() -> Void)?
     @ViewBuilder let projectHeader: (Project) -> ProjectHeader
 
     @State private var search = ""
@@ -63,6 +65,23 @@ struct ConversationHistory<ProjectHeader: View>: View {
             get: { model.selection },
             set: { if let id = $0 { open(id) } }
         )) {
+            if let openMacs, query.isEmpty {
+                Section {
+                    Button(action: openMacs) {
+                        HStack {
+                            Label("Mac", systemImage: "laptopcomputer")
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                                .accessibilityHidden(true)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Mac で動いている pi を操作します")
+                }
+            }
             BotSidebar(library: model.bots, search: query)
             if !unsent.isEmpty {
                 Section {

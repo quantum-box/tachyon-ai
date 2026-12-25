@@ -480,7 +480,7 @@ final class TachyonAPI {
         }
     }
 
-    private static func parseDate(_ string: String) -> Date? {
+    static func parseDate(_ string: String) -> Date? {
         let withFraction = ISO8601DateFormatter()
         withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return withFraction.date(from: string) ?? ISO8601DateFormatter().date(from: string)
@@ -506,6 +506,30 @@ final class TachyonAPI {
                 }
             }
             return try makeRequest(config, method, path, query: query, body: body)
+        }
+    }
+
+    /// The signed-in person's Macs. Nil without a sign-in of their own, because
+    /// a Mac belongs to a person and not to an API key.
+    func piRemoteAPI() -> PiRemoteAPI? {
+        let context = auth.contextID
+        let settings = Settings.load()
+        guard settings.apiKey == nil,
+              let scope = BotMacScope(endpoint: settings.apiURL, tenant: auth.tenantID,
+                                      accessToken: auth.credentials?.accessToken) else { return nil }
+        return PiRemoteAPI(scope: scope.storageKey) { [self] body in
+            guard auth.contextID == context else { throw AuthService.AuthError.notLoggedIn }
+            let config = try await auth.config()
+            guard auth.contextID == context,
+                  BotMacScope(endpoint: config.apiURL, tenant: config.operatorID,
+                              accessToken: config.bearerToken) == scope else {
+                throw AuthService.AuthError.notLoggedIn
+            }
+            var request = try makeRequest(config, body == nil ? "GET" : "POST", PiRemoteAPI.path, body: body)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            let (data, response) = try await session.data(for: request, delegate: BotMacRedirectGuard())
+            try Self.check(response, data)
+            return data
         }
     }
 

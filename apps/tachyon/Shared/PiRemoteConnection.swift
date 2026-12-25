@@ -1,0 +1,604 @@
+import Foundation
+import Observation
+
+typealias PiRemoteConnect = @Sendable (_ ticket: String) -> PiRemoteSocket
+
+enum PiRemoteFailure: Error, Equatable {
+    /// Nothing was sent.
+    case disconnected
+    /// It may or may not have run on the Mac. Never repeated by itself.
+    case uncertain
+    case silent, unreadable, tooLarge, version, ended
+    case refused(code: String, message: String)
+
+    static func text(_ error: Error) -> String {
+        switch error as? PiRemoteFailure {
+        case .disconnected, .ended: return "Mac とつながっていません。つながってからもう一度お試しください。"
+        case .uncertain:
+            return "Mac に届いたか確認できませんでした。会話の内容を確かめてから、必要ならもう一度送ってください。"
+        case .silent: return "Mac から返事がありません。もう一度お試しください。"
+        case .tooLarge: return "文章が長すぎて送れません。"
+        case .version: return "この iPhone と Mac の pi の版が合いません。両方を最新にしてください。"
+        case .refused("busy", _): return "いまは受け付けられません。作業が終わってからもう一度お試しください。"
+        case .refused("not_found", _): return "Mac で見つかりませんでした。一覧を更新してください。"
+        case .refused(_, let message):
+            let detail = PiRemoteText.line(message)
+            return "Mac で処理できませんでした。" + (detail.isEmpty ? "" : "\n" + detail)
+        case .unreadable, nil: return "Mac からの返事を読めませんでした。アプリと pi を最新にしてください。"
+        }
+    }
+}
+
+/// What to do after a connection ended or could not be made.
+enum PiRemoteRetry: Equatable {
+    case now
+    case offline
+    case later(String)
+    case stop(String)
+
+    static func after(_ error: Error, wasOnline: Bool) -> PiRemoteRetry {
+        switch error {
+        case let closed as PiRemoteClosed:
+            switch (closed.code, closed.status) {
+            case (4001, _), (_, 409): return .offline
+            case (4003, _) where wasOnline: return .now
+            case (4004, _):
+                return .stop("この iPhone からの操作は許可されていません。Mac で登録が解除された可能性があります。")
+            case (_, 429): return .later("この Mac につないでいる端末が多すぎます。空くのを待っています。")
+            default: return .later("接続が切れました。つなぎ直しています。")
+            }
+        case PiRemoteWire.Failure.handshake, PiRemoteWire.Failure.wrongMac:
+            return .later("登録した Mac だと確認できませんでした。続くときは、この Mac を削除して登録し直してください。")
+        case PiRemoteFailure.version, PiRemoteFailure.refused("invalid", _):
+            return .stop(PiRemoteFailure.text(PiRemoteFailure.version))
+        case AuthService.AuthError.notLoggedIn, TachyonAPI.APIError.http(401, _, _):
+            return .stop("ログインし直してください。")
+        case TachyonAPI.APIError.http(403, _, _), TachyonAPI.APIError.http(404, _, _):
+            return .stop("この Mac には接続できません。登録が解除されたか、このテナントでは使えない設定です。")
+        case let error as URLError where error.code == .notConnectedToInternet:
+            return .later("インターネットに接続できません。つながるのを待っています。")
+        default: return .later("接続が切れました。つなぎ直しています。")
+        }
+    }
+}
+
+private enum PiRemoteIncoming: Decodable, Sendable {
+    struct Refusal: Decodable { let code: String; let message: String? }
+
+    case answer(id: String, PiRemoteFailure?)
+    case event(PiRemoteEvent)
+    case other
+
+    private enum Key: String, CodingKey { case id, error, event }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        if let id = try c.decodeIfPresent(String.self, forKey: .id) {
+            let refusal = try c.decodeIfPresent(Refusal.self, forKey: .error)
+            self = .answer(id: id, refusal.map { .refused(code: $0.code, message: $0.message ?? "") })
+        } else if c.contains(.event) {
+            self = .event(try PiRemoteEvent(from: decoder))
+        } else {
+            self = .other
+        }
+    }
+}
+
+/// One paired Mac while its screens are open. Nothing it receives is stored.
+@MainActor
+@Observable
+final class PiRemoteConnection {
+    enum Status: Equatable {
+        case paused, connecting, online, offline
+        case waiting(String)
+        case stopped(String)
+    }
+
+    private enum Method: String {
+        case hello, list = "sessions.list", open = "session.open", close = "session.close"
+        case create = "session.create", prompt = "session.prompt", abort = "session.abort"
+        case models = "models.list", model = "session.model", answer = "approval.answer", diff = "session.diff"
+
+        enum Repeat { case fresh, read, act }
+
+        /// After a reconnect: `fresh` requests are made anew, `read` ones are sent
+        /// again, and `act` ones only while the same process serves the Mac.
+        var policy: Repeat {
+            switch self {
+            case .hello, .list, .open, .close: .fresh
+            case .models, .diff: .read
+            case .create, .prompt, .abort, .model, .answer: .act
+            }
+        }
+    }
+
+    private struct Waiting {
+        let id: String
+        let method: Method
+        let body: Data
+        let instance: PiRemoteToken?
+        /// An answer that says "verified" must not reach the Mac after this.
+        let verifiedUntil: ContinuousClock.Instant?
+        var sentAt: ContinuousClock.Instant?
+        let done: CheckedContinuation<Data, Error>
+    }
+
+    let mac: PiRemoteMac
+    private(set) var status = Status.paused
+    private(set) var folders: [PiRemoteFolder] = []
+    private(set) var sessions: [PiRemoteSession]?
+    private(set) var sessionsError: String?
+
+    /// The session on screen.
+    private(set) var openID: String?
+    private(set) var transcript: PiRemoteTranscript?
+    private(set) var openError: String?
+    /// Something the person has to know or check.
+    var notice: String?
+    var drafts: [String: String] = [:]
+    /// Text that the Mac has not confirmed yet, by session.
+    private(set) var sending: [String: String] = [:]
+    private(set) var answering: String?
+    private(set) var aborting = false
+
+    @ObservationIgnored private let api: PiRemoteAPI
+    @ObservationIgnored private let connect: PiRemoteConnect
+    @ObservationIgnored private let timing: PiRemoteTiming
+    @ObservationIgnored private var loop: Task<Void, Never>?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var wire: PiRemoteWire?
+    @ObservationIgnored private var instance: PiRemoteToken?
+    @ObservationIgnored private var waiting: [Waiting] = []
+    /// Events that arrive while the session is being opened belong after the answer.
+    @ObservationIgnored private var arrivals: [PiRemoteEvent]?
+    @ObservationIgnored private var turn = 0
+    @ObservationIgnored private var gaps = 0
+    @ObservationIgnored private var listing = false
+    @ObservationIgnored private var listAgain = false
+
+    init(mac: PiRemoteMac, api: PiRemoteAPI, timing: PiRemoteTiming = .init(), connect: @escaping PiRemoteConnect) {
+        self.mac = mac
+        self.api = api
+        self.timing = timing
+        self.connect = connect
+    }
+
+    var online: Bool { status == .online }
+
+    // MARK: - Connecting
+
+    /// A connection that was stopped for a reason starts again only through `retry`.
+    func start() {
+        if case .stopped = status { return }
+        guard loop == nil else { return }
+        loop = Task { await run() }
+    }
+
+    func retry() {
+        halt()
+        status = .paused
+        start()
+    }
+
+    /// Requests without an answer wait for the next connection.
+    func pause() {
+        if case .stopped = status { return }
+        halt()
+        status = .paused
+    }
+
+    /// The Mac's screens were closed, or the account changed.
+    func end() {
+        halt()
+        status = .stopped("")
+        for item in waiting { item.done.resume(throwing: PiRemoteFailure.ended) }
+        waiting = []
+        openID = nil
+        transcript = nil
+        sessions = nil
+        folders = []
+        drafts = [:]
+        sending = [:]
+        notice = nil
+    }
+
+    private func halt() {
+        generation += 1
+        loop?.cancel()
+        loop = nil
+        disconnect()
+    }
+
+    private func disconnect() {
+        wire?.close()
+        wire = nil
+        arrivals = nil
+        for index in waiting.indices { waiting[index].sentAt = nil }
+        fail(.disconnected) { $0.method.policy == .fresh }
+    }
+
+    private func run() async {
+        let mine = generation
+        var failures = 0
+        while mine == generation {
+            if status == .paused || status == .online { status = .connecting }
+            do {
+                try await serve(mine)
+            } catch {
+                guard mine == generation else { return }
+                let wasOnline = status == .online
+                disconnect()
+                if wasOnline { failures = 0 }
+                let delay: Duration
+                switch PiRemoteRetry.after(error, wasOnline: wasOnline) {
+                case .now: continue
+                case .offline:
+                    status = .offline
+                    delay = timing.offline
+                case .later(let reason):
+                    status = .waiting(reason)
+                    delay = min(timing.retry * (1 << min(failures, 10)), timing.slowest) * Double.random(in: 0.8...1.2)
+                    failures += 1
+                case .stop(let reason):
+                    status = .stopped(reason)
+                    loop = nil
+                    fail(.uncertain) { $0.method.policy == .act }
+                    fail(.disconnected) { _ in true }
+                    return
+                }
+                try? await Task.sleep(for: delay)
+            }
+        }
+    }
+
+    private func serve(_ mine: Int) async throws {
+        let (own, peer) = (try mac.own(), try mac.peer())
+        let ticket = try await api.ticket(host: mac.id, publicKey: own.publicKey.hex)
+        guard mine == generation else { throw CancellationError() }
+        let wire = try await PiRemoteWire.open(connect(ticket), .paired(peer: peer), own: own,
+                                               expecting: mac.macKey, timing: timing)
+        guard mine == generation else {
+            wire.close()
+            throw CancellationError()
+        }
+        self.wire = wire
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { [timing] in
+                try await wire.run(timing) { data in
+                    let message: PiRemoteIncoming = try Self.decode(data)
+                    await self.receive(message, data, from: wire)
+                }
+            }
+            group.addTask { try await self.greet(mine) }
+            group.addTask { try await self.watch() }
+            do {
+                while try await group.next() != nil {}
+            } catch {
+                // Ends the requests that `greet` may be waiting for.
+                if mine == generation { disconnect() }
+                throw error
+            }
+        }
+    }
+
+    private func greet(_ mine: Int) async throws {
+        let hello: PiRemoteHello = try await call(.hello, ["protocol": 1])
+        guard hello.protocol == 1 else { throw PiRemoteFailure.version }
+        guard mine == generation else { throw CancellationError() }
+        let restarted = instance != nil && instance != hello.instance
+        instance = hello.instance
+        folders = hello.folders
+        gaps = 0
+        status = .online
+        let now = ContinuousClock.now
+        fail(.uncertain) {
+            $0.method.policy == .act && ($0.instance != hello.instance || $0.verifiedUntil.map { $0 <= now } == true)
+        }
+        await sync(full: restarted)
+        guard mine == generation, let wire else { return }
+        for index in waiting.indices where waiting[index].sentAt == nil {
+            waiting[index].sentAt = .now
+            wire.send(waiting[index].body)
+        }
+        await refreshSessions()
+    }
+
+    private func watch() async throws {
+        while true {
+            try await Task.sleep(for: timing.answer / 4)
+            let limit = ContinuousClock.now.advanced(by: .zero - timing.answer)
+            fail(.uncertain) { $0.method.policy == .act && $0.sentAt.map { $0 < limit } == true }
+            fail(.silent) { $0.sentAt.map { $0 < limit } == true }
+        }
+    }
+
+    // MARK: - Requests
+
+    private struct Nothing: Decodable, Sendable {}
+
+    private func call<T: Decodable & Sendable>(
+        _ method: Method, _ params: [String: Any] = [:], verifiedUntil: ContinuousClock.Instant? = nil
+    ) async throws -> T {
+        guard let wire, online || method == .hello else { throw PiRemoteFailure.disconnected }
+        let id = UUID().uuidString.lowercased()
+        let body = try JSONSerialization.data(withJSONObject: ["id": id, "method": method.rawValue, "params": params])
+        guard body.count <= PiRemoteFraming.maxMessage else { throw PiRemoteFailure.tooLarge }
+        let data: Data = try await withCheckedThrowingContinuation { done in
+            waiting.append(Waiting(id: id, method: method, body: body, instance: instance,
+                                   verifiedUntil: verifiedUntil, sentAt: .now, done: done))
+            wire.send(body)
+        }
+        return try await Self.result(data)
+    }
+
+    /// Off the main actor: an opened session can be several megabytes.
+    private nonisolated static func result<T: Decodable & Sendable>(_ data: Data) async throws -> T {
+        do { return try (decode(data) as Answer<T>).result } catch { throw PiRemoteFailure.unreadable }
+    }
+
+    private struct Answer<T: Decodable>: Decodable { let result: T }
+
+    private nonisolated static func decode<T: Decodable>(_ data: Data) throws -> T {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(T.self, from: data)
+    }
+
+    private func fail(_ failure: PiRemoteFailure, where matches: (Waiting) -> Bool) {
+        let failed = waiting.filter(matches)
+        waiting.removeAll(where: matches)
+        for item in failed { item.done.resume(throwing: failure) }
+    }
+
+    private func receive(_ message: PiRemoteIncoming, _ data: Data, from source: PiRemoteWire) {
+        guard source === wire else { return }
+        switch message {
+        case .answer(let id, let failure):
+            guard let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+            let item = waiting.remove(at: index)
+            if case .refused("restarted", _) = failure, item.method.policy == .act {
+                item.done.resume(throwing: PiRemoteFailure.uncertain)
+                Task { await sync(full: true) }
+            } else if let failure {
+                item.done.resume(throwing: failure)
+            } else {
+                item.done.resume(returning: data)
+            }
+        case .event(let event): receive(event)
+        case .other: break
+        }
+    }
+
+    // MARK: - Sessions
+
+    func refreshSessions() async {
+        guard !listing else {
+            listAgain = true
+            return
+        }
+        listing = true
+        defer { listing = false }
+        struct List: Decodable, Sendable { let sessions: [PiRemoteSession] }
+        repeat {
+            listAgain = false
+            do {
+                let list: List = try await call(.list)
+                sessions = list.sessions
+                sessionsError = nil
+            } catch PiRemoteFailure.disconnected {
+                return
+            } catch {
+                sessionsError = PiRemoteFailure.text(error)
+            }
+        } while listAgain
+    }
+
+    func open(_ id: String) {
+        guard openID != id else { return }
+        turn += 1
+        openID = id
+        transcript = nil
+        openError = nil
+        notice = nil
+        arrivals = nil
+        gaps = 0
+        Task { await sync() }
+    }
+
+    func reopen() {
+        openError = nil
+        gaps = 0
+        Task { await sync(full: true) }
+    }
+
+    func leave() {
+        guard let id = openID else { return }
+        turn += 1
+        openID = nil
+        transcript = nil
+        openError = nil
+        notice = nil
+        arrivals = nil
+        Task { let _: Nothing? = try? await call(.close, ["session": id]) }
+    }
+
+    private func sync(full: Bool = false) async {
+        guard let id = openID, online else { return }
+        turn += 1
+        let mine = turn
+        arrivals = []
+        var params: [String: Any] = ["session": id]
+        if !full, let transcript {
+            params["epoch"] = transcript.epoch.json
+            params["after"] = transcript.seq
+        }
+        do {
+            let opened: PiRemoteOpened = try await call(.open, params)
+            guard mine == turn else { return }
+            let buffered = arrivals ?? []
+            arrivals = nil
+            guard opened.session.id == id else { throw PiRemoteFailure.unreadable }
+            guard let next = transcript?.continued(opened) ?? (opened.reset ? PiRemoteTranscript(opened) : nil) else {
+                return gap()
+            }
+            transcript = next
+            openError = nil
+            for event in buffered { receive(event) }
+        } catch {
+            guard mine == turn else { return }
+            arrivals = nil
+            // The next connection opens the session again.
+            if error as? PiRemoteFailure != .disconnected { openError = PiRemoteFailure.text(error) }
+        }
+    }
+
+    private func receive(_ event: PiRemoteEvent) {
+        if case .sessions = event.event {
+            Task { await refreshSessions() }
+            if event.session == nil { return }
+        }
+        guard let openID, event.session == openID else { return }
+        if arrivals != nil {
+            if arrivals!.count < 4096 { arrivals!.append(event) }
+            return
+        }
+        switch transcript?.apply(event) {
+        case .applied:
+            gaps = 0
+            if case .state(let state) = event.event, let index = sessions?.firstIndex(where: { $0.id == openID }) {
+                sessions?[index].state = state
+            }
+        case .gap: gap()
+        case .ignored, nil: break
+        }
+    }
+
+    /// A second gap in a row asks for everything. A Mac that never fits must not
+    /// be asked for ever.
+    private func gap() {
+        gaps += 1
+        guard gaps <= 4 else {
+            openError = "会話を最新にできませんでした。"
+            return
+        }
+        arrivals = []
+        let full = gaps > 1
+        Task { await sync(full: full) }
+    }
+
+    // MARK: - Actions
+
+    func canSend(_ id: String) -> Bool {
+        online && transcript != nil && sending[id] == nil
+            && !(drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// While the agent works, the text steers it.
+    func send() async {
+        guard let id = openID, canSend(id), let draft = drafts[id] else { return }
+        drafts[id] = nil
+        sending[id] = draft
+        notice = nil
+        defer { sending[id] = nil }
+        do {
+            let _: Nothing = try await call(.prompt, [
+                "session": id, "text": draft.trimmingCharacters(in: .whitespacesAndNewlines),
+            ])
+        } catch PiRemoteFailure.ended {
+            return
+        } catch {
+            if (drafts[id] ?? "").isEmpty { drafts[id] = draft }
+            if openID == id { notice = PiRemoteFailure.text(error) }
+        }
+    }
+
+    func abort() async {
+        guard let id = openID, !aborting else { return }
+        aborting = true
+        defer { aborting = false }
+        await act { let _: Nothing = try await call(.abort, ["session": id]) }
+    }
+
+    /// The Mac may name the new session by its id or describe it.
+    func create(folder: String, text: String) async throws -> String {
+        struct Created: Decodable, Sendable {
+            let session: String
+            private enum Key: String, CodingKey { case session, id }
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: Key.self)
+                if let id = try? c.decode(String.self, forKey: .session) { session = id }
+                else { session = try c.nestedContainer(keyedBy: Key.self, forKey: .session).decode(String.self, forKey: .id) }
+            }
+        }
+        let created: Created = try await call(.create, ["folder": folder, "text": text])
+        return created.session
+    }
+
+    func models() async throws -> PiRemoteModels {
+        guard let id = openID else { throw PiRemoteFailure.ended }
+        return try await call(.models, ["session": id])
+    }
+
+    func select(_ model: PiRemoteModel) async throws {
+        guard let id = openID else { throw PiRemoteFailure.ended }
+        let _: Nothing = try await call(.model, ["session": id, "provider": model.provider, "id": model.id])
+    }
+
+    func diff() async throws -> PiRemoteDiff {
+        guard let id = openID else { throw PiRemoteFailure.ended }
+        return try await call(.diff, ["session": id])
+    }
+
+    func rules(for approval: PiRemoteApproval, seenAll: Bool, at date: Date = Date()) -> PiRemoteApprovalRules {
+        PiRemoteApprovalRules(complete: approval.complete, canAllowSession: approval.canAllowSession, seenAll: seenAll,
+                              expired: approval.expires <= date, connected: online, answering: answering != nil)
+    }
+
+    /// `approval` is what was on screen. If the Mac changed it since, nothing is sent.
+    func answer(_ approval: PiRemoteApproval, _ decision: PiRemoteDecision, seenAll: Bool,
+                verifier: PiRemoteVerifier) async {
+        guard let id = openID, transcript?.approvals.contains(approval) == true,
+              rules(for: approval, seenAll: seenAll).allows(decision) else { return }
+        answering = approval.id
+        notice = nil
+        defer { answering = nil }
+        var verifiedUntil: ContinuousClock.Instant?
+        if decision != .deny {
+            do {
+                verifiedUntil = try await verifier.verify()
+            } catch PiRemoteVerifier.Failure.noPasscode {
+                notice = "許可するには、この iPhone にパスコードを設定してください。"
+                return
+            } catch { return }
+            // The person may have taken a while, and the terminal can answer too.
+            guard openID == id, transcript?.approvals.contains(approval) == true else { return }
+            guard approval.expires > Date() else {
+                notice = "確認の期限が切れました。"
+                return
+            }
+        }
+        do {
+            let _: Nothing = try await call(.answer, [
+                "session": id, "approval": approval.id, "decision": decision.rawValue, "verified": verifiedUntil != nil,
+            ], verifiedUntil: verifiedUntil)
+            resolve(approval, in: id, .init(decision: decision == .deny ? .denied : .allowed, by: .phone))
+        } catch PiRemoteFailure.refused("not_found", _) {
+            resolve(approval, in: id, .init(decision: .expired, by: .system))
+        } catch PiRemoteFailure.ended {
+            return
+        } catch {
+            if openID == id { notice = PiRemoteFailure.text(error) }
+        }
+    }
+
+    /// Keeps what the Mac said, which knows better who answered.
+    private func resolve(_ approval: PiRemoteApproval, in id: String, _ outcome: PiRemoteOutcome) {
+        guard openID == id, transcript?.outcomes[approval.id] == nil else { return }
+        transcript?.resolve(approval.id, outcome)
+    }
+
+    private func act(_ body: () async throws -> Void) async {
+        notice = nil
+        do { try await body() } catch PiRemoteFailure.ended { return } catch { notice = PiRemoteFailure.text(error) }
+    }
+}

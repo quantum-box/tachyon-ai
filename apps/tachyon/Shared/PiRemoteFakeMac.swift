@@ -1,0 +1,324 @@
+#if DEBUG
+import CryptoKit
+import Foundation
+
+/// The phone's end of a connection that stays in memory.
+final class PiRemotePipe: PiRemoteSocket, @unchecked Sendable {
+    private let inbox = AsyncThrowingStream<PiRemoteFrame, Error>.makeStream()
+    private lazy var frames = inbox.stream.makeAsyncIterator()
+    private let deliver: @MainActor @Sendable (PiRemoteFrame) -> Void
+
+    init(deliver: @escaping @MainActor @Sendable (PiRemoteFrame) -> Void) { self.deliver = deliver }
+
+    func send(_ frame: PiRemoteFrame) async throws { await deliver(frame) }
+
+    func receive() async throws -> PiRemoteFrame {
+        guard let frame = try await frames.next() else { throw PiRemoteClosed() }
+        return frame
+    }
+
+    func close() { end(PiRemoteClosed(code: 1000)) }
+    func push(_ frame: PiRemoteFrame) { inbox.continuation.yield(frame) }
+    func end(_ reason: PiRemoteClosed) { inbox.continuation.finish(throwing: reason) }
+}
+
+/// The server, the relay and a Mac running pi, for tests and for looking at the
+/// screens. It does its own side of both handshakes. Never part of a release.
+@MainActor
+final class PiRemoteFakeMac {
+    struct Request {
+        let id: String
+        let method: String
+        let params: [String: Any]
+    }
+
+    struct Refusal: Error {
+        let code: String
+        var message = ""
+    }
+
+    let hostID = "rh_" + String(repeating: "a", count: 26)
+    let label = "MacBook Pro"
+    var key = Curve25519.KeyAgreement.PrivateKey()
+    let secret = Data((0..<32).map { UInt8($0 &* 7 &+ 1) })
+    var instance = "one"
+    var enabled = true
+    /// Why the relay refuses the next connections, or nil to accept them.
+    var refusal: PiRemoteClosed?
+    var silent = false
+    /// Requests to these methods run, but their answers get lost.
+    var losing: Set<String> = []
+    /// Agrees to a pairing without waiting for `decide`.
+    var agrees = false
+
+    private(set) var phones: [(id: String, key: String, label: String)] = []
+    private(set) var requests: [Request] = []
+    /// What really ran, without repeated ids.
+    private(set) var ran: [String] = []
+    private(set) var tickets = 0
+    private(set) var digits: String?
+    private(set) var pipe: PiRemotePipe?
+
+    private var answered: [String: [String: Any]] = [:]
+    private var phase = Phase.closed
+    private var roles: [String: String?] = [:]
+    private var assembler = PiRemoteFraming()
+
+    private enum Phase {
+        case closed
+        case handshake(NoiseHandshake, pairing: Bool)
+        case open(NoiseChannel, key: String, label: String)
+    }
+
+    // What the Mac is working on.
+    var folders = [["path": "/Users/me/git/pi-rs", "name": "pi-rs"]]
+    var sessions: [[String: Any]] = []
+    var items: [String: [[String: Any]]] = [:]
+    var approvals: [String: [[String: Any]]] = [:]
+    var epoch = "e1"
+    private(set) var seq: Int64 = 0
+    /// Events of the opened session that can still be repeated.
+    private var log: [[String: Any]] = []
+    private(set) var opened: String?
+    var diff = ""
+    var models: [[String: Any]] = [["provider": "anthropic", "id": "claude-opus-5-6", "name": "Claude Opus 5.6"]]
+    /// Runs after a request was answered.
+    var after: ((Request) -> Void)?
+
+    var link: String {
+        let text = secret.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        return "tachyon-ai://pi-remote?v=1&host=\(hostID)&key=\(key.publicKey.hex)&secret=\(text)"
+    }
+
+    // MARK: - Server
+
+    func api(_ scope: String = "account") -> PiRemoteAPI {
+        PiRemoteAPI(scope: scope) { [self] body in
+            try JSONSerialization.data(withJSONObject: serve(body))
+        }
+    }
+
+    private var listed: [String: Any] {
+        ["id": hostID, "label": label, "public_key": key.publicKey.hex, "last_connected_at": "2026-12-25T04:00:00.123456Z",
+         "clients": phones.map { ["id": $0.id, "label": $0.label, "public_key": $0.key, "created_at": "2026-12-25T04:00:00Z"] }]
+    }
+
+    private func serve(_ body: [String: Any]?) throws -> [String: Any] {
+        guard let body else { return ["enabled": enabled, "hosts": [listed]] }
+        let missing = TachyonAPI.APIError.http(status: 404, code: nil, message: "")
+        guard body["host_id"] as? String == hostID else { throw missing }
+        switch body["action"] as? String {
+        case "ticket":
+            let key = body["public_key"] as? String
+            guard key == nil || phones.contains(where: { $0.key == key }) else { throw missing }
+            tickets += 1
+            roles["ticket-\(tickets)"] = key
+            return ["host": NSNull(), "ticket": ["ticket": "ticket-\(tickets)", "expires_at": "2026-12-25T04:01:00Z"]]
+        case "unpair":
+            phones.removeAll { $0.id == body["client_id"] as? String }
+            return ["host": listed, "ticket": NSNull()]
+        default: throw TachyonAPI.APIError.http(status: 400, code: nil, message: "")
+        }
+    }
+
+    // MARK: - Relay
+
+    nonisolated var connect: PiRemoteConnect {
+        { ticket in
+            let box = PipeBox()
+            let pipe = PiRemotePipe { frame in self.receive(frame, box.pipe) }
+            box.pipe = pipe
+            Task { @MainActor in self.accept(pipe, ticket) }
+            return pipe
+        }
+    }
+
+    private final class PipeBox: @unchecked Sendable { weak var pipe: PiRemotePipe? }
+
+    private func accept(_ pipe: PiRemotePipe, _ ticket: String) {
+        guard let role = roles.removeValue(forKey: ticket) else { return pipe.end(PiRemoteClosed(status: 401)) }
+        if let refusal { return pipe.end(refusal) }
+        self.pipe = pipe
+        opened = nil
+        assembler = PiRemoteFraming()
+        let pattern: NoiseHandshake.Pattern
+        if let role {
+            guard let bytes = phones.first(where: { $0.key == role }).flatMap({ Self.bytes($0.key) }),
+                  let phone = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: bytes) else { return drop(4004) }
+            pattern = .paired(peer: phone)
+        } else {
+            pattern = .pairing(secret: secret)
+        }
+        guard let noise = try? NoiseHandshake(pattern, initiator: false, own: key, prologue: PiRemoteWire.prologue) else { return }
+        phase = .handshake(noise, pairing: role == nil)
+        pipe.push(.text(#"{"type":"ready","expires":1}"#))
+    }
+
+    private static func bytes(_ hex: String) -> Data {
+        let digits = Array(hex)
+        return Data(stride(from: 0, to: digits.count, by: 2).map { UInt8(String(digits[$0...($0 + 1)]), radix: 16)! })
+    }
+
+    func drop(_ code: Int) {
+        pipe?.end(PiRemoteClosed(code: code))
+        pipe = nil
+        phase = .closed
+    }
+
+    private func receive(_ frame: PiRemoteFrame, _ from: PiRemotePipe?) {
+        guard let from, from === pipe else { return }
+        switch frame {
+        case .text("ping"): if !silent { from.push(.text("pong")) }
+        case .text: drop(1008)
+        case .data(let data):
+            guard data.count <= PiRemoteFraming.maxFrame else { return drop(1008) }
+            do { try read(data) } catch { drop(4004) }
+        }
+    }
+
+    private func read(_ data: Data) throws {
+        switch phase {
+        case .closed: break
+        case .handshake(var noise, let pairing):
+            let introduction = try noise.read(data)
+            if !noise.finished { pipe?.push(.data(try noise.write())) }
+            guard noise.finished else { return phase = .handshake(noise, pairing: pairing) }
+            let (channel, hash) = try noise.finish()
+            let label = (try? JSONSerialization.jsonObject(with: introduction) as? [String: Any])?["label"] as? String
+            phase = .open(channel, key: noise.peer!.hex, label: label ?? "")
+            if pairing {
+                digits = PiRemotePairing.digits(hash)
+                if agrees { decide(true) }
+            }
+        case .open(var channel, let key, let label):
+            let message = try assembler.join(channel.receiving.open(data))
+            phase = .open(channel, key: key, label: label)
+            if let message, let json = try JSONSerialization.jsonObject(with: message) as? [String: Any],
+               let id = json["id"] as? String, let method = json["method"] as? String {
+                handle(Request(id: id, method: method, params: json["params"] as? [String: Any] ?? [:]))
+            }
+        }
+    }
+
+    func send(_ json: [String: Any]) {
+        guard case .open(var channel, let key, let label) = phase,
+              let message = try? JSONSerialization.data(withJSONObject: json),
+              let chunks = try? PiRemoteFraming.split(message) else { return }
+        for chunk in chunks {
+            if let sealed = try? channel.sending.seal(chunk) { pipe?.push(.data(sealed)) }
+        }
+        phase = .open(channel, key: key, label: label)
+    }
+
+    /// The owner's answer to the digits.
+    func decide(_ agreed: Bool) {
+        guard case .open(_, let key, let name) = phase else { return }
+        if agreed { phones.append((id: "client-\(phones.count + 1)", key: key, label: name)) }
+        send(agreed ? ["type": "paired", "label": label] : ["type": "refused"])
+    }
+
+    // MARK: - Agent
+
+    private func handle(_ request: Request) {
+        requests.append(request)
+        if let answer = answered[request.id] { return send(answer) }
+        ran.append(request.method)
+        var answer: [String: Any]
+        do {
+            answer = ["id": request.id, "result": try result(request)]
+        } catch {
+            let refusal = error as? Refusal ?? Refusal(code: "failed")
+            answer = ["id": request.id, "error": ["code": refusal.code, "message": refusal.message]]
+        }
+        answered[request.id] = answer
+        if !losing.contains(request.method) { send(answer) }
+        after?(request)
+    }
+
+    /// A new process knows nothing of the requests before.
+    func restart() {
+        instance += "+"
+        answered = [:]
+        epoch += "+"
+        log = []
+        seq = 0
+    }
+
+    private func result(_ request: Request) throws -> [String: Any] {
+        let id = request.params["session"] as? String ?? ""
+        switch request.method {
+        case "hello":
+            return ["protocol": 1, "instance": instance, "label": label, "version": "1", "folders": folders]
+        case "sessions.list": return ["sessions": sessions]
+        case "session.open":
+            guard let session = sessions.first(where: { $0["id"] as? String == id }) else { throw Refusal(code: "not_found") }
+            if opened != id { opened = id }
+            let known = (request.params["after"] as? NSNumber)?.int64Value
+            let resumes = request.params["epoch"] as? String == epoch && known.map { $0 <= seq && seq - $0 <= Int64(log.count) } == true
+            return ["session": session, "epoch": epoch, "seq": seq, "reset": !resumes,
+                    "items": resumes ? [] : items[id] ?? [],
+                    "events": resumes ? log.filter { ($0["seq"] as! Int64) > known! } : [],
+                    "approvals": approvals[id] ?? [], "model": ["provider": "anthropic", "id": "claude-opus-5-6"]]
+        case "session.create":
+            let new = "s\(sessions.count + 1)"
+            let folder = request.params["folder"] as? String ?? ""
+            sessions.insert(Self.session(new, request.params["text"] as? String ?? "", folder: folder), at: 0)
+            items[new] = [["id": "u1", "kind": "user", "text": request.params["text"] as? String ?? ""]]
+            return ["session": new]
+        case "session.prompt": return ["queued": false]
+        case "session.abort", "session.close", "session.model": return [:]
+        case "models.list": return ["models": models, "current": ["provider": "anthropic", "id": "claude-opus-5-6"]]
+        case "approval.answer":
+            let approval = request.params["approval"] as? String
+            guard approvals[id]?.contains(where: { $0["id"] as? String == approval }) == true else {
+                throw Refusal(code: "not_found")
+            }
+            guard request.params["decision"] as? String == "deny" || request.params["verified"] as? Bool == true else {
+                throw Refusal(code: "invalid")
+            }
+            approvals[id]?.removeAll { $0["id"] as? String == approval }
+            return [:]
+        case "session.diff": return ["diff": diff, "truncated": false]
+        default: throw Refusal(code: "invalid")
+        }
+    }
+
+    static func session(_ id: String, _ title: String, folder: String = "/Users/me/git/pi-rs", state: String = "idle",
+                        terminal: Bool = false, ago: Double = 0) -> [String: Any] {
+        ["id": id, "title": title, "folder": folder, "folder_name": (folder as NSString).lastPathComponent,
+         "updated_at": (Date().timeIntervalSince1970 - ago) * 1000, "state": state, "in_terminal": terminal]
+    }
+
+    static func approval(_ id: String, detail: String = "rm -rf target", diff: String? = nil, complete: Bool = true,
+                         session: Bool = false, lasts: Double = 600) -> [String: Any] {
+        ["id": id, "tool": diff == nil ? "bash" : "edit", "title": detail, "detail": detail,
+         "diff": (diff as Any?) ?? NSNull(), "folder": "/Users/me/git/pi-rs", "complete": complete,
+         "can_allow_session": session, "expires_at": (Date().timeIntervalSince1970 + lasts) * 1000]
+    }
+
+    /// An event of a session. It also changes what opening the session again answers.
+    func emit(_ event: [String: Any], in session: String, skipping: Int64 = 0) {
+        seq += 1 + skipping
+        let envelope: [String: Any] = ["event": event, "session": session, "epoch": epoch, "seq": seq]
+        if skipping > 0 { log = [] }
+        log.append(envelope)
+        switch event["type"] as? String {
+        case "item":
+            guard let item = event["item"] as? [String: Any], let id = item["id"] as? String else { break }
+            if let index = items[session]?.firstIndex(where: { $0["id"] as? String == id }) { items[session]![index] = item }
+            else { items[session, default: []].append(item) }
+        case "append":
+            guard let index = items[session]?.firstIndex(where: { $0["id"] as? String == event["id"] as? String }) else { break }
+            items[session]![index]["text"] = (items[session]![index]["text"] as? String ?? "") + (event["text"] as? String ?? "")
+        case "state":
+            if let index = sessions.firstIndex(where: { $0["id"] as? String == session }) { sessions[index]["state"] = event["state"] }
+        case "approval":
+            if let approval = event["approval"] as? [String: Any] { approvals[session, default: []].append(approval) }
+        case "approval_done": approvals[session]?.removeAll { $0["id"] as? String == event["id"] as? String }
+        default: break
+        }
+        if opened == session { send(envelope) }
+    }
+}
+#endif

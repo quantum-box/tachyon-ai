@@ -1,0 +1,928 @@
+import CryptoKit
+import Network
+import Security
+import XCTest
+@testable import TachyonAI
+
+private func bytes(_ hex: String) -> Data {
+    let digits = Array(hex)
+    return Data(stride(from: 0, to: digits.count, by: 2).map { UInt8(String(digits[$0...($0 + 1)]), radix: 16)! })
+}
+
+private final class MemoryVault: PiRemoteVault {
+    var values: [String: Data] = [:]
+    func read(_ scope: String) throws -> Data? { values[scope] }
+    func write(_ data: Data?, _ scope: String) throws { values[scope] = data }
+}
+
+@MainActor
+private func eventually(_ what: String, seconds: Double = 5, file: StaticString = #filePath, line: UInt = #line,
+                        _ condition: () -> Bool) async {
+    let end = Date().addingTimeInterval(seconds)
+    while Date() < end {
+        if condition() { return }
+        try? await Task.sleep(for: .milliseconds(5))
+    }
+    XCTFail("Timed out: \(what)", file: file, line: line)
+}
+
+final class PiRemoteNoiseTests: XCTestCase {
+    private struct Vector: Decodable {
+        struct Message: Decodable { let payload, ciphertext: String }
+        let protocol_name, init_prologue, init_static, init_ephemeral, resp_static, resp_ephemeral, handshake_hash: String
+        let init_psks: [String]?
+        let messages: [Message]
+    }
+
+    private func vectors() throws -> [Vector] {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("noise-vectors.json")
+        return try JSONDecoder().decode([Vector].self, from: Data(contentsOf: url))
+    }
+
+    func testPublicVectors() throws {
+        let vectors = try vectors()
+        XCTAssertEqual(vectors.map(\.protocol_name), ["Noise_KK_25519_ChaChaPoly_SHA256", "Noise_XXpsk3_25519_ChaChaPoly_SHA256"])
+        for vector in vectors {
+            func key(_ hex: String) throws -> Curve25519.KeyAgreement.PrivateKey { try .init(rawRepresentation: bytes(hex)) }
+            let (phone, mac) = (try key(vector.init_static), try key(vector.resp_static))
+            func side(_ initiator: Bool) throws -> NoiseHandshake {
+                let pattern: NoiseHandshake.Pattern = vector.init_psks.map { .pairing(secret: bytes($0[0])) }
+                    ?? .paired(peer: (initiator ? mac : phone).publicKey)
+                return try NoiseHandshake(pattern, initiator: initiator, own: initiator ? phone : mac,
+                                          prologue: bytes(vector.init_prologue),
+                                          ephemeral: key(initiator ? vector.init_ephemeral : vector.resp_ephemeral))
+            }
+            var (a, b) = (try side(true), try side(false))
+            var index = 0
+            while !a.finished {
+                let message = vector.messages[index]
+                let sent: Data
+                if index % 2 == 0 {
+                    sent = try a.write(bytes(message.payload))
+                    XCTAssertEqual(try b.read(sent), bytes(message.payload))
+                } else {
+                    sent = try b.write(bytes(message.payload))
+                    XCTAssertEqual(try a.read(sent), bytes(message.payload))
+                }
+                XCTAssertEqual(sent, bytes(message.ciphertext))
+                index += 1
+            }
+            var ((phoneSide, hash), (macSide, other)) = (try a.finish(), try b.finish())
+            XCTAssertEqual(hash, bytes(vector.handshake_hash))
+            XCTAssertEqual(other, hash)
+            XCTAssertEqual(a.peer?.rawRepresentation, mac.publicKey.rawRepresentation)
+            for (offset, message) in vector.messages.enumerated().dropFirst(index) {
+                let payload = bytes(message.payload)
+                if offset % 2 == 0 {
+                    XCTAssertEqual(try phoneSide.sending.seal(payload), bytes(message.ciphertext))
+                    XCTAssertEqual(try macSide.receiving.open(bytes(message.ciphertext)), payload)
+                } else {
+                    XCTAssertEqual(try macSide.sending.seal(payload), bytes(message.ciphertext))
+                    XCTAssertEqual(try phoneSide.receiving.open(bytes(message.ciphertext)), payload)
+                }
+            }
+        }
+    }
+
+    private func pair(phoneSecret: Data, macSecret: Data) throws -> (NoiseHandshake, NoiseHandshake) {
+        (try NoiseHandshake(.pairing(secret: phoneSecret), initiator: true, own: .init(), prologue: Data()),
+         try NoiseHandshake(.pairing(secret: macSecret), initiator: false, own: .init(), prologue: Data()))
+    }
+
+    func testChangedRepeatedAndReorderedFramesDoNotOpen() throws {
+        let secret = Data(repeating: 7, count: 32)
+        var (a, b) = try pair(phoneSecret: secret, macSecret: secret)
+        _ = try b.read(a.write())
+        _ = try a.read(b.write())
+        _ = try b.read(a.write())
+        var (phone, mac) = (try a.finish().0, try b.finish().0)
+        let first = try phone.sending.seal(Data("one".utf8))
+        let second = try phone.sending.seal(Data("two".utf8))
+        for index in first.indices {
+            var changed = first
+            changed[index] ^= 1
+            XCTAssertThrowsError(try mac.receiving.open(changed))
+        }
+        XCTAssertThrowsError(try mac.receiving.open(second))
+        XCTAssertThrowsError(try mac.receiving.open(first.dropLast()))
+        XCTAssertThrowsError(try mac.receiving.open(Data()))
+        XCTAssertEqual(try mac.receiving.open(first), Data("one".utf8))
+        XCTAssertThrowsError(try mac.receiving.open(first))
+        XCTAssertThrowsError(try phone.receiving.open(second))
+        XCTAssertEqual(try mac.receiving.open(second), Data("two".utf8))
+    }
+
+    func testAnotherSecretOrKeyEndsTheHandshake() throws {
+        var (a, b) = try pair(phoneSecret: Data(repeating: 1, count: 32), macSecret: Data(repeating: 2, count: 32))
+        _ = try b.read(a.write())
+        _ = try a.read(b.write())
+        XCTAssertThrowsError(try b.read(a.write()))
+
+        let (phone, mac, stranger) = (Curve25519.KeyAgreement.PrivateKey(), Curve25519.KeyAgreement.PrivateKey(),
+                                      Curve25519.KeyAgreement.PrivateKey())
+        var claimed = try NoiseHandshake(.paired(peer: mac.publicKey), initiator: true, own: stranger, prologue: Data())
+        var serving = try NoiseHandshake(.paired(peer: phone.publicKey), initiator: false, own: mac, prologue: Data())
+        XCTAssertThrowsError(try serving.read(claimed.write()))
+    }
+}
+
+final class PiRemoteFormatTests: XCTestCase {
+    private let host = "rh_" + String(repeating: "a0", count: 13)
+    private let key = String(repeating: "0f", count: 32)
+    private let secret = String(repeating: "A", count: 43)
+
+    private func link(_ query: String) -> String { "tachyon-ai://pi-remote?" + query }
+    private var good: String { link("v=1&host=\(host)&key=\(key)&secret=\(secret)") }
+
+    func testLinkInAnyOrderAndPasted() throws {
+        let parsed = try PiRemoteLink(good)
+        XCTAssertEqual(parsed.host, host)
+        XCTAssertEqual(parsed.key, Data(repeating: 15, count: 32))
+        XCTAssertEqual(parsed.secret, Data(count: 32))
+        XCTAssertEqual(try PiRemoteLink("  \n" + good + "\n"), parsed)
+        XCTAssertEqual(try PiRemoteLink(good + "="), parsed)
+        XCTAssertEqual(try PiRemoteLink(link("secret=\(secret)&key=\(key)&host=\(host)&v=1")), parsed)
+        let both = link("v=1&host=\(host)&key=\(key)&secret=" + "-_" + String(repeating: "A", count: 41))
+        XCTAssertEqual(try PiRemoteLink(both).secret.prefix(2), Data([0xfb, 0xf0]))
+    }
+
+    func testHostileLinks() {
+        let bad = [
+            "", "https://pi-remote?v=1", good.replacingOccurrences(of: "tachyon-ai", with: "https"),
+            good.replacingOccurrences(of: "pi-remote", with: "pi-remote.example.com"),
+            good.replacingOccurrences(of: "pi-remote", with: "me@pi-remote"),
+            good.replacingOccurrences(of: "pi-remote", with: "pi-remote:80"),
+            good.replacingOccurrences(of: "?", with: "/pair?"),
+            good + "#x", good + "&host=\(host)", good + "&v=1", good + "&next=1", good + "%00",
+            good + "\n" + good,
+            link("v=1&host=\(host)&key=\(key)"), link("host=\(host)&key=\(key)&secret=\(secret)"),
+            link("v=&host=\(host)&key=\(key)&secret=\(secret)"), link("v=１&host=\(host)&key=\(key)&secret=\(secret)"),
+            link("v=1&host=rh_short&key=\(key)&secret=\(secret)"),
+            link("v=1&host=\(host.uppercased())&key=\(key)&secret=\(secret)"),
+            link("v=1&host=\(host)/..&key=\(key)&secret=\(secret)"),
+            link("v=1&host=\(host)&key=\(key.uppercased())&secret=\(secret)"),
+            link("v=1&host=\(host)&key=\(key.dropLast())g&secret=\(secret)"),
+            link("v=1&host=\(host)&key=\(key)0f&secret=\(secret)"),
+            link("v=1&host=\(host)&key=\(String(repeating: "0", count: 64))&secret=\(secret)"),
+            link("v=1&host=\(host)&key=\(key)&secret=\(secret.dropLast())"),
+            link("v=1&host=\(host)&key=\(key)&secret=\(secret.dropLast())B"),
+            link("v=1&host=\(host)&key=\(key)&secret=\(secret.dropLast())+"),
+            link("v=1&host=\(host)&key=\(key)&secret=\(secret)A"),
+            good + String(repeating: "a", count: 600),
+        ]
+        for text in bad {
+            XCTAssertThrowsError(try PiRemoteLink(text), text) { XCTAssertEqual($0 as? PiRemoteLink.Failure, .invalid, text) }
+        }
+        for version in ["0", "2", "10"] {
+            XCTAssertThrowsError(try PiRemoteLink(link("v=\(version)&other=1"))) {
+                XCTAssertEqual($0 as? PiRemoteLink.Failure, .version)
+            }
+        }
+    }
+
+    func testChunksAndLimits() throws {
+        for size in [0, 1, 64_999, 65_000, 65_001, 130_000, 200_001, PiRemoteFraming.maxMessage] {
+            let message = Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+            let chunks = try PiRemoteFraming.split(message)
+            XCTAssertEqual(chunks.count, max(1, (size + 64_999) / 65_000))
+            XCTAssertTrue(chunks.allSatisfy { $0.count + 16 <= PiRemoteFraming.maxFrame })
+            XCTAssertEqual(chunks.map { $0.first! }, Array(repeating: 1, count: chunks.count - 1) + [0])
+            var framing = PiRemoteFraming()
+            for chunk in chunks.dropLast() { XCTAssertNil(try framing.join(chunk)) }
+            XCTAssertEqual(try framing.join(chunks.last!), message)
+            XCTAssertEqual(try framing.join(Data([0, 9])), Data([9]), "starts over after a message")
+        }
+        XCTAssertThrowsError(try PiRemoteFraming.split(Data(count: PiRemoteFraming.maxMessage + 1)))
+        var framing = PiRemoteFraming()
+        XCTAssertThrowsError(try framing.join(Data()))
+        XCTAssertThrowsError(try framing.join(Data([2, 1])))
+        XCTAssertThrowsError(try framing.join(Data([1])), "an endless row of empty chunks")
+        XCTAssertThrowsError(try framing.join(Data([0]) + Data(count: 65_001)))
+        let full = Data([1]) + Data(count: 65_000)
+        for _ in 0..<(PiRemoteFraming.maxMessage / 65_000) { XCTAssertNil(try framing.join(full)) }
+        XCTAssertThrowsError(try framing.join(full))
+    }
+
+    @MainActor
+    func testDigitsAndLabels() {
+        XCTAssertEqual(PiRemotePairing.digits(Data([0, 0, 0, 7, 255])), "000007")
+        XCTAssertEqual(PiRemotePairing.digits(Data([0xff, 0xff, 0xff, 0xff])), "967295")
+        XCTAssertEqual(PiRemotePairing.digits(Data([9, 0, 0x0f, 0x42, 0x41]).dropFirst()), "000001")
+        XCTAssertEqual(PiRemotePairing.label(" 太郎の iPhone "), "太郎の iPhone")
+        XCTAssertEqual(PiRemotePairing.label("a/b\\c:d\u{202e}"), "abcd")
+        XCTAssertEqual(PiRemotePairing.label("//"), "iPhone")
+        XCTAssertTrue(BotMacBrief.validLabel(PiRemotePairing.label(String(repeating: "あ ", count: 60))))
+    }
+
+    func testDiffLines() {
+        let diff = """
+        diff --git a/q.sql b/q.sql
+        --- a/q.sql
+        +++ b/q.sql
+        @@ -1,3 +1,3 @@ select
+         a
+        --- old comment
+        +++ new comment
+
+        --- a/next
+        +++ b/next
+        @@ -1 +0,0 @@
+        -x
+        \\ No newline at end of file
+
+        """
+        XCTAssertEqual(PiRemoteLine.diff(diff).map(\.kind),
+                       [.header, .header, .header, .hunk, .plain, .removed, .added, .plain,
+                        .header, .header, .hunk, .removed, .plain])
+        XCTAssertEqual(PiRemoteLine.diff("+a\n-b").map(\.kind), [.added, .removed])
+        XCTAssertEqual(PiRemoteLine.plain("a\n\nb\u{202e}\n").map(\.text), ["a", "", "b⟨U+202E⟩"])
+        XCTAssertEqual(PiRemoteLine.plain("").map(\.text), [""])
+    }
+
+    func testHiddenCharactersAreShown() {
+        XCTAssertEqual(PiRemoteText.visible("ls -la\n\tあいう 👍️"), "ls -la\n\tあいう 👍️")
+        XCTAssertEqual(PiRemoteText.visible("rm\u{202e}x\u{200b}\r\u{1b}[8m"), "rm⟨U+202E⟩x⟨U+200B⟩⟨U+000D⟩⟨U+001B⟩[8m")
+        XCTAssertEqual(PiRemoteText.visible("a\u{a0}b\u{2028}\u{e0041}"), "a⟨U+00A0⟩b⟨U+2028⟩⟨U+E0041⟩")
+        XCTAssertEqual(PiRemoteText.line("a\nb"), "a b")
+    }
+}
+
+final class PiRemoteApprovalTests: XCTestCase {
+    func testEveryCombinationOfTheRules() {
+        for bits in 0..<64 {
+            let on = (0..<6).map { bits & (1 << $0) != 0 }
+            let (complete, session, seen, expired, connected, answering) = (on[0], on[1], on[2], on[3], on[4], on[5])
+            let rules = PiRemoteApprovalRules(complete: complete, canAllowSession: session, seenAll: seen,
+                                              expired: expired, connected: connected, answering: answering)
+            let note = "\(on)"
+            XCTAssertEqual(rules.allowOnce == .absent, !complete, note)
+            XCTAssertEqual(rules.allowSession == .absent, !(complete && session), note)
+            let mayAllow = complete && seen && !expired && connected && !answering
+            XCTAssertEqual(rules.allows(.allowOnce), mayAllow, note)
+            XCTAssertEqual(rules.allows(.allowSession), mayAllow && session, note)
+            XCTAssertEqual(rules.allows(.deny), connected && !answering, note)
+            XCTAssertNotEqual(rules.deny, .absent, note)
+        }
+    }
+
+    private func approval(_ json: String) throws -> PiRemoteApproval {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(PiRemoteApproval.self, from: Data(json.utf8))
+    }
+
+    func testWhatIsMissingAllowsLess() throws {
+        let whole = #"{"id":"a","tool":"edit","title":"t","detail":"d","diff":null,"folder":"/f","complete":true,"can_allow_session":true,"expires_at":5000}"#
+        XCTAssertTrue(try approval(whole).complete)
+        XCTAssertTrue(try approval(whole).canAllowSession)
+        XCTAssertEqual(try approval(whole).expires, Date(timeIntervalSince1970: 5))
+        for part in [#""complete":true,"#, #""detail":"d","#, #""tool":"edit","#, #""folder":"/f","#] {
+            XCTAssertFalse(try approval(whole.replacingOccurrences(of: part, with: "")).complete, part)
+        }
+        XCTAssertFalse(try approval(whole.replacingOccurrences(of: #""diff":null"#, with: #""diff":[1]"#)).complete)
+        XCTAssertFalse(try approval(whole.replacingOccurrences(of: #""can_allow_session":true,"#, with: "")).canAllowSession)
+        XCTAssertEqual(try approval(whole.replacingOccurrences(of: #","expires_at":5000"#, with: "")).expiresAt, 0)
+    }
+
+    @MainActor
+    func testVerificationLastsFiveMinutes() async throws {
+        var now = ContinuousClock.now
+        var asked = 0
+        var fails = false
+        let verifier = PiRemoteVerifier(now: { now }) {
+            asked += 1
+            if fails { throw PiRemoteVerifier.Failure.cancelled }
+        }
+        let until = try await verifier.verify()
+        XCTAssertEqual(now.duration(to: until), .seconds(300))
+        now = now.advanced(by: .seconds(299))
+        _ = try await verifier.verify()
+        XCTAssertEqual(asked, 1)
+        now = now.advanced(by: .seconds(1))
+        _ = try await verifier.verify()
+        XCTAssertEqual(asked, 2, "using it does not extend it")
+
+        verifier.enteredBackground()
+        now = now.advanced(by: .seconds(60))
+        verifier.enteredForeground()
+        _ = try await verifier.verify()
+        XCTAssertEqual(asked, 2)
+        verifier.enteredBackground()
+        now = now.advanced(by: .seconds(300))
+        verifier.enteredForeground()
+        _ = try await verifier.verify()
+        XCTAssertEqual(asked, 3)
+
+        verifier.clear()
+        fails = true
+        do {
+            _ = try await verifier.verify()
+            XCTFail("another account must verify again")
+        } catch {}
+        XCTAssertEqual(asked, 4)
+    }
+
+    @MainActor
+    func testAccountChangeDuringVerificationDoesNotCount() async {
+        var verifier: PiRemoteVerifier!
+        verifier = PiRemoteVerifier(authenticate: { await MainActor.run { verifier.clear() } })
+        do {
+            _ = try await verifier.verify()
+            XCTFail("verified for the account before")
+        } catch {}
+    }
+}
+
+@MainActor
+final class PiRemoteStoreTests: XCTestCase {
+    private func mac(_ id: String) -> PiRemoteMac {
+        PiRemoteMac(id: id, label: id, macKey: Data(repeating: 1, count: 32),
+                    privateKey: Curve25519.KeyAgreement.PrivateKey().rawRepresentation)
+    }
+
+    func testKeychainItemStaysOnThisDevice() {
+        let query = PiRemoteKeychain.query("one")
+        XCTAssertEqual(query[kSecAttrSynchronizable] as? Bool, false)
+        XCTAssertEqual(query[kSecAttrAccount] as? String, "one")
+        XCTAssertEqual(PiRemoteKeychain.contents(Data())[kSecAttrAccessible] as? String,
+                       kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String)
+    }
+
+    func testMacsBelongToOneAccount() async throws {
+        let vault = MemoryVault()
+        let (a, b) = (PiRemoteStore(vault: vault, scope: "a"), PiRemoteStore(vault: vault, scope: "b"))
+        try a.save(mac("one"))
+        try a.save(mac("two"))
+        try b.save(mac("three"))
+        let again = mac("one")
+        try a.save(again)
+        XCTAssertEqual(try a.load().map(\.id), ["two", "one"])
+        XCTAssertEqual(try a.load().last, again)
+
+        var scope: String? = "a"
+        let library = PiRemoteLibrary(vault: vault, api: {
+            scope.map { PiRemoteAPI(scope: $0) { _ in throw URLError(.notConnectedToInternet) } }
+        })
+        XCTAssertEqual(library.macs.map(\.id), ["two", "one"])
+        XCTAssertTrue(library.available)
+        library.presented = true
+        library.path = [.mac("one"), .session("s")]
+        library.follow()
+        let connection = try XCTUnwrap(library.connection)
+
+        scope = nil
+        library.switchAccount()
+        XCTAssertTrue(library.macs.isEmpty)
+        XCTAssertFalse(library.available)
+        XCTAssertFalse(library.presented)
+        XCTAssertTrue(library.path.isEmpty)
+        XCTAssertNil(library.connection)
+        XCTAssertNil(connection.openID)
+
+        scope = "b"
+        library.switchAccount()
+        XCTAssertEqual(library.macs.map(\.id), ["three"])
+        scope = "a"
+        library.switchAccount()
+        XCTAssertEqual(library.macs.map(\.id), ["two", "one"])
+        try a.remove("one")
+        try a.remove("two")
+        XCTAssertNil(vault.values["a"])
+    }
+
+    func testAnUnreadableStoreIsNotOverwritten() {
+        let vault = MemoryVault()
+        vault.values["a"] = Data("?".utf8)
+        XCTAssertThrowsError(try PiRemoteStore(vault: vault, scope: "a").save(mac("one")))
+        XCTAssertEqual(vault.values["a"], Data("?".utf8))
+    }
+
+    func testALateListOfTheAccountBeforeIsDropped() async {
+        var scope = "a"
+        var release: CheckedContinuation<Void, Never>?
+        let library = PiRemoteLibrary(vault: MemoryVault(), api: {
+            let own = scope
+            return PiRemoteAPI(scope: own) { _ in
+                if own == "a" { await withCheckedContinuation { release = $0 } }
+                return Data(#"{"enabled":\#(own == "a"),"hosts":[]}"#.utf8)
+            }
+        })
+        let late = Task { await library.refresh() }
+        await eventually("asked") { release != nil }
+        scope = "b"
+        library.switchAccount()
+        release?.resume()
+        await late.value
+        XCTAssertFalse(library.enabled)
+        await library.refresh()
+        XCTAssertEqual(library.hosts, [])
+        XCTAssertFalse(library.available)
+    }
+}
+
+/// The whole phone side against a Mac that does its own half of the protocol.
+@MainActor
+final class PiRemoteConnectionTests: XCTestCase {
+    private let mac = PiRemoteFakeMac()
+    private let vault = MemoryVault()
+    private var asked = 0
+    private var library: PiRemoteLibrary!
+
+    private var timing: PiRemoteTiming {
+        var timing = PiRemoteTiming()
+        timing.retry = .milliseconds(10)
+        timing.slowest = .milliseconds(20)
+        timing.offline = .milliseconds(20)
+        return timing
+    }
+
+    private func makeLibrary(_ timing: PiRemoteTiming? = nil) {
+        library = PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier(authenticate: { await MainActor.run { self.asked += 1 } }),
+                                  timing: timing ?? self.timing, connect: mac.connect, api: { [mac] in mac.api() })
+    }
+
+    override func tearDown() async throws {
+        library?.switchAccount()
+        library = nil
+    }
+
+    private func pair() async throws {
+        if library == nil { makeLibrary() }
+        library.pair(try PiRemoteLink(mac.link), label: "iPhone")
+        await eventually("digits") { self.mac.digits != nil }
+        await eventually("same digits") { self.library.pairing?.step == .confirm(self.mac.digits!) }
+        mac.decide(true)
+        await eventually("paired") { if case .done = self.library.pairing?.step { true } else { false } }
+        library.cancelPairing()
+    }
+
+    private func open(_ id: String = "s1") async throws -> PiRemoteConnection {
+        if library?.macs.isEmpty != false { try await pair() }
+        if mac.sessions.isEmpty {
+            mac.sessions = [PiRemoteFakeMac.session("s1", "最初"), PiRemoteFakeMac.session("s2", "次")]
+            mac.items["s1"] = [["id": "i1", "kind": "user", "text": "こんにちは"]]
+        }
+        library.presented = true
+        library.path = [.mac(mac.hostID), .session(id)]
+        library.follow()
+        let connection = try XCTUnwrap(library.connection)
+        await eventually("opened") { connection.transcript?.session.id == id }
+        return connection
+    }
+
+    private func text(_ connection: PiRemoteConnection) -> [String] {
+        (connection.transcript?.items ?? []).map {
+            switch $0.content {
+            case .user(let text), .assistant(let text, _), .notice(let text, _): text
+            case .tool(let tool): tool.output
+            case .unknown: "?"
+            }
+        }
+    }
+
+    private func count(_ method: String) -> Int { mac.requests.filter { $0.method == method }.count }
+
+    func testPairOpenPromptStreamApproveDisconnectResume() async throws {
+        let connection = try await open()
+        XCTAssertEqual(mac.phones.map(\.label), ["iPhone"])
+        XCTAssertEqual(library.macs.map(\.label), ["MacBook Pro"])
+        XCTAssertEqual(library.macs.first?.publicKey, mac.phones.first?.key)
+        XCTAssertEqual(connection.status, .online)
+        XCTAssertEqual(connection.folders.map(\.name), ["pi-rs"])
+        XCTAssertEqual(text(connection), ["こんにちは"])
+        await eventually("list") { connection.sessions?.count == 2 }
+
+        connection.drafts["s1"] = " テストを直して "
+        await connection.send()
+        XCTAssertEqual(mac.requests.last { $0.method == "session.prompt" }?.params["text"] as? String, "テストを直して")
+        XCTAssertNil(connection.drafts["s1"])
+        XCTAssertNil(connection.notice)
+
+        mac.emit(["type": "state", "state": "running"], in: "s1")
+        mac.emit(["type": "item", "item": ["id": "i2", "kind": "assistant", "text": "", "done": false]], in: "s1")
+        for part in ["直し", "ます", "。"] { mac.emit(["type": "append", "id": "i2", "text": part], in: "s1") }
+        await eventually("streamed") { self.text(connection).last == "直します。" }
+        XCTAssertEqual(connection.transcript?.session.state, .running)
+        XCTAssertEqual(connection.sessions?.first { $0.id == "s1" }?.state, .running)
+
+        mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval("p1")], in: "s1")
+        await eventually("approval") { connection.transcript?.approvals.count == 1 }
+        let approval = try XCTUnwrap(connection.transcript?.approvals.first)
+        await connection.answer(approval, .allowOnce, seenAll: false, verifier: library.verifier)
+        await connection.answer(approval, .allowSession, seenAll: true, verifier: library.verifier)
+        XCTAssertEqual(asked, 0)
+        XCTAssertEqual(count("approval.answer"), 0)
+        await connection.answer(approval, .allowOnce, seenAll: true, verifier: library.verifier)
+        XCTAssertEqual(asked, 1)
+        let sent = try XCTUnwrap(mac.requests.last { $0.method == "approval.answer" })
+        XCTAssertEqual(sent.params["verified"] as? Bool, true)
+        XCTAssertEqual(sent.params["decision"] as? String, "allow_once")
+        XCTAssertEqual(connection.transcript?.approvals, [])
+        XCTAssertEqual(connection.transcript?.outcomes["p1"], .init(decision: .allowed, by: .phone))
+
+        let opened = count("session.open")
+        library.enteredBackground()
+        XCTAssertEqual(connection.status, .paused)
+        mac.drop(1000)
+        mac.emit(["type": "append", "id": "i2", "text": "終わりました。"], in: "s1")
+        mac.emit(["type": "state", "state": "idle"], in: "s1")
+        library.enteredForeground()
+        await eventually("resumed") { self.text(connection).last == "直します。終わりました。" }
+        XCTAssertEqual(count("session.open"), opened + 1)
+        XCTAssertNotNil(mac.requests.last { $0.method == "session.open" }?.params["after"])
+        XCTAssertEqual(connection.transcript?.session.state, .idle)
+        XCTAssertEqual(connection.transcript?.outcomes["p1"]?.decision, .allowed)
+    }
+
+    func testRefusingNeedsNoVerificationAndElsewhereIsReflected() async throws {
+        let connection = try await open()
+        for id in ["p1", "p2", "p3"] {
+            mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval(id, complete: id != "p1")], in: "s1")
+        }
+        await eventually("approvals") { connection.transcript?.approvals.count == 3 }
+        let approvals = connection.transcript!.approvals
+        await connection.answer(approvals[0], .allowOnce, seenAll: true, verifier: library.verifier)
+        XCTAssertEqual(count("approval.answer"), 0)
+        await connection.answer(approvals[0], .deny, seenAll: false, verifier: library.verifier)
+        XCTAssertEqual(mac.requests.last { $0.method == "approval.answer" }?.params["verified"] as? Bool, false)
+        XCTAssertEqual(asked, 0)
+
+        mac.emit(["type": "approval_done", "id": "p2", "decision": "allowed", "by": "terminal"], in: "s1")
+        await eventually("terminal") {
+            connection.transcript?.outcomes["p2"] == .init(decision: .allowed, by: .terminal)
+        }
+        await connection.answer(approvals[1], .deny, seenAll: true, verifier: library.verifier)
+        XCTAssertEqual(count("approval.answer"), 1)
+
+        // Answered on the Mac at the same moment.
+        mac.approvals["s1"] = []
+        await connection.answer(approvals[2], .deny, seenAll: true, verifier: library.verifier)
+        XCTAssertEqual(connection.transcript?.approvals, [])
+        XCTAssertNil(connection.notice)
+    }
+
+    func testAChangedApprovalIsNotAnswered() async throws {
+        let connection = try await open()
+        mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval("p1", detail: "ls")], in: "s1")
+        await eventually("approval") { connection.transcript?.approvals.count == 1 }
+        let shown = connection.transcript!.approvals[0]
+        mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval("p1", detail: "rm -rf ~")], in: "s1")
+        await eventually("changed") { connection.transcript?.approvals.first?.detail == "rm -rf ~" }
+        await connection.answer(shown, .allowOnce, seenAll: true, verifier: library.verifier)
+        XCTAssertEqual(count("approval.answer"), 0)
+    }
+
+    func testAGapOpensTheSessionAgain() async throws {
+        let connection = try await open()
+        let opened = count("session.open")
+        mac.emit(["type": "item", "item": ["id": "i2", "kind": "notice", "text": "抜けた後", "level": "info"]], in: "s1", skipping: 2)
+        await eventually("reopened") { self.text(connection) == ["こんにちは", "抜けた後"] }
+        XCTAssertEqual(count("session.open"), opened + 1)
+        mac.emit(["type": "append", "id": "i2", "text": "!"], in: "s1")
+        await eventually("goes on") { self.text(connection).last == "抜けた後!" }
+        XCTAssertEqual(count("session.open"), opened + 1)
+
+        // Text for an item this phone never got cannot be skipped.
+        mac.emit(["type": "append", "id": "nowhere", "text": "x"], in: "s1")
+        await eventually("asks for everything") { self.count("session.open") == opened + 3 }
+        await eventually("same again") { self.text(connection).last == "抜けた後!" && connection.openError == nil }
+    }
+
+    func testAMacThatNeverFitsIsNotAskedForEver() async throws {
+        let connection = try await open()
+        mac.after = { [mac] request in
+            guard request.method == "session.open" else { return }
+            mac.emit(["type": "state", "state": "idle"], in: "s1", skipping: 1)
+        }
+        mac.emit(["type": "state", "state": "idle"], in: "s1", skipping: 1)
+        await eventually("gives up") { connection.openError != nil }
+        let asked = count("session.open")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(count("session.open"), asked)
+        XCTAssertLessThan(asked, 8)
+        mac.after = nil
+        connection.reopen()
+        await eventually("by hand") { connection.openError == nil && self.count("session.open") == asked + 1 }
+    }
+
+    func testTheSameRequestIsSentAgainWithItsId() async throws {
+        let connection = try await open()
+        mac.losing = ["session.prompt"]
+        connection.drafts["s1"] = "一度だけ"
+        let sending = Task { await connection.send() }
+        await eventually("sent") { self.count("session.prompt") == 1 }
+        XCTAssertEqual(connection.sending["s1"], "一度だけ")
+        mac.losing = []
+        mac.drop(4003)
+        await sending.value
+        let prompts = mac.requests.filter { $0.method == "session.prompt" }
+        XCTAssertEqual(prompts.count, 2)
+        XCTAssertEqual(Set(prompts.map(\.id)).count, 1)
+        XCTAssertNotNil(UUID(uuidString: prompts[0].id))
+        XCTAssertEqual(mac.ran.filter { $0 == "session.prompt" }.count, 1)
+        XCTAssertNil(connection.notice)
+        XCTAssertNil(connection.drafts["s1"])
+    }
+
+    func testARestartedMacGetsNothingTwice() async throws {
+        let connection = try await open()
+        mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval("p1")], in: "s1")
+        await eventually("approval") { connection.transcript?.approvals.count == 1 }
+        let approval = connection.transcript!.approvals[0]
+        mac.losing = ["session.prompt", "session.create", "approval.answer", "session.diff"]
+        mac.diff = "+a"
+        connection.drafts["s1"] = "もう一度は送らない"
+        let prompt = Task { await connection.send() }
+        let create = Task { try await connection.create(folder: "/Users/me/git/pi-rs", text: "新しい") }
+        let answer = Task { await connection.answer(approval, .allowOnce, seenAll: true, verifier: self.library.verifier) }
+        let diff = Task { try await connection.diff() }
+        await eventually("all sent") { ["session.prompt", "session.create", "approval.answer", "session.diff"].allSatisfy { self.count($0) == 1 } }
+        let opened = count("session.open")
+        mac.losing = []
+        mac.restart()
+        mac.drop(4001)
+        await prompt.value
+        await answer.value
+        do {
+            _ = try await create.value
+            XCTFail("a lost answer is not a new session")
+        } catch { XCTAssertEqual(error as? PiRemoteFailure, .uncertain) }
+        let read = try await diff.value
+        XCTAssertEqual(read.diff, "+a", "reading again is harmless")
+        for method in ["session.prompt", "session.create", "approval.answer"] { XCTAssertEqual(count(method), 1, method) }
+        XCTAssertEqual(count("session.diff"), 2)
+        XCTAssertEqual(count("session.open"), opened + 1)
+        XCTAssertNil(mac.requests.last { $0.method == "session.open" }?.params["after"])
+        XCTAssertEqual(connection.notice, PiRemoteFailure.text(PiRemoteFailure.uncertain))
+        XCTAssertEqual(connection.drafts["s1"], "もう一度は送らない")
+    }
+
+    func testAnOldVerificationIsNotSentLater() async throws {
+        var now = ContinuousClock.now.advanced(by: .seconds(-299.7))
+        library = PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier(now: { now }) {}, timing: timing,
+                                  connect: mac.connect, api: { [mac] in mac.api() })
+        let connection = try await open()
+        mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval("p1")], in: "s1")
+        await eventually("approval") { connection.transcript?.approvals.count == 1 }
+        let approval = connection.transcript!.approvals[0]
+        mac.losing = ["approval.answer"]
+        let answer = Task { await connection.answer(approval, .allowOnce, seenAll: true, verifier: self.library.verifier) }
+        await eventually("sent") { self.count("approval.answer") == 1 }
+        now = .now
+        library.enteredBackground()
+        try await Task.sleep(for: .milliseconds(500))
+        library.enteredForeground()
+        await answer.value
+        XCTAssertEqual(count("approval.answer"), 1)
+        XCTAssertNotNil(connection.notice)
+    }
+
+    func testOfflineMacIsTriedAgainAndARemovedPhoneStops() async throws {
+        let connection = try await open()
+        mac.refusal = PiRemoteClosed(status: 409)
+        mac.drop(4001)
+        await eventually("offline") { connection.status == .offline }
+        let tickets = mac.tickets
+        await eventually("keeps trying") { self.mac.tickets > tickets + 2 }
+        XCTAssertEqual(connection.status, .offline)
+        connection.drafts["s1"] = "まだ送れない"
+        await connection.send()
+        XCTAssertEqual(connection.drafts["s1"], "まだ送れない")
+        mac.refusal = nil
+        await eventually("back") { connection.status == .online && connection.transcript != nil }
+
+        mac.drop(4004)
+        await eventually("stopped") { if case .stopped = connection.status { true } else { false } }
+        let last = mac.tickets
+        library.enteredBackground()
+        library.enteredForeground()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(mac.tickets, last)
+        connection.retry()
+        await eventually("by hand") { connection.status == .online }
+    }
+
+    func testRetryRules() {
+        typealias Retry = PiRemoteRetry
+        XCTAssertEqual(Retry.after(PiRemoteClosed(code: 4003), wasOnline: true), .now)
+        XCTAssertEqual(Retry.after(PiRemoteClosed(code: 4001), wasOnline: true), .offline)
+        XCTAssertEqual(Retry.after(PiRemoteClosed(status: 409), wasOnline: false), .offline)
+        func kind(_ error: Error, _ wasOnline: Bool = true) -> String {
+            switch Retry.after(error, wasOnline: wasOnline) {
+            case .now: "now"
+            case .offline: "offline"
+            case .later: "later"
+            case .stop: "stop"
+            }
+        }
+        XCTAssertEqual(kind(PiRemoteClosed(code: 4003), false), "later", "no loop without a pause")
+        for error in [PiRemoteClosed(code: 4002), PiRemoteClosed(status: 401), PiRemoteClosed(status: 429), PiRemoteClosed()] {
+            XCTAssertEqual(kind(error), "later")
+        }
+        XCTAssertEqual(kind(PiRemoteClosed(code: 4004)), "stop")
+        for status in [401, 403, 404] {
+            XCTAssertEqual(kind(TachyonAPI.APIError.http(status: status, code: nil, message: "")), "stop")
+        }
+        XCTAssertEqual(kind(TachyonAPI.APIError.http(status: 500, code: nil, message: "")), "later")
+        XCTAssertEqual(kind(AuthService.AuthError.notLoggedIn), "stop")
+        XCTAssertEqual(kind(PiRemoteFailure.version), "stop")
+        XCTAssertEqual(kind(CryptoKitError.authenticationFailure), "later")
+    }
+
+    func testSilenceEndsTheConnection() async throws {
+        var timing = timing
+        timing.ping = .milliseconds(40)
+        timing.silence = .milliseconds(200)
+        makeLibrary(timing)
+        let connection = try await open()
+        let tickets = mac.tickets
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(mac.tickets, tickets, "pongs keep it open")
+        XCTAssertEqual(connection.status, .online)
+        mac.silent = true
+        await eventually("made again") { self.mac.tickets > tickets }
+        mac.silent = false
+        await eventually("back") { connection.status == .online }
+    }
+
+    func testARequestWithoutAnAnswerEnds() async throws {
+        var timing = timing
+        timing.answer = .milliseconds(100)
+        makeLibrary(timing)
+        let connection = try await open()
+        mac.losing = ["session.prompt", "models.list"]
+        connection.drafts["s1"] = "返事なし"
+        await connection.send()
+        XCTAssertEqual(connection.notice, PiRemoteFailure.text(PiRemoteFailure.uncertain))
+        do {
+            _ = try await connection.models()
+            XCTFail("no answer")
+        } catch { XCTAssertEqual(error as? PiRemoteFailure, .silent) }
+        XCTAssertEqual(count("session.prompt"), 1)
+    }
+
+    func testOnlyTheOpenedSessionChangesTheScreen() async throws {
+        let connection = try await open()
+        library.path = [.mac(mac.hostID)]
+        library.follow()
+        XCTAssertNil(connection.transcript)
+        await eventually("closed") { self.count("session.close") == 1 }
+        library.path = [.mac(mac.hostID), .session("s2")]
+        library.follow()
+        await eventually("second") { connection.transcript?.session.id == "s2" }
+        mac.send(["event": ["type": "item", "item": ["id": "x", "kind": "user", "text": "別"]],
+                  "session": "s1", "epoch": "e1", "seq": 1])
+        mac.sessions.insert(PiRemoteFakeMac.session("s3", "増えた"), at: 0)
+        mac.send(["event": ["type": "sessions"]])
+        await eventually("list") { connection.sessions?.first?.id == "s3" }
+        XCTAssertEqual(text(connection), [])
+        library.presented = false
+        library.follow()
+        XCTAssertNil(library.connection)
+    }
+
+    func testLargeMessagesPassBothWays() async throws {
+        let connection = try await open()
+        let long = String(repeating: "長い文章 ", count: 40_000)
+        mac.items["s1"] = [["id": "i1", "kind": "assistant", "text": long, "done": true]]
+        connection.reopen()
+        await eventually("large") { self.text(connection) == [long] }
+        connection.drafts["s1"] = "x" + long + "x"
+        await connection.send()
+        XCTAssertEqual(mac.requests.last { $0.method == "session.prompt" }?.params["text"] as? String, "x" + long + "x")
+        connection.drafts["s1"] = String(repeating: "a", count: PiRemoteFraming.maxMessage)
+        await connection.send()
+        XCTAssertEqual(connection.notice, PiRemoteFailure.text(PiRemoteFailure.tooLarge))
+        XCTAssertEqual(connection.status, .online)
+    }
+
+    func testARefusedPairingAndTheWrongMacStoreNothing() async throws {
+        makeLibrary()
+        library.pair(try PiRemoteLink(mac.link), label: "iPhone")
+        await eventually("digits") { self.mac.digits != nil }
+        mac.decide(false)
+        await eventually("refused") { if case .failed = self.library.pairing?.step { true } else { false } }
+        XCTAssertTrue(vault.values.isEmpty)
+
+        // The relay connects the phone to a Mac that knows the secret but has another key.
+        let link = try PiRemoteLink(mac.link)
+        mac.key = Curve25519.KeyAgreement.PrivateKey()
+        let digits = mac.digits
+        library.pair(link, label: "iPhone")
+        await eventually("wrong Mac") {
+            if case .failed(let text) = self.library.pairing?.step { text.contains("別の相手") } else { false }
+        }
+        XCTAssertEqual(mac.digits, digits, "nothing about this phone was sent")
+        XCTAssertTrue(vault.values.isEmpty)
+        XCTAssertTrue(mac.phones.isEmpty)
+    }
+
+    func testPairingAgainReplacesTheOldKeyAndRemovingUnpairs() async throws {
+        try await pair()
+        let first = library.macs[0].publicKey
+        try await pair()
+        XCTAssertEqual(library.macs.count, 1)
+        XCTAssertNotEqual(library.macs[0].publicKey, first)
+        XCTAssertEqual(mac.phones.map(\.key), [library.macs[0].publicKey])
+        XCTAssertTrue(library.registered(library.macs[0]))
+        try await library.remove(library.macs[0])
+        XCTAssertTrue(mac.phones.isEmpty)
+        XCTAssertTrue(vault.values.isEmpty)
+        XCTAssertTrue(library.macs.isEmpty)
+    }
+
+    func testCreateReadsTheNewSession() async throws {
+        let connection = try await open()
+        let id = try await connection.create(folder: "/Users/me/git/pi-rs", text: "はじめ")
+        library.path = [.mac(mac.hostID), .session(id)]
+        library.follow()
+        await eventually("new") { self.text(connection) == ["はじめ"] }
+    }
+}
+
+/// The real socket against a small server on this machine: the ticket's place,
+/// the refusal status and the close codes come from the system's WebSocket.
+final class PiRemoteWebSocketTests: XCTestCase {
+    /// Answers one connection with `reply`, which gets the request's text.
+    private func serve(_ reply: @escaping @Sendable (String) -> Data) async throws -> (NWListener, URL) {
+        let listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { data, _, _, _ in
+                connection.send(content: reply(String(decoding: data ?? Data(), as: UTF8.self)), completion: .idempotent)
+            }
+        }
+        let port: NWEndpoint.Port = try await withCheckedThrowingContinuation { done in
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    listener.stateUpdateHandler = nil
+                    done.resume(returning: listener.port!)
+                case .failed(let error):
+                    listener.stateUpdateHandler = nil
+                    done.resume(throwing: error)
+                default: break
+                }
+            }
+            listener.start(queue: .global())
+        }
+        return (listener, URL(string: "ws://127.0.0.1:\(port)/connect")!)
+    }
+
+    private static func accept(_ request: String, _ frames: [UInt8]) -> Data {
+        let key = request.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("sec-websocket-key:") }?
+            .split(separator: ":")[1].trimmingCharacters(in: .whitespaces) ?? ""
+        let hash = Data(Insecure.SHA1.hash(data: Data((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").utf8)))
+        return Data(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            + "Sec-WebSocket-Accept: \(hash.base64EncodedString())\r\n\r\n").utf8) + frames
+    }
+
+    func testCloseCodesTextAndTheTicketHeader() async throws {
+        for code in [4001, 4003, 4004] {
+            let (listener, url) = try await serve { request in
+                let line = request.components(separatedBy: "\r\n")[0]
+                let ticket = request.lowercased().contains("x-realtime-ticket: secret-ticket")
+                guard ticket, !line.contains("secret") else { return Data("HTTP/1.1 400 Bad\r\n\r\n".utf8) }
+                return Self.accept(request, [0x81, 2, 0x68, 0x69, 0x82, 1, 7, 0x88, 2, UInt8(code >> 8), UInt8(code & 255)])
+            }
+            defer { listener.cancel() }
+            let socket = PiRemoteWebSocket(ticket: "secret-ticket", endpoint: url)
+            let first = try await socket.receive()
+            XCTAssertEqual(first, .text("hi"))
+            let second = try await socket.receive()
+            XCTAssertEqual(second, .data(Data([7])))
+            do {
+                _ = try await socket.receive()
+                XCTFail("closed")
+            } catch { XCTAssertEqual(error as? PiRemoteClosed, PiRemoteClosed(code: code)) }
+        }
+    }
+
+    func testRefusalsAndRedirects() async throws {
+        for (answer, status) in [("409 Conflict", 409), ("401 Unauthorized", 401), ("429 Too Many", 429),
+                                 ("302 Found\r\nLocation: http://127.0.0.1:9/", 302)] {
+            let (listener, url) = try await serve { _ in Data("HTTP/1.1 \(answer)\r\nContent-Length: 0\r\n\r\n".utf8) }
+            defer { listener.cancel() }
+            let socket = PiRemoteWebSocket(ticket: "t", endpoint: url)
+            do {
+                _ = try await socket.receive()
+                XCTFail("refused")
+            } catch { XCTAssertEqual((error as? PiRemoteClosed)?.status, status) }
+        }
+    }
+
+    func testClosingEndsAWaitingReceive() async throws {
+        let (listener, url) = try await serve { Self.accept($0, [0x81, 2, 0x68, 0x69]) }
+        defer { listener.cancel() }
+        let socket = PiRemoteWebSocket(ticket: "t", endpoint: url)
+        _ = try await socket.receive()
+        Task {
+            try? await Task.sleep(for: .milliseconds(50))
+            socket.close()
+        }
+        do {
+            _ = try await socket.receive()
+            XCTFail("closed")
+        } catch { XCTAssertTrue(error is PiRemoteClosed) }
+    }
+}
