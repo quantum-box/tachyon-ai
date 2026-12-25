@@ -324,6 +324,10 @@ struct BotAPI {
         return try Self.decode(await call("GET", [id, "friends"], query: query))
     }
 
+    func friendCandidates(_ id: String) async throws -> BotFriendCandidates {
+        try Self.decode(await call("GET", [id, "friends", "candidates"]))
+    }
+
     func manageFriends(_ id: String, _ action: BotFriendAction) async throws -> BotFriendReceipt {
         try Self.decode(await call("POST", [id, "friends"], body: action.fields))
     }

@@ -42,6 +42,21 @@ struct BotFriendInbox: Decodable {
     let exchanges: [BotExchange]
 }
 
+/// A colleague's private Bot that could receive a friend request.
+struct BotFriendCandidate: Identifiable, Decodable, Equatable {
+    let botId: String
+    let botName: String
+    let ownerName: String
+
+    var id: String { botId }
+}
+
+/// `enabled` is false while the organization offers no candidates.
+struct BotFriendCandidates: Decodable {
+    let enabled: Bool
+    let candidates: [BotFriendCandidate]
+}
+
 struct BotFriendReceipt: Decodable {
     let friendshipId: String
     let exchangeId: String?
@@ -99,6 +114,8 @@ final class BotFriends {
     private let api: BotAPI
     private(set) var friends: [BotFriend] = []
     private(set) var exchanges: [BotExchange] = []
+    /// Nil while candidates are off or could not be read: entry by ID stays.
+    private(set) var candidates: [BotFriendCandidate]?
     private(set) var selected: String?
     private(set) var loaded = false
     private(set) var unavailable = false
@@ -114,6 +131,16 @@ final class BotFriends {
     }
 
     var friend: BotFriend? { friends.first { $0.id == selected && $0.status == .accepted } }
+    /// Candidates with no request or friendship yet.
+    var invitable: [BotFriendCandidate]? {
+        candidates?.filter { candidate in !friends.contains { $0.peerBotId == candidate.botId } }
+    }
+    func candidate(_ friend: BotFriend) -> BotFriendCandidate? {
+        candidates?.first { $0.botId == friend.peerBotId }
+    }
+    func name(_ friend: BotFriend) -> String {
+        candidate(friend)?.ownerName ?? friend.displayName
+    }
     var waiting: Int {
         friends.reduce(0) { $0 + ($1.status == .incoming ? 1 : $1.pendingQuestions) }
     }
@@ -128,6 +155,7 @@ final class BotFriends {
         selected = nil
         friends = []
         exchanges = []
+        candidates = nil
         loaded = false
     }
 
@@ -137,6 +165,15 @@ final class BotFriends {
         selected = id
         exchanges = []
         await refresh()
+    }
+
+    /// Read when the list is opened or reloaded, never by the list's poll:
+    /// the server asks about each colleague.
+    func loadCandidates() async {
+        guard active else { return }
+        let found = try? await api.friendCandidates(botID)
+        guard active, !Task.isCancelled else { return }
+        candidates = found?.enabled == true ? found?.candidates : nil
     }
 
     func refresh() async {
