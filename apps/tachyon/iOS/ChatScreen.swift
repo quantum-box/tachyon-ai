@@ -5,6 +5,7 @@ struct ChatScreen: View {
     let app: AppState
     @ObservedObject var model: ChatModel
     @ObservedObject var dictation: Dictation
+    @Bindable var remote: PiRemoteLibrary
 
     @State private var column = NavigationSplitViewColumn.detail
     private enum Sheet: String, Identifiable {
@@ -19,6 +20,7 @@ struct ChatScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         NavigationSplitView(columnVisibility: $visibility, preferredCompactColumn: $column) {
@@ -64,6 +66,10 @@ struct ChatScreen: View {
                 }
             }
         }
+        .fullScreenCover(isPresented: $remote.presented) { PiRemoteScreen(library: remote) }
+        .task(id: phase == .active) {
+            if phase == .active { await remote.refresh() }
+        }
         .task {
             model.restoreLastConversation()
             await model.refreshSessions()
@@ -83,7 +89,7 @@ struct ChatScreen: View {
         }, resume: { draft in
             model.startNewChat(resuming: draft)
             column = .detail
-        }) { _ in
+        }, openMacs: remote.available ? { remote.presented = true } : nil) { _ in
             EmptyView()
         }
         .navigationTitle("チャット履歴")

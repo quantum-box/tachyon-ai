@@ -1,0 +1,325 @@
+import Foundation
+
+/// An opaque value of the Mac that is only compared or sent back.
+enum PiRemoteToken: Codable, Equatable, Sendable {
+    case text(String)
+    case number(Int64)
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if let text = try? c.decode(String.self) { self = .text(text) }
+        else { self = .number(try c.decode(Int64.self)) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        switch self {
+        case .text(let text): try c.encode(text)
+        case .number(let number): try c.encode(number)
+        }
+    }
+
+    var json: Any {
+        switch self {
+        case .text(let text): text
+        case .number(let number): number
+        }
+    }
+}
+
+struct PiRemoteFolder: Decodable, Hashable, Sendable {
+    let path: String
+    let name: String
+}
+
+struct PiRemoteHello: Decodable, Sendable {
+    let `protocol`: Int
+    let instance: PiRemoteToken
+    let folders: [PiRemoteFolder]
+}
+
+struct PiRemoteModel: Decodable, Hashable, Sendable {
+    let provider: String
+    let id: String
+    var name: String?
+
+    func same(as other: PiRemoteModel?) -> Bool { provider == other?.provider && id == other?.id }
+}
+
+struct PiRemoteModels: Decodable, Sendable {
+    let models: [PiRemoteModel]
+    let current: PiRemoteModel?
+}
+
+struct PiRemoteDiff: Decodable, Equatable, Sendable {
+    let diff: String
+    let truncated: Bool
+}
+
+struct PiRemoteSession: Decodable, Equatable, Identifiable, Sendable {
+    enum State: String, Decodable, Sendable {
+        case idle, running, waiting
+
+        init(from decoder: Decoder) throws {
+            self = State(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .idle
+        }
+    }
+
+    let id: String
+    let title: String
+    let folder: String
+    let folderName: String
+    let updatedAt: Double
+    var state: State
+    let inTerminal: Bool
+
+    var updated: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
+}
+
+struct PiRemoteItem: Decodable, Equatable, Identifiable, Sendable {
+    struct Tool: Equatable, Sendable {
+        enum Status: String, Sendable { case running, done, failed, denied }
+
+        var name: String
+        var title: String
+        var status: Status
+        var output: String
+        var diff: String?
+    }
+
+    enum Content: Equatable, Sendable {
+        case user(String)
+        case assistant(String, done: Bool)
+        case tool(Tool)
+        case notice(String, error: Bool)
+        /// From a newer Mac. It keeps its place so that a later update can still find it.
+        case unknown
+    }
+
+    let id: String
+    var content: Content
+
+    private enum Key: String, CodingKey {
+        case id, kind, text, done, name, title, status, output, diff, level
+    }
+
+    init(id: String, content: Content) {
+        self.id = id
+        self.content = content
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        func text(_ key: Key) -> String { (try? c.decodeIfPresent(String.self, forKey: key)) ?? "" }
+        id = try c.decode(String.self, forKey: .id)
+        switch text(.kind) {
+        case "user": content = .user(text(.text))
+        case "assistant":
+            content = .assistant(text(.text), done: (try? c.decodeIfPresent(Bool.self, forKey: .done)) ?? true)
+        case "tool":
+            let diff = text(.diff)
+            content = .tool(Tool(name: text(.name), title: text(.title), status: .init(rawValue: text(.status)) ?? .done,
+                                 output: text(.output), diff: diff.isEmpty ? nil : diff))
+        case "notice": content = .notice(text(.text), error: text(.level) == "error")
+        default: content = .unknown
+        }
+    }
+
+    mutating func append(_ more: String) {
+        switch content {
+        case .user(let text): content = .user(text + more)
+        case .assistant(let text, let done): content = .assistant(text + more, done: done)
+        case .notice(let text, let error): content = .notice(text + more, error: error)
+        case .tool(var tool):
+            tool.output += more
+            content = .tool(tool)
+        case .unknown: break
+        }
+    }
+}
+
+/// Everything missing is read as the answer that allows less.
+struct PiRemoteApproval: Decodable, Hashable, Identifiable, Sendable {
+    let id: String
+    let tool: String
+    let title: String
+    let detail: String
+    let diff: String?
+    let folder: String
+    let complete: Bool
+    let canAllowSession: Bool
+    let expiresAt: Double
+
+    var expires: Date { Date(timeIntervalSince1970: expiresAt / 1000) }
+
+    private enum Key: String, CodingKey {
+        case id, tool, title, detail, diff, folder, complete, canAllowSession, expiresAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        id = try c.decode(String.self, forKey: .id)
+        let tool = try? c.decode(String.self, forKey: .tool)
+        let detail = try? c.decode(String.self, forKey: .detail)
+        let folder = try? c.decode(String.self, forKey: .folder)
+        self.tool = tool ?? ""
+        self.detail = detail ?? ""
+        self.folder = folder ?? ""
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        let hasDiff = c.contains(.diff) && (try? c.decodeNil(forKey: .diff)) != true
+        diff = try? c.decodeIfPresent(String.self, forKey: .diff)
+        expiresAt = (try? c.decode(Double.self, forKey: .expiresAt)) ?? 0
+        let readable = tool != nil && detail != nil && folder != nil && (!hasDiff || diff != nil)
+        complete = readable && (try? c.decode(Bool.self, forKey: .complete)) == true
+        canAllowSession = (try? c.decode(Bool.self, forKey: .canAllowSession)) == true
+    }
+}
+
+enum PiRemoteDecision: String, Decodable, Sendable {
+    case allowOnce = "allow_once", allowSession = "allow_session", deny
+}
+
+struct PiRemoteEvent: Decodable, Sendable {
+    enum Change: Decodable, Sendable {
+        case sessions
+        case item(PiRemoteItem)
+        case append(id: String, text: String)
+        case state(PiRemoteSession.State)
+        case approval(PiRemoteApproval)
+        case approvalDone(id: String, PiRemoteOutcome)
+        case model(PiRemoteModel)
+        /// From a newer Mac.
+        case unknown
+        /// A known change that could not be read. Skipping it could hide an approval.
+        case broken
+
+        private enum Key: String, CodingKey { case type, item, id, text, state, approval, decision, by }
+
+        init(from decoder: Decoder) throws {
+            do { self = try Self.read(decoder) } catch { self = .broken }
+        }
+
+        private static func read(_ decoder: Decoder) throws -> Change {
+            let c = try decoder.container(keyedBy: Key.self)
+            switch try c.decode(String.self, forKey: .type) {
+            case "sessions": return .sessions
+            case "item": return .item(try c.decode(PiRemoteItem.self, forKey: .item))
+            case "append": return .append(id: try c.decode(String.self, forKey: .id),
+                                          text: try c.decode(String.self, forKey: .text))
+            case "state": return .state(try c.decode(PiRemoteSession.State.self, forKey: .state))
+            case "approval": return .approval(try c.decode(PiRemoteApproval.self, forKey: .approval))
+            case "approval_done":
+                return .approvalDone(id: try c.decode(String.self, forKey: .id), PiRemoteOutcome(
+                    decision: .init(rawValue: try c.decode(String.self, forKey: .decision)) ?? .expired,
+                    by: .init(rawValue: (try? c.decode(String.self, forKey: .by)) ?? "") ?? .system))
+            case "model": return .model(try PiRemoteModel(from: decoder))
+            default: return .unknown
+            }
+        }
+    }
+
+    let event: Change
+    let session: String?
+    let epoch: PiRemoteToken?
+    let seq: Int64?
+}
+
+/// How an approval ended, on this phone or elsewhere.
+struct PiRemoteOutcome: Equatable, Sendable {
+    enum Decision: String, Sendable { case allowed, denied, expired }
+    enum Source: String, Sendable { case phone, terminal, system }
+
+    let decision: Decision
+    let by: Source
+
+    var title: String {
+        switch (decision, by) {
+        case (.allowed, .terminal): "Mac のターミナルで許可されました"
+        case (.allowed, _): "許可しました"
+        case (.denied, .terminal): "Mac のターミナルで拒否されました"
+        case (.denied, .system): "この操作は取り消されました"
+        case (.denied, .phone): "拒否しました"
+        case (.expired, _): "この確認は終わっています"
+        }
+    }
+}
+
+struct PiRemoteOpened: Decodable, Sendable {
+    let session: PiRemoteSession
+    let epoch: PiRemoteToken
+    let seq: Int64
+    let reset: Bool
+    let items: [PiRemoteItem]
+    let events: [PiRemoteEvent]
+    let approvals: [PiRemoteApproval]
+    let model: PiRemoteModel?
+}
+
+/// One opened session as the Mac tells it.
+struct PiRemoteTranscript: Equatable, Sendable {
+    enum Applied { case applied, ignored, gap }
+
+    private(set) var session: PiRemoteSession
+    private(set) var epoch: PiRemoteToken
+    private(set) var seq: Int64
+    private(set) var items: [PiRemoteItem]
+    private(set) var approvals: [PiRemoteApproval]
+    private(set) var model: PiRemoteModel?
+    private(set) var outcomes: [String: PiRemoteOutcome] = [:]
+
+    init(_ opened: PiRemoteOpened) {
+        session = opened.session
+        epoch = opened.epoch
+        seq = opened.seq
+        items = opened.items
+        approvals = opened.approvals
+        model = opened.model
+    }
+
+    /// Continues from what is on screen. Nil when the two do not fit together.
+    func continued(_ opened: PiRemoteOpened) -> PiRemoteTranscript? {
+        guard !opened.reset else {
+            var next = PiRemoteTranscript(opened)
+            next.outcomes = outcomes
+            return next
+        }
+        guard opened.epoch == epoch, opened.session.id == session.id else { return nil }
+        var next = self
+        for event in opened.events where next.apply(event) == .gap { return nil }
+        guard next.seq == opened.seq else { return nil }
+        next.session = opened.session
+        next.approvals = opened.approvals
+        next.model = opened.model
+        return next
+    }
+
+    mutating func apply(_ event: PiRemoteEvent) -> Applied {
+        guard event.session == session.id, let number = event.seq else { return .ignored }
+        guard event.epoch == epoch else { return .gap }
+        guard number > seq else { return .ignored }
+        guard number == seq + 1 else { return .gap }
+        switch event.event {
+        case .item(let item):
+            if let index = items.lastIndex(where: { $0.id == item.id }) { items[index] = item }
+            else { items.append(item) }
+        case .append(let id, let text):
+            guard let index = items.lastIndex(where: { $0.id == id }) else { return .gap }
+            items[index].append(text)
+        case .state(let state): session.state = state
+        case .approval(let approval):
+            approvals.removeAll { $0.id == approval.id }
+            approvals.append(approval)
+        case .approvalDone(let id, let outcome): resolve(id, outcome)
+        case .model(let model): self.model = model
+        case .sessions, .unknown: break
+        case .broken: return .gap
+        }
+        seq = number
+        return .applied
+    }
+
+    mutating func resolve(_ id: String, _ outcome: PiRemoteOutcome) {
+        approvals.removeAll { $0.id == id }
+        outcomes[id] = outcome
+    }
+}

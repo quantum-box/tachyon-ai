@@ -6,7 +6,15 @@ struct TachyonAIApp: App {
 
     var body: some Scene {
         WindowGroup {
+            #if DEBUG
+            if let demo = PiRemoteDemo.shared {
+                PiRemoteDemoView(demo: demo)
+            } else {
+                RootView(app: app, account: app.account)
+            }
+            #else
             RootView(app: app, account: app.account)
+            #endif
         }
     }
 }
@@ -18,27 +26,33 @@ final class AppState: ObservableObject {
     let api: TachyonAPI
     let chat: ChatModel
     let dictation: Dictation
+    let remote: PiRemoteLibrary
 
     init() {
         let auth = AuthService()
         let api = TachyonAPI(auth: auth)
         let chat = ChatModel(api: api)
         let account = Account(auth: auth)
+        let remote = PiRemoteLibrary(api: api.piRemoteAPI)
         self.account = account
         self.api = api
         self.chat = chat
+        self.remote = remote
         dictation = Dictation(auth: auth, api: api)
-        account.onTenantChange = { [weak chat] in
+        account.onTenantChange = { [weak chat, weak remote] in
             // History and models belong to the previous tenant.
             chat?.resetForAccountChange()
+            remote?.switchAccount()
             Task {
+                await remote?.refresh()
                 await chat?.refreshSessions()
                 await chat?.refreshModels()
             }
         }
-        account.onChange = { [weak chat] in
+        account.onChange = { [weak chat, weak remote] in
             // A Bot library is bound to the credentials present at creation.
             chat?.resetForAccountChange()
+            remote?.switchAccount()
         }
     }
 }
@@ -50,7 +64,7 @@ private struct RootView: View {
 
     var body: some View {
         if account.isLoggedIn {
-            ChatScreen(app: app, model: app.chat, dictation: app.dictation)
+            ChatScreen(app: app, model: app.chat, dictation: app.dictation, remote: app.remote)
         } else {
             LoginView(account: account) { showingUpdates = true }
                 .sheet(isPresented: $showingUpdates) {

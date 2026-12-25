@@ -6,10 +6,6 @@ struct ChatComposer<Editor: View, Controls: View>: View {
     let focused: Bool
     @ViewBuilder let editor: () -> Editor
     @ViewBuilder let controls: () -> Controls
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    private let panel = RoundedRectangle(cornerRadius: 24)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -22,30 +18,44 @@ struct ChatComposer<Editor: View, Controls: View>: View {
                 controls()
             }
         }
-        .padding(12)
-        .background {
-            if reduceTransparency {
-                panel.fill(.background)
-            } else {
-                panel.fill(.background.opacity(scheme == .dark ? 0.4 : 0.78))
-                    .glassEffect(.regular, in: panel)
+        .modifier(ComposerPanel(focused: focused))
+    }
+}
+
+/// The glass panel around a message field, at the bottom of the reading column.
+struct ComposerPanel: ViewModifier {
+    let focused: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private let panel = RoundedRectangle(cornerRadius: 24)
+
+    func body(content: Content) -> some View {
+        content
+            .padding(12)
+            .background {
+                if reduceTransparency {
+                    panel.fill(.background)
+                } else {
+                    panel.fill(.background.opacity(scheme == .dark ? 0.4 : 0.78))
+                        .glassEffect(.regular, in: panel)
+                }
             }
-        }
-        .overlay {
-            panel.strokeBorder(focused ? Color.accentColor.opacity(0.56) : .primary.opacity(0.09),
-                               lineWidth: focused ? 1.5 : 1)
-                .allowsHitTesting(false)
-        }
-        .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
-        .frame(maxWidth: ChatLayout.columnWidth)
-        .padding(.horizontal, ChatLayout.inset)
-        .padding(.top, 6)
-        #if os(macOS)
-        .padding(.bottom, 18)
-        #else
-        .padding(.bottom, 8)
-        #endif
-        .frame(maxWidth: .infinity)
+            .overlay {
+                panel.strokeBorder(focused ? Color.accentColor.opacity(0.56) : .primary.opacity(0.09),
+                                   lineWidth: focused ? 1.5 : 1)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
+            .frame(maxWidth: ChatLayout.columnWidth)
+            .padding(.horizontal, ChatLayout.inset)
+            .padding(.top, 6)
+            #if os(macOS)
+            .padding(.bottom, 18)
+            #else
+            .padding(.bottom, 8)
+            #endif
+            .frame(maxWidth: .infinity)
     }
 }
 
