@@ -70,7 +70,7 @@ private struct PiRemoteMacList: View {
             }
             if library.macs.isEmpty {
                 PiRemoteEmpty(symbol: "laptopcomputer.and.iphone", title: "まだ Mac がありません",
-                              text: "Mac で動いている pi に、この iPhone から指示を出せます。Mac のターミナルで pi remote pair を実行し、表示された QR コードを読み取ってください。")
+                              text: "Mac で動いている pi に、この iPhone から指示を出せます。Mac のターミナルで pi-remote pair を実行し、表示された QR コードを読み取ってください。")
                 Button { adding = true } label: { Label("Mac を追加", systemImage: "qrcode.viewfinder") }
                     .disabled(!library.enabled)
             }
@@ -177,7 +177,7 @@ struct PiRemoteStatus: View {
         case .online: EmptyView()
         case .paused, .connecting: bar("Mac に接続しています…", working: true)
         case .offline:
-            bar("Mac はオフラインです", detail: "Mac の電源が入っていて、pi のリモート操作が動いているか確かめてください。つながるまで待ちます。",
+            bar("Mac はオフラインです", detail: "Mac の電源が入っていて、ターミナルで pi を一度開くとつながります。つながるまで待ちます。",
                 symbol: "wifi.slash")
         case .waiting(let reason): bar(reason, working: true)
         case .stopped(let reason):
@@ -296,10 +296,12 @@ private struct PiRemoteSessionRow: View {
     }
 }
 
+/// Asks for the work first. The folder is already chosen: the one used last.
 private struct PiRemoteNewSession: View {
     let connection: PiRemoteConnection
     let open: (String) -> Void
-    @State private var folder: PiRemoteFolder?
+    @State private var chosen: PiRemoteFolder?
+    @State private var choosing = false
     @State private var text = ""
     @State private var busy = false
     @State private var error: String?
@@ -308,55 +310,97 @@ private struct PiRemoteNewSession: View {
 
     private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var folder: PiRemoteFolder? {
+        if let chosen, connection.folders.contains(chosen) { return chosen }
+        let last = connection.sessions?.max { $0.updatedAt < $1.updatedAt }?.folder
+        return connection.folders.first { $0.path == last } ?? connection.folders.first
+    }
+
     var body: some View {
         NavigationStack {
-            Form {
-                if !connection.online { PiRemoteStatus(connection: connection) }
-                if let error { Label(error, systemImage: "exclamationmark.triangle") }
-                Section {
-                    if connection.folders.isEmpty {
-                        Text("選べるフォルダがありません。").foregroundStyle(.secondary)
-                    }
-                    ForEach(connection.folders, id: \.self) { item in
-                        Button { folder = item } label: {
-                            HStack(spacing: 10) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(PiRemoteText.line(item.name)).foregroundStyle(Color.primary)
-                                    Text(PiRemoteText.line(item.path)).font(.caption.monospaced()).foregroundStyle(Color.secondary)
-                                }
-                                Spacer(minLength: 0)
-                                if folder == item { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityAddTraits(folder == item ? .isSelected : [])
-                    }
-                } header: { Text("\(connection.mac.label) のフォルダ") }
-                Section("頼みたいこと") {
-                    TextField("例: 落ちているテストを直して", text: $text, axis: .vertical)
-                        .lineLimit(3...10)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if !connection.online { PiRemoteStatus(connection: connection) }
+                    folderButton
+                    TextField("頼みたいこと（例: 落ちているテストを直して）", text: $text, axis: .vertical)
+                        .lineLimit(5...)
                         .focused($focused)
+                        .padding(14)
+                        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 14))
+                        .contentShape(Rectangle())
+                        .onTapGesture { focused = true }
                 }
+                .padding()
             }
+            .scrollDismissesKeyboard(.interactively)
             .disabled(busy)
+            .safeAreaInset(edge: .bottom) { bottom }
             .navigationTitle("新しい会話")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() }.disabled(busy) }
-                ToolbarItem(placement: .confirmationAction) {
-                    if busy { ProgressView() } else {
-                        Button("始める", action: create).disabled(folder == nil || trimmed.isEmpty || !connection.online)
-                    }
-                }
             }
+        }
+        // Pushed, it would leave the button under the keyboard after it returns.
+        .sheet(isPresented: $choosing, onDismiss: { focused = true }) {
+            PiRemoteFolderPicker(folders: connection.folders, selected: folder) { chosen = $0 }
         }
         .interactiveDismissDisabled(busy || !trimmed.isEmpty)
         .piRemotePrivate()
-        .onAppear { if connection.folders.count == 1 { folder = connection.folders[0] } }
+        .onAppear { focused = true }
+    }
+
+    private var folderButton: some View {
+        Button {
+            focused = false
+            choosing = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "folder.fill").foregroundStyle(.tint).accessibilityHidden(true)
+                if let folder { PiRemoteFolderLabel(folder: folder) }
+                else { Text("選べるフォルダがありません。").foregroundStyle(.secondary) }
+                Spacer(minLength: 0)
+                if connection.folders.count > 1 {
+                    Text("変更").font(.callout).foregroundStyle(.tint)
+                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary).accessibilityHidden(true)
+                }
+            }
+            .padding(14)
+            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 14))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(connection.folders.count < 2)
+        .accessibilityHint("作業するフォルダを選びます")
+    }
+
+    private var bottom: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button(action: create) {
+                Group {
+                    if busy { HStack(spacing: 8) { ProgressView(); Text("Mac で始めています…") } }
+                    else { Text(error == nil ? "始める" : "もう一度始める") }
+                }
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy || folder == nil || trimmed.isEmpty || !connection.online)
+        }
+        .padding()
+        .background(.bar)
     }
 
     private func create() {
         guard let folder else { return }
+        chosen = folder
         busy = true
         error = nil
         focused = false
@@ -368,6 +412,68 @@ private struct PiRemoteNewSession: View {
                 error = "会話が始まったか確認できませんでした。いったん閉じて、一覧に増えていないか確かめてください。"
             } catch {
                 self.error = PiRemoteFailure.text(error)
+            }
+        }
+    }
+}
+
+private struct PiRemoteFolderLabel: View {
+    let folder: PiRemoteFolder
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(folder.shortPath == "~" ? "ホームフォルダ" : PiRemoteText.line(folder.name)).foregroundStyle(Color.primary).lineLimit(1).truncationMode(.middle)
+            Text(PiRemoteText.line(folder.copyOf.map { "\($0) の作業コピー" } ?? folder.shortPath))
+                .font(.caption).foregroundStyle(Color.secondary).lineLimit(1).truncationMode(.head)
+        }
+    }
+}
+
+private struct PiRemoteFolderPicker: View {
+    let folders: [PiRemoteFolder]
+    let selected: PiRemoteFolder?
+    let choose: (PiRemoteFolder) -> Void
+    @State private var search = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack { list }.piRemotePrivate()
+    }
+
+    private var list: some View {
+        let found = folders.filter { $0.matches(search) }
+        return List {
+            section("最近使った順", found.filter { $0.copyOf == nil })
+            section("作業コピー（worktree）", found.filter { $0.copyOf != nil })
+        }
+        .overlay { if found.isEmpty { ContentUnavailableView.search(text: search) } }
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "フォルダを探す")
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
+        .navigationTitle("フォルダ")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+        }
+    }
+
+    @ViewBuilder private func section(_ title: String, _ folders: [PiRemoteFolder]) -> some View {
+        if !folders.isEmpty {
+            Section(title) {
+                ForEach(folders, id: \.self) { folder in
+                    Button {
+                        choose(folder)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 10) {
+                            PiRemoteFolderLabel(folder: folder)
+                            Spacer(minLength: 0)
+                            if folder == selected { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityAddTraits(folder == selected ? .isSelected : [])
+                }
             }
         }
     }

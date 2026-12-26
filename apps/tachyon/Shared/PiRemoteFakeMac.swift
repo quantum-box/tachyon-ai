@@ -43,6 +43,8 @@ final class PiRemoteFakeMac {
     let secret = Data((0..<32).map { UInt8($0 &* 7 &+ 1) })
     var instance = "one"
     var enabled = true
+    /// Why no new session starts, or nil to start them.
+    var createFailure: String?
     /// Why the relay refuses the next connections, or nil to accept them.
     var refusal: PiRemoteClosed?
     var silent = false
@@ -261,6 +263,7 @@ final class PiRemoteFakeMac {
                     "events": resumes ? log.filter { ($0["seq"] as! Int64) > known! } : [],
                     "approvals": approvals[id] ?? [], "model": ["provider": "anthropic", "id": "claude-opus-5-6"]]
         case "session.create":
+            if let createFailure { throw Refusal(code: "failed", message: createFailure) }
             let new = "s\(sessions.count + 1)"
             let folder = request.params["folder"] as? String ?? ""
             sessions.insert(Self.session(new, request.params["text"] as? String ?? "", folder: folder), at: 0)
