@@ -925,4 +925,17 @@ final class PiRemoteWebSocketTests: XCTestCase {
             XCTFail("closed")
         } catch { XCTAssertTrue(error is PiRemoteClosed) }
     }
+
+    func testFoldersReadWell() {
+        let home = PiRemoteFolder(path: "/Users/me", name: "me")
+        let copy = PiRemoteFolder(path: "/Users/me/git/pi-rs/.claude/worktrees/resume-95", name: "resume-95")
+        XCTAssertEqual(home.shortPath, "~")
+        XCTAssertEqual(PiRemoteFolder(path: "/Users/me/git/pi-rs", name: "pi-rs").shortPath, "~/git/pi-rs")
+        XCTAssertEqual(PiRemoteFolder(path: "/opt/work", name: "work").shortPath, "/opt/work")
+        XCTAssertNil(home.copyOf)
+        XCTAssertEqual(copy.copyOf, "pi-rs")
+        XCTAssertTrue(copy.matches("PI-RS resume"))
+        XCTAssertTrue(copy.matches(" "))
+        XCTAssertFalse(copy.matches("library"))
+    }
 }

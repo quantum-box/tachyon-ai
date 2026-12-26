@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// Reads the QR code of `pi remote pair`, or the same link as text. Pairing
+/// Reads the QR code of `pi-remote pair`, or the same link as text. Pairing
 /// starts only here, never from a link that opened the app.
 struct PiRemotePairingScreen: View {
     let library: PiRemoteLibrary
@@ -48,7 +48,7 @@ struct PiRemotePairingScreen: View {
                 case .unknown: ProgressView().frame(maxWidth: .infinity)
                 }
             } footer: {
-                Text("Mac のターミナルで pi remote pair を実行すると、QR コードが表示されます。自分の Mac に表示したものだけを読み取ってください。")
+                Text("Mac のターミナルで pi-remote pair を実行すると、QR コードが表示されます。自分の Mac に表示したものだけを読み取ってください。")
             }
             if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
             Section("読み取れないとき") {
@@ -81,7 +81,7 @@ struct PiRemotePairingScreen: View {
         } catch PiRemoteLink.Failure.version {
             problem = "新しい形式の QR コードです。このアプリを更新してください。"
         } catch {
-            problem = "pi remote pair の QR コードやリンクではありません。"
+            problem = "pi-remote pair の QR コードやリンクではありません。"
         }
     }
 

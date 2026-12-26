@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The Mac screens against a scripted Mac in memory, for looking at them in the
 /// Simulator: launch with `--pi-remote-demo`, and optionally `empty`, `pair`, `offline`,
-/// `stopped`, `session` or `busy`. It uses the real Keychain under its own name.
+/// `stopped`, `failing`, `session` or `busy`. It uses the real Keychain under its own name.
 @MainActor
 final class PiRemoteDemo {
     static let shared: PiRemoteDemo? = {
@@ -37,17 +37,21 @@ final class PiRemoteDemo {
         mac.agrees = false
         switch scene {
         case "offline": mac.refusal = PiRemoteClosed(status: 409)
+        case "failing": mac.createFailure = "pi did not start: No version is set for shim: pi"
         case "stopped": mac.refusal = PiRemoteClosed(code: 4004)
         default: break
         }
-        if ["session", "busy", "offline", "stopped"].contains(scene) {
+        if ["session", "busy", "offline", "stopped", "failing"].contains(scene) {
             library.path = [.mac(mac.hostID)] + (scene == "session" || scene == "busy" ? [.session("s1")] : [])
         }
     }
 
     private func fill() {
         mac.folders = [["path": "/Users/me/git/pi-rs", "name": "pi-rs"],
-                       ["path": "/Users/me/git/tachyon-ai/apps/tachyon", "name": "tachyon"]]
+                       ["path": "/Users/me/git/tachyon-ai/apps/tachyon", "name": "tachyon"],
+                       ["path": "/Users/me/git/pi-rs/.claude/worktrees/session-resume-9599b0", "name": "session-resume-9599b0"],
+                       ["path": "/Users/me/git/library", "name": "library"],
+                       ["path": "/Users/me", "name": "me"]]
         mac.sessions = [
             PiRemoteFakeMac.session("s1", "リモート操作の再接続を直す", state: "waiting", ago: 60),
             PiRemoteFakeMac.session("s2", "README の手順を最新にする", folder: "/Users/me/git/tachyon-ai/apps/tachyon",

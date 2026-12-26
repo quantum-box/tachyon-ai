@@ -30,6 +30,24 @@ enum PiRemoteToken: Codable, Equatable, Sendable {
 struct PiRemoteFolder: Decodable, Hashable, Sendable {
     let path: String
     let name: String
+
+    /// The path as people write it: `~` for the home folder.
+    var shortPath: String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count >= 3, parts[0].isEmpty, parts[1] == "Users" || parts[1] == "home" else { return path }
+        return (["~"] + parts.dropFirst(3)).joined(separator: "/")
+    }
+
+    /// The repository that this folder is a working copy of, which agents make in numbers.
+    var copyOf: String? {
+        guard let range = path.range(of: "/.claude/worktrees/") else { return nil }
+        return path[..<range.lowerBound].split(separator: "/").last.map(String.init)
+    }
+
+    func matches(_ search: String) -> Bool {
+        let words = search.split(whereSeparator: \.isWhitespace)
+        return words.allSatisfy { path.localizedCaseInsensitiveContains($0) || name.localizedCaseInsensitiveContains($0) }
+    }
 }
 
 struct PiRemoteHello: Decodable, Sendable {

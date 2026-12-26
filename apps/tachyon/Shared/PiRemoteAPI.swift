@@ -53,7 +53,7 @@ struct PiRemoteAPI {
     }
 }
 
-/// What the QR code of `pi remote pair` says.
+/// What the QR code of `pi-remote pair` says.
 struct PiRemoteLink: Equatable {
     enum Failure: Error, Equatable { case invalid, version }
 
