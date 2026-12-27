@@ -75,13 +75,14 @@ struct BotPage: Decodable {
 /// tool results, reasoning, and events from other agents never reach a message row.
 enum BotChunk: Decodable, Equatable {
     case user(String)
-    case text(String, completion: Bool, notice: BotNotice?)
-    case question(String, [String])
+    /// `fieldRead`: the Bot wrote it after it read the person's Field data.
+    case text(String, completion: Bool, notice: BotNotice?, fieldRead: Bool = false)
+    case question(String, [String], fieldRead: Bool = false)
     case error(String)
     case boundary, done, ignored
 
     private enum Key: String, CodingKey {
-        case type, agent, text, result, message, options, notice
+        case type, agent, text, result, message, options, notice, fieldRead
     }
 
     init(from decoder: Decoder) throws {
@@ -90,16 +91,17 @@ enum BotChunk: Decodable, Equatable {
             self = .ignored
             return
         }
+        let fieldRead = try c.decodeIfPresent(Bool.self, forKey: .fieldRead) ?? false
         switch try c.decode(String.self, forKey: .type) {
         case "user":
             self = .user(try c.decode(String.self, forKey: .text))
         case "say", "attempt_completion":
             let completion = try c.decode(String.self, forKey: .type) == "attempt_completion"
             self = .text(try c.decode(String.self, forKey: completion ? .result : .text),
-                         completion: completion, notice: try c.decodeIfPresent(BotNotice.self, forKey: .notice))
+                         completion: completion, notice: try c.decodeIfPresent(BotNotice.self, forKey: .notice), fieldRead: fieldRead)
         case "ask":
             self = .question(try c.decode(String.self, forKey: .text),
-                             try c.decodeIfPresent([String].self, forKey: .options) ?? [])
+                             try c.decodeIfPresent([String].self, forKey: .options) ?? [], fieldRead: fieldRead)
         case "error":
             self = .error(try c.decodeIfPresent(String.self, forKey: .message) ?? "返答を完了できませんでした。")
         case "tool_call", "usage": self = .boundary

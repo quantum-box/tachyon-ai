@@ -155,6 +155,7 @@ struct BotLine: Identifiable {
         let a = lhs.message
         let b = rhs.message
         return a.role == b.role && a.text == b.text && a.options == b.options
+            && a.inertLinks == b.inertLinks
             && a.failure == b.failure && lhs.notice == rhs.notice
     }
 }
@@ -173,22 +174,29 @@ struct BotLog {
         switch chunk {
         case .user(let text):
             lines.append(BotLine(message: ChatMessage(role: .user, text: text)))
-        case .text(let text, let completion, let notice):
+        case .text(let text, let completion, let notice, let fieldRead):
             guard !text.isEmpty else { return }
             if continuing, notice == nil, let index = lines.indices.last {
                 let previous = lines[index].message.raw
+                if fieldRead { lines[index].message.inertLinks = true }
                 if completion, previous.trimmingCharacters(in: .whitespacesAndNewlines)
                     == text.trimmingCharacters(in: .whitespacesAndNewlines) { return }
                 lines[index].message.raw += text
                 lines[index].message.text = SharedSessionText.reply(lines[index].message.raw)
             } else {
-                lines.append(BotLine(message: ChatMessage(role: .assistant, text: SharedSessionText.reply(text), raw: text),
+                lines.append(BotLine(message: ChatMessage(role: .assistant, text: SharedSessionText.reply(text), raw: text,
+                                                          inertLinks: fieldRead),
                                      notice: notice))
             }
             continuing = notice == nil
             return
-        case .question(let text, let options):
-            lines.append(BotLine(message: ChatMessage(role: .assistant, text: text, options: options)))
+        case .question(let text, let options, let fieldRead):
+            // A pressed option is sent as the person's own words, so one that may hold
+            // a figure from Field is only shown.
+            let shown = fieldRead && !options.isEmpty
+                ? text + "\n\n" + options.map { "- " + $0 }.joined(separator: "\n") : text
+            lines.append(BotLine(message: ChatMessage(role: .assistant, text: shown,
+                                                      options: fieldRead ? [] : options, inertLinks: fieldRead)))
         case .error(let text):
             lines.append(BotLine(message: ChatMessage(role: .assistant, text: "", failure: text)))
         case .boundary, .done: break

@@ -133,7 +133,7 @@ struct MessageRow: View {
     /// Both transcripts use the same Markdown, recovery and option controls.
     @ViewBuilder var assistantContent: some View {
         if !message.text.isEmpty {
-            MarkdownView(message.text)
+            MarkdownView(message.text, inertLinks: message.inertLinks)
                 .equatable()
                 .lineSpacing(4)
         }
