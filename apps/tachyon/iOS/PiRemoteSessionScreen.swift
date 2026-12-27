@@ -60,7 +60,11 @@ struct PiRemoteSessionScreen: View {
     /// Which Mac and which folder the next message is for.
     private var place: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label(connection.mac.label, systemImage: "laptopcomputer").font(.footnote.weight(.semibold))
+            HStack {
+                Label(connection.mac.label, systemImage: "laptopcomputer").font(.footnote.weight(.semibold))
+                Spacer(minLength: 8)
+                if let power = connection.power { PiRemoteBattery(power: power).font(.footnote) }
+            }
             if let session {
                 Text(PiRemoteText.line(session.folder))
                     .font(.caption.monospaced())

@@ -726,6 +726,28 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertEqual(count("session.mode"), 2)
     }
 
+    func testTheBatteryIsShownOnlyWhileConnected() async throws {
+        let connection = try await open()
+        await eventually("first") { connection.power == .init(percent: 57, plugged: false) }
+        mac.changePower(["percent": 20, "plugged": false])
+        await eventually("low") { connection.power?.low == true }
+        mac.changePower(["percent": 20, "plugged": true])
+        await eventually("plugged") { connection.power == .init(percent: 20, plugged: true) }
+        XCTAssertEqual(connection.power?.low, false)
+        library.enteredBackground()
+        XCTAssertNil(connection.power)
+        mac.drop(1000)
+        // A Mac without a battery, or an older one.
+        mac.power = nil
+        library.enteredForeground()
+        await eventually("online") { connection.online }
+        XCTAssertNil(connection.power)
+        mac.changePower(["percent": 100, "plugged": true])
+        await eventually("later") { connection.power?.percent == 100 }
+        mac.changePower(nil)
+        await eventually("gone") { connection.power == nil }
+    }
+
     func testAChangedApprovalIsNotAnswered() async throws {
         let connection = try await open()
         mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval("p1", detail: "ls")], in: "s1")

@@ -56,6 +56,27 @@ struct PiRemoteHello: Decodable, Sendable {
     let folders: [PiRemoteFolder]
 }
 
+struct PiRemotePower: Decodable, Equatable, Sendable {
+    let percent: Int
+    /// On the power adapter, whether it still charges or is full.
+    let plugged: Bool
+
+    var low: Bool { percent <= 20 && !plugged }
+
+    var symbol: String {
+        if plugged { return "battery.100percent.bolt" }
+        switch percent {
+        case ..<13: return "battery.0percent"
+        case ..<38: return "battery.25percent"
+        case ..<63: return "battery.50percent"
+        case ..<88: return "battery.75percent"
+        default: return "battery.100percent"
+        }
+    }
+
+    var spoken: String { "Mac の電池 \(percent)パーセント、\(plugged ? "電源に接続中" : "電池で動作中")" }
+}
+
 struct PiRemoteModel: Decodable, Hashable, Sendable {
     let provider: String
     let id: String
@@ -226,12 +247,13 @@ struct PiRemoteEvent: Decodable, Sendable {
         case approvalDone(id: String, PiRemoteOutcome)
         case model(PiRemoteModel)
         case mode(PiRemoteMode)
+        case power(PiRemotePower?)
         /// From a newer Mac.
         case unknown
         /// A known change that could not be read. Skipping it could hide an approval.
         case broken
 
-        private enum Key: String, CodingKey { case type, item, id, text, state, approval, decision, by, mode }
+        private enum Key: String, CodingKey { case type, item, id, text, state, approval, decision, by, mode, power }
 
         init(from decoder: Decoder) throws {
             do { self = try Self.read(decoder) } catch { self = .broken }
@@ -251,6 +273,7 @@ struct PiRemoteEvent: Decodable, Sendable {
                     decision: .init(rawValue: try c.decode(String.self, forKey: .decision)) ?? .expired,
                     by: .init(rawValue: (try? c.decode(String.self, forKey: .by)) ?? "") ?? .system))
             case "model": return .model(try PiRemoteModel(from: decoder))
+            case "power": return .power(try c.decodeIfPresent(PiRemotePower.self, forKey: .power))
             case "mode": return .mode(try c.decode(PiRemoteMode.self, forKey: .mode))
             default: return .unknown
             }
@@ -356,7 +379,7 @@ struct PiRemoteTranscript: Equatable, Sendable {
         case .approvalDone(let id, let outcome): resolve(id, outcome)
         case .model(let model): self.model = model
         case .mode(let mode): self.mode = mode
-        case .sessions, .unknown: break
+        case .sessions, .power, .unknown: break
         case .broken: return .gap
         }
         seq = number
