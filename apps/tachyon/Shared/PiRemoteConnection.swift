@@ -97,7 +97,7 @@ final class PiRemoteConnection {
     private enum Method: String {
         case hello, list = "sessions.list", open = "session.open", close = "session.close"
         case create = "session.create", prompt = "session.prompt", abort = "session.abort"
-        case models = "models.list", model = "session.model", answer = "approval.answer", diff = "session.diff"
+        case models = "models.list", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff"
 
         enum Repeat { case fresh, read, act }
 
@@ -107,7 +107,7 @@ final class PiRemoteConnection {
             switch self {
             case .hello, .list, .open, .close: .fresh
             case .models, .diff: .read
-            case .create, .prompt, .abort, .model, .answer: .act
+            case .create, .prompt, .abort, .model, .mode, .answer: .act
             }
         }
     }
@@ -171,7 +171,9 @@ final class PiRemoteConnection {
     func start() {
         if case .stopped = status { return }
         guard loop == nil else { return }
-        loop = Task { await run() }
+        // Taken now: the task may first run after it was halted.
+        let mine = generation
+        loop = Task { await run(mine) }
     }
 
     func retry() {
@@ -217,8 +219,7 @@ final class PiRemoteConnection {
         fail(.disconnected) { $0.method.policy == .fresh }
     }
 
-    private func run() async {
-        let mine = generation
+    private func run(_ mine: Int) async {
         var failures = 0
         while mine == generation {
             if status == .paused || status == .online { status = .connecting }
@@ -544,6 +545,27 @@ final class PiRemoteConnection {
         let _: Nothing = try await call(.model, ["session": id, "provider": model.provider, "id": model.id])
     }
 
+    /// Running without questions takes the owner of this phone, like allowing does.
+    func select(_ mode: PiRemoteMode, verifier: PiRemoteVerifier) async {
+        guard let id = openID, let current = transcript?.mode, current != mode else { return }
+        notice = nil
+        var verifiedUntil: ContinuousClock.Instant?
+        if mode == .auto {
+            do {
+                verifiedUntil = try await verifier.verify()
+            } catch PiRemoteVerifier.Failure.noPasscode {
+                notice = PiRemoteVerifier.needsPasscode
+                return
+            } catch { return }
+            guard openID == id else { return }
+        }
+        await act {
+            let _: Nothing = try await call(.mode, [
+                "session": id, "mode": mode.rawValue, "verified": verifiedUntil != nil,
+            ], verifiedUntil: verifiedUntil)
+        }
+    }
+
     func diff() async throws -> PiRemoteDiff {
         guard let id = openID else { throw PiRemoteFailure.ended }
         return try await call(.diff, ["session": id])
@@ -567,7 +589,7 @@ final class PiRemoteConnection {
             do {
                 verifiedUntil = try await verifier.verify()
             } catch PiRemoteVerifier.Failure.noPasscode {
-                notice = "許可するには、この iPhone にパスコードを設定してください。"
+                notice = PiRemoteVerifier.needsPasscode
                 return
             } catch { return }
             // The person may have taken a while, and the terminal can answer too.

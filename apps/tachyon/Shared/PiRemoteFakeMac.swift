@@ -84,6 +84,8 @@ final class PiRemoteFakeMac {
     private(set) var opened: String?
     var diff = ""
     var notices = true
+    /// By session. Nil for a Mac that does not know modes.
+    var modes: [String: String]? = [:]
     /// Where the phones take notices, by key.
     private(set) var tokens: [String: String] = [:]
     var models: [[String: Any]] = [["provider": "anthropic", "id": "claude-opus-5-6", "name": "Claude Opus 5.6"]]
@@ -269,7 +271,8 @@ final class PiRemoteFakeMac {
             return ["session": session, "epoch": epoch, "seq": seq, "reset": !resumes,
                     "items": resumes ? [] : items[id] ?? [],
                     "events": resumes ? log.filter { ($0["seq"] as! Int64) > known! } : [],
-                    "approvals": approvals[id] ?? [], "model": ["provider": "anthropic", "id": "claude-opus-5-6"]]
+                    "approvals": approvals[id] ?? [], "model": ["provider": "anthropic", "id": "claude-opus-5-6"],
+                    "mode": modes.map { $0[id] ?? "auto" } ?? NSNull()]
         case "session.create":
             if let createFailure { throw Refusal(code: "failed", message: createFailure) }
             let new = "s\(sessions.count + 1)"
@@ -279,6 +282,12 @@ final class PiRemoteFakeMac {
             return ["session": new]
         case "session.prompt": return ["queued": false]
         case "session.abort", "session.close", "session.model": return [:]
+        case "session.mode":
+            let mode = request.params["mode"] as? String ?? ""
+            guard mode == "confirm" || request.params["verified"] as? Bool == true else { throw Refusal(code: "invalid") }
+            modes?[id] = mode
+            emit(["type": "mode", "mode": mode], in: id)
+            return [:]
         case "models.list": return ["models": models, "current": ["provider": "anthropic", "id": "claude-opus-5-6"]]
         case "approval.answer":
             let approval = request.params["approval"] as? String
