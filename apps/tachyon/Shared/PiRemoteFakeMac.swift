@@ -83,6 +83,9 @@ final class PiRemoteFakeMac {
     private var log: [[String: Any]] = []
     private(set) var opened: String?
     var diff = ""
+    var notices = true
+    /// Where the phones take notices, by key.
+    private(set) var tokens: [String: String] = [:]
     var models: [[String: Any]] = [["provider": "anthropic", "id": "claude-opus-5-6", "name": "Claude Opus 5.6"]]
     /// Runs after a request was answered.
     var after: ((Request) -> Void)?
@@ -103,11 +106,12 @@ final class PiRemoteFakeMac {
 
     private var listed: [String: Any] {
         ["id": hostID, "label": label, "public_key": key.publicKey.hex, "last_connected_at": "2026-12-25T04:00:00.123456Z",
-         "clients": phones.map { ["id": $0.id, "label": $0.label, "public_key": $0.key, "created_at": "2026-12-25T04:00:00Z"] }]
+         "clients": phones.map { ["id": $0.id, "label": $0.label, "public_key": $0.key, "created_at": "2026-12-25T04:00:00Z",
+                                    "notices": tokens[$0.key] != nil] }]
     }
 
     private func serve(_ body: [String: Any]?) throws -> [String: Any] {
-        guard let body else { return ["enabled": enabled, "hosts": [listed]] }
+        guard let body else { return ["enabled": enabled, "notices": notices, "hosts": [listed]] }
         let missing = TachyonAPI.APIError.http(status: 404, code: nil, message: "")
         guard body["host_id"] as? String == hostID else { throw missing }
         switch body["action"] as? String {
@@ -117,6 +121,10 @@ final class PiRemoteFakeMac {
             tickets += 1
             roles["ticket-\(tickets)"] = key
             return ["host": NSNull(), "ticket": ["ticket": "ticket-\(tickets)", "expires_at": "2026-12-25T04:01:00Z"]]
+        case "subscribe":
+            guard let key = body["public_key"] as? String, phones.contains(where: { $0.key == key }) else { throw missing }
+            tokens[key] = body["push_token"] as? String
+            return ["host": listed, "ticket": NSNull()]
         case "unpair":
             phones.removeAll { $0.id == body["client_id"] as? String }
             return ["host": listed, "ticket": NSNull()]

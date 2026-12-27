@@ -120,6 +120,13 @@ final class PiRemoteLibrary {
     private(set) var connection: PiRemoteConnection?
     private(set) var pairing: PiRemotePairing?
 
+    /// Whether the server and this device can notify at all.
+    var canNotify: Bool { serverNotifies && push != nil }
+    /// What the person chose, for this account on this device.
+    private(set) var wantsNotices = false
+    private(set) var noticesProblem: NoticesProblem?
+    enum NoticesProblem { case denied, failed }
+
     var presented = false
     var path: [Route] = []
 
@@ -130,12 +137,22 @@ final class PiRemoteLibrary {
     @ObservationIgnored private let connect: PiRemoteConnect
     @ObservationIgnored private var api: PiRemoteAPI?
     @ObservationIgnored private var revision = 0
+    private var push: PiRemotePush?
+    private var serverNotifies = false
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var pushToken: String?
+    /// Macs whose server entry has `pushToken`.
+    @ObservationIgnored private var subscribed: Set<String> = []
+    @ObservationIgnored private var subscribing = false
+    /// A tapped notice whose session is not known yet.
+    @ObservationIgnored private var wanted: PiRemoteNotice?
 
     init(vault: PiRemoteVault = PiRemoteKeychain(), verifier: PiRemoteVerifier? = nil, timing: PiRemoteTiming = .init(),
-         connect: @escaping PiRemoteConnect = { PiRemoteWebSocket(ticket: $0) }, api: @escaping () -> PiRemoteAPI?) {
+         defaults: UserDefaults = .standard, connect: @escaping PiRemoteConnect = { PiRemoteWebSocket(ticket: $0) }, api: @escaping () -> PiRemoteAPI?) {
         self.vault = vault
         self.verifier = verifier ?? PiRemoteVerifier()
         self.timing = timing
+        self.defaults = defaults
         self.connect = connect
         makeAPI = api
         switchAccount()
@@ -158,8 +175,15 @@ final class PiRemoteLibrary {
         hosts = nil
         error = nil
         macs = []
+        wanted = nil
+        serverNotifies = false
+        noticesProblem = nil
+        pushToken = nil
+        subscribed = []
         api = makeAPI()
         load()
+        wantsNotices = noticesKey.map(defaults.bool) ?? false
+        followNotices()
     }
 
     private func load() {
@@ -174,7 +198,9 @@ final class PiRemoteLibrary {
             guard current == revision else { return }
             enabled = list.enabled
             hosts = list.hosts
+            serverNotifies = list.notices == true
             error = nil
+            await subscribe()
         } catch {
             guard current == revision, !Task.isCancelled else { return }
             self.error = BotLibrary.message(error)
@@ -204,6 +230,7 @@ final class PiRemoteLibrary {
                 throw error
             }
             macs = try store.load()
+            subscribed.remove(mac.id)
             // A Mac holds only a few phones, so the key this one replaced must not stay.
             if let old { try? await Self.unregister(old, api) }
             await refresh()
@@ -221,6 +248,7 @@ final class PiRemoteLibrary {
         try await Self.unregister(mac, api)
         guard current == revision else { return }
         if connection?.mac.id == mac.id { closeMac() }
+        subscribed.remove(mac.id)
         try store.remove(mac.id)
         macs = try store.load()
         await refresh()
@@ -232,10 +260,110 @@ final class PiRemoteLibrary {
         try await api.unpair(host: mac.id, client: client.id)
     }
 
+    // MARK: - Notices
+
+    private var noticesKey: String? { api.map { "piRemoteNotices.\($0.scope)" } }
+
+    func use(_ push: PiRemotePush) {
+        self.push = push
+        followNotices()
+    }
+
+    /// Only the signed-in account may notify: another one's address is given up.
+    private func followNotices() {
+        if wantsNotices { push?.register() } else { push?.unregister() }
+    }
+
+    func setNotices(_ on: Bool) async {
+        guard let push, let api, let key = noticesKey else { return }
+        let current = revision
+        noticesProblem = nil
+        if on {
+            let allowed = await push.authorize()
+            guard current == revision else { return }
+            guard allowed else {
+                noticesProblem = .denied
+                return
+            }
+        }
+        wantsNotices = on
+        defaults.set(on, forKey: key)
+        followNotices()
+        guard !on else { return }
+        pushToken = nil
+        subscribed = []
+        // The address is dead already; this only tidies the server's list.
+        for mac in macs {
+            if let publicKey = mac.publicKey {
+                try? await api.subscribe(host: mac.id, publicKey: publicKey, token: nil)
+            }
+        }
+    }
+
+    func receivedPushToken(_ data: Data) {
+        guard wantsNotices else { return }
+        let token = data.map { String(format: "%02x", $0) }.joined()
+        if token != pushToken { subscribed = [] }
+        pushToken = token
+        Task { await subscribe() }
+    }
+
+    func pushFailed() {
+        if wantsNotices { noticesProblem = .failed }
+    }
+
+    /// Tells the server this phone's address for each Mac that does not have it.
+    private func subscribe() async {
+        guard !subscribing, serverNotifies, enabled else { return }
+        subscribing = true
+        defer { subscribing = false }
+        let current = revision
+        while current == revision, wantsNotices, let api, let token = pushToken,
+              let mac = macs.first(where: { !subscribed.contains($0.id) && registered($0) }),
+              let publicKey = mac.publicKey {
+            do {
+                try await api.subscribe(host: mac.id, publicKey: publicKey, token: token)
+                guard current == revision, token == pushToken else { continue }
+                subscribed.insert(mac.id)
+                noticesProblem = nil
+            } catch {
+                if current == revision { noticesProblem = .failed }
+                return
+            }
+        }
+    }
+
+    /// Whether the notice is about the session on screen.
+    func shows(_ notice: PiRemoteNotice) -> Bool {
+        guard presented, case .mac(notice.host)? = path.first, case .session(let id)? = path.last else { return false }
+        return notice.names(id)
+    }
+
+    func open(_ notice: PiRemoteNotice) {
+        guard macs.contains(where: { $0.id == notice.host }), !shows(notice) else { return }
+        wanted = notice
+        presented = true
+        openWanted()
+        guard wanted != nil else { return }
+        // The list may be older than the session.
+        path = [.mac(notice.host)]
+        if let connection, connection.mac.id == notice.host { Task { await connection.refreshSessions() } }
+    }
+
+    /// Called again whenever the Mac's list of sessions changes.
+    func openWanted() {
+        guard let notice = wanted, connection?.mac.id == notice.host,
+              let session = connection?.sessions?.first(where: { notice.names($0.id) }) else { return }
+        wanted = nil
+        path = [.mac(notice.host), .session(session.id)]
+    }
+
     // MARK: - The open Mac
 
     /// Follows the screens: a Mac is connected only while one of its screens is open.
     func follow() {
+        // The person went elsewhere before the session was found.
+        if let wanted, !presented || path != [.mac(wanted.host)] { self.wanted = nil }
         guard presented, case .mac(let id)? = path.first, let mac = macs.first(where: { $0.id == id }), let api else {
             return closeMac()
         }

@@ -66,6 +66,8 @@ struct ChatScreen: View {
                 }
             }
         }
+        // A tapped notification opens the Mac, also over a sheet.
+        .onChange(of: remote.presented) { if remote.presented { sheet = nil } }
         .fullScreenCover(isPresented: $remote.presented) { PiRemoteScreen(library: remote) }
         .task(id: phase == .active) {
             if phase == .active { await remote.refresh() }
