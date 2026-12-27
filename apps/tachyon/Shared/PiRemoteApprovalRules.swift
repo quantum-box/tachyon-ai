@@ -34,6 +34,7 @@ final class PiRemoteVerifier {
     enum Failure: Error { case cancelled, noPasscode }
 
     static let lifetime: Duration = .seconds(300)
+    static let needsPasscode = "Mac を操作するには、この iPhone にパスコードを設定してください。"
 
     private let now: () -> ContinuousClock.Instant
     private let authenticate: () async throws -> Void
@@ -67,9 +68,13 @@ final class PiRemoteVerifier {
 
     func enteredBackground() { leftAt = now() }
 
-    func enteredForeground() {
-        if let leftAt, leftAt.duration(to: now()) >= Self.lifetime { until = nil }
+    /// Whether the person was away long enough to be asked again.
+    @discardableResult
+    func enteredForeground() -> Bool {
+        let long = leftAt.map { $0.duration(to: now()) >= Self.lifetime } ?? false
+        if long { until = nil }
         leftAt = nil
+        return long
     }
 
     static func device() async throws {

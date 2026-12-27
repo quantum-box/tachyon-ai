@@ -6,6 +6,23 @@ struct PiRemoteScreen: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
+        Group {
+            if library.unlocked { screens } else { PiRemoteLock(library: library) }
+        }
+        .piRemotePrivate()
+        .onChange(of: library.path, initial: true) { library.follow() }
+        .onChange(of: library.connection?.sessions) { library.openWanted() }
+        .onDisappear { library.follow() }
+        .onChange(of: phase) {
+            switch phase {
+            case .background: library.enteredBackground()
+            case .active: library.enteredForeground()
+            default: break
+            }
+        }
+    }
+
+    private var screens: some View {
         NavigationStack(path: $library.path) {
             PiRemoteMacList(library: library)
                 .navigationDestination(for: PiRemoteLibrary.Route.self) { route in
@@ -19,17 +36,34 @@ struct PiRemoteScreen: View {
                     }
                 }
         }
-        .piRemotePrivate()
-        .onChange(of: library.path, initial: true) { library.follow() }
-        .onChange(of: library.connection?.sessions) { library.openWanted() }
-        .onDisappear { library.follow() }
-        .onChange(of: phase) {
-            switch phase {
-            case .background: library.enteredBackground()
-            case .active: library.enteredForeground()
-            default: break
+    }
+}
+
+/// Whoever passes this can run commands on the Macs.
+private struct PiRemoteLock: View {
+    let library: PiRemoteLibrary
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 14) {
+                Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
+                Text("Mac の操作はロックされています").font(.headline)
+                Text(library.lockProblem ?? "開いている間は、Mac でコマンドを実行できます。はじめに本人か確かめます。")
+                    .font(.callout).foregroundStyle(.secondary)
+                Button { Task { await library.unlock() } } label: { Text("ロックを解除").frame(minWidth: 160, minHeight: 30) }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 6)
+            }
+            .multilineTextAlignment(.center)
+            .padding(32)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("Mac")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("閉じる") { library.presented = false } }
             }
         }
+        .task { await library.unlock() }
     }
 }
 
@@ -131,7 +165,7 @@ private struct PiRemoteMacList: View {
             case nil: EmptyView()
             }
         } footer: {
-            Text("この iPhone から頼んだ作業の確認待ちと完了を知らせます。通知に出るのは Mac の名前だけで、会話の内容は出ません。")
+            Text("この iPhone から頼んだ作業が終わった時と、確認を待っている時に知らせます。通知に出るのは Mac の名前だけで、会話の内容は出ません。")
         }
     }
 

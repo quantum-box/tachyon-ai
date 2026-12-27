@@ -197,6 +197,25 @@ enum PiRemoteDecision: String, Decodable, Sendable {
     case allowOnce = "allow_once", allowSession = "allow_session", deny
 }
 
+/// Whether tools on the Mac ask this phone before they run.
+enum PiRemoteMode: String, Decodable, CaseIterable, Sendable {
+    case auto, confirm
+
+    var title: String {
+        switch self {
+        case .auto: "自動"
+        case .confirm: "確認する"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .auto: "コマンドも変更も、確認なしで実行します"
+        case .confirm: "変更やコマンドの前に、この iPhone で確認します"
+        }
+    }
+}
+
 struct PiRemoteEvent: Decodable, Sendable {
     enum Change: Decodable, Sendable {
         case sessions
@@ -206,12 +225,13 @@ struct PiRemoteEvent: Decodable, Sendable {
         case approval(PiRemoteApproval)
         case approvalDone(id: String, PiRemoteOutcome)
         case model(PiRemoteModel)
+        case mode(PiRemoteMode)
         /// From a newer Mac.
         case unknown
         /// A known change that could not be read. Skipping it could hide an approval.
         case broken
 
-        private enum Key: String, CodingKey { case type, item, id, text, state, approval, decision, by }
+        private enum Key: String, CodingKey { case type, item, id, text, state, approval, decision, by, mode }
 
         init(from decoder: Decoder) throws {
             do { self = try Self.read(decoder) } catch { self = .broken }
@@ -231,6 +251,7 @@ struct PiRemoteEvent: Decodable, Sendable {
                     decision: .init(rawValue: try c.decode(String.self, forKey: .decision)) ?? .expired,
                     by: .init(rawValue: (try? c.decode(String.self, forKey: .by)) ?? "") ?? .system))
             case "model": return .model(try PiRemoteModel(from: decoder))
+            case "mode": return .mode(try c.decode(PiRemoteMode.self, forKey: .mode))
             default: return .unknown
             }
         }
@@ -271,6 +292,8 @@ struct PiRemoteOpened: Decodable, Sendable {
     let events: [PiRemoteEvent]
     let approvals: [PiRemoteApproval]
     let model: PiRemoteModel?
+    /// Nil from an older Mac, which always asks.
+    let mode: PiRemoteMode?
 }
 
 /// One opened session as the Mac tells it.
@@ -283,6 +306,7 @@ struct PiRemoteTranscript: Equatable, Sendable {
     private(set) var items: [PiRemoteItem]
     private(set) var approvals: [PiRemoteApproval]
     private(set) var model: PiRemoteModel?
+    private(set) var mode: PiRemoteMode?
     private(set) var outcomes: [String: PiRemoteOutcome] = [:]
 
     init(_ opened: PiRemoteOpened) {
@@ -292,6 +316,7 @@ struct PiRemoteTranscript: Equatable, Sendable {
         items = opened.items
         approvals = opened.approvals
         model = opened.model
+        mode = opened.mode
     }
 
     /// Continues from what is on screen. Nil when the two do not fit together.
@@ -308,6 +333,7 @@ struct PiRemoteTranscript: Equatable, Sendable {
         next.session = opened.session
         next.approvals = opened.approvals
         next.model = opened.model
+        next.mode = opened.mode
         return next
     }
 
@@ -329,6 +355,7 @@ struct PiRemoteTranscript: Equatable, Sendable {
             approvals.append(approval)
         case .approvalDone(let id, let outcome): resolve(id, outcome)
         case .model(let model): self.model = model
+        case .mode(let mode): self.mode = mode
         case .sessions, .unknown: break
         case .broken: return .gap
         }

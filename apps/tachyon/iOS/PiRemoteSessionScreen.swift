@@ -180,6 +180,7 @@ struct PiRemoteSessionScreen: View {
                 .padding(.horizontal, 6)
                 .padding(.top, 4)
             HStack(spacing: 8) {
+                if let mode = connection.transcript?.mode { modeMenu(mode) }
                 if let model = connection.transcript?.model {
                     Text(model.name ?? model.id).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                         .accessibilityLabel("モデル: \(model.name ?? model.id)")
@@ -198,6 +199,37 @@ struct PiRemoteSessionScreen: View {
             }
         }
         .modifier(ComposerPanel(focused: focused))
+    }
+
+    private func modeMenu(_ mode: PiRemoteMode) -> some View {
+        Menu {
+            // A picker would turn the second line into a choice of its own.
+            ForEach(PiRemoteMode.allCases, id: \.self) { choice in
+                Toggle(isOn: Binding(get: { choice == mode }, set: { _ in
+                    Task { await connection.select(choice, verifier: library.verifier) }
+                })) {
+                    Text(choice.title)
+                    Text(choice.detail)
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: mode == .auto ? "bolt.fill" : "hand.raised.fill")
+                Text(mode.title)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2)
+            }
+            .font(.footnote.weight(.medium))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .frame(minHeight: 32)
+            .background(.primary.opacity(0.08), in: Capsule())
+            .frame(minHeight: ChatLayout.target)
+            .contentShape(Rectangle())
+        }
+        .tint(.primary)
+        .disabled(!connection.online)
+        .accessibilityLabel("モード: \(mode.title)")
     }
 
     private func round(_ symbol: String, _ title: String, _ color: Color, enabled: Bool,

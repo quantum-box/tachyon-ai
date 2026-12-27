@@ -360,14 +360,14 @@ final class PiRemoteStoreTests: XCTestCase {
         XCTAssertEqual(try a.load().last, again)
 
         var scope: String? = "a"
-        let library = PiRemoteLibrary(vault: vault, api: {
+        let library = PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier {}, api: {
             scope.map { PiRemoteAPI(scope: $0) { _ in throw URLError(.notConnectedToInternet) } }
         })
         XCTAssertEqual(library.macs.map(\.id), ["two", "one"])
         XCTAssertTrue(library.available)
         library.presented = true
         library.path = [.mac("one"), .session("s")]
-        library.follow()
+        await library.unlock()
         let connection = try XCTUnwrap(library.connection)
 
         scope = nil
@@ -375,6 +375,7 @@ final class PiRemoteStoreTests: XCTestCase {
         XCTAssertTrue(library.macs.isEmpty)
         XCTAssertFalse(library.available)
         XCTAssertFalse(library.presented)
+        XCTAssertFalse(library.unlocked)
         XCTAssertTrue(library.path.isEmpty)
         XCTAssertNil(library.connection)
         XCTAssertNil(connection.openID)
@@ -464,6 +465,12 @@ final class PiRemoteConnectionTests: XCTestCase {
         }
         library.presented = true
         library.path = [.mac(mac.hostID), .session(id)]
+        if !library.unlocked {
+            await library.unlock()
+            // Later questions count on their own.
+            library.verifier.clear()
+            asked = 0
+        }
         library.follow()
         let connection = try XCTUnwrap(library.connection)
         await eventually("opened") { connection.transcript?.session.id == id }
@@ -559,6 +566,8 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertTrue(library.presented)
         XCTAssertEqual(library.path, [.mac(mac.hostID)])
         library.follow()
+        XCTAssertNil(library.connection, "closed screens lock again")
+        await library.unlock()
         await eventually("list again") { self.library.connection?.sessions != nil }
         library.openWanted()
         XCTAssertEqual(library.path, [.mac(mac.hostID), .session("s1")])
@@ -651,6 +660,70 @@ final class PiRemoteConnectionTests: XCTestCase {
         await connection.answer(approvals[2], .deny, seenAll: true, verifier: library.verifier)
         XCTAssertEqual(connection.transcript?.approvals, [])
         XCTAssertNil(connection.notice)
+    }
+
+    func testTheOwnerIsAskedOnceForTheScreens() async throws {
+        var now = ContinuousClock.now
+        var allows = false
+        library = PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier(now: { now }) {
+            self.asked += 1
+            if !allows { throw PiRemoteVerifier.Failure.cancelled }
+        }, timing: timing, connect: mac.connect, api: { [mac] in mac.api() })
+        try await pair()
+        mac.sessions = [PiRemoteFakeMac.session("s1", "最初")]
+        library.presented = true
+        library.path = [.mac(mac.hostID), .session("s1")]
+        await library.unlock()
+        library.follow()
+        XCTAssertFalse(library.unlocked)
+        XCTAssertNil(library.connection)
+
+        allows = true
+        await library.unlock()
+        let connection = try XCTUnwrap(library.connection)
+        await eventually("opened") { connection.transcript != nil }
+        now = now.advanced(by: .seconds(3600))
+        library.follow()
+        XCTAssertTrue(library.unlocked, "working longer asks nothing")
+        library.enteredBackground()
+        mac.drop(1000)
+        now = now.advanced(by: .seconds(299))
+        library.enteredForeground()
+        XCTAssertTrue(library.unlocked)
+        XCTAssertEqual(asked, 2)
+
+        connection.drafts["s1"] = "続き"
+        library.enteredBackground()
+        mac.drop(1000)
+        now = now.advanced(by: .seconds(300))
+        library.enteredForeground()
+        XCTAssertFalse(library.unlocked)
+        XCTAssertEqual(connection.status, .paused)
+        await library.unlock()
+        XCTAssertEqual(asked, 3)
+        await eventually("online again") { connection.online }
+        XCTAssertEqual(connection.drafts["s1"], "続き")
+    }
+
+    func testTheModeIsTheMacsAndLeavingConfirmationTakesTheOwner() async throws {
+        let connection = try await open()
+        XCTAssertEqual(connection.transcript?.mode, .auto)
+        await connection.select(.auto, verifier: library.verifier)
+        XCTAssertEqual(count("session.mode"), 0)
+        await connection.select(.confirm, verifier: library.verifier)
+        await eventually("confirm") { connection.transcript?.mode == .confirm }
+        XCTAssertEqual(asked, 0)
+        await connection.select(.auto, verifier: library.verifier)
+        await eventually("auto") { connection.transcript?.mode == .auto }
+        XCTAssertEqual(asked, 1)
+        XCTAssertNil(connection.notice)
+
+        // An older Mac always asks, so there is nothing to choose.
+        mac.modes = nil
+        let other = try await open("s2")
+        XCTAssertNil(other.transcript?.mode)
+        await other.select(.confirm, verifier: library.verifier)
+        XCTAssertEqual(count("session.mode"), 2)
     }
 
     func testAChangedApprovalIsNotAnswered() async throws {

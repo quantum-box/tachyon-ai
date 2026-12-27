@@ -128,6 +128,9 @@ final class PiRemoteLibrary {
     enum NoticesProblem { case denied, failed }
 
     var presented = false
+    /// The owner of this phone was verified for the screens that are open now.
+    private(set) var unlocked = false
+    private(set) var lockProblem: String?
     var path: [Route] = []
 
     let verifier: PiRemoteVerifier
@@ -170,6 +173,8 @@ final class PiRemoteLibrary {
         cancelPairing()
         verifier.clear()
         presented = false
+        unlocked = false
+        lockProblem = nil
         path = []
         enabled = false
         hosts = nil
@@ -360,13 +365,32 @@ final class PiRemoteLibrary {
 
     // MARK: - The open Mac
 
+    /// Asks for the owner once. Tools on a Mac may run without another question.
+    func unlock() async {
+        guard presented, !unlocked else { return }
+        let current = revision
+        lockProblem = nil
+        do {
+            _ = try await verifier.verify()
+        } catch PiRemoteVerifier.Failure.noPasscode {
+            if current == revision { lockProblem = PiRemoteVerifier.needsPasscode }
+            return
+        } catch { return }
+        guard current == revision, presented else { return }
+        unlocked = true
+        follow()
+        connection?.start()
+    }
+
     /// Follows the screens: a Mac is connected only while one of its screens is open.
     func follow() {
         // The person went elsewhere before the session was found.
         if let wanted, !presented || path != [.mac(wanted.host)] { self.wanted = nil }
+        if !presented { unlocked = false }
         guard presented, case .mac(let id)? = path.first, let mac = macs.first(where: { $0.id == id }), let api else {
             return closeMac()
         }
+        guard unlocked else { return }
         if connection?.mac != mac {
             closeMac()
             connection = PiRemoteConnection(mac: mac, api: api, timing: timing, connect: connect)
@@ -386,7 +410,7 @@ final class PiRemoteLibrary {
     }
 
     func enteredForeground() {
-        verifier.enteredForeground()
-        connection?.start()
+        if verifier.enteredForeground() { unlocked = false }
+        if unlocked { connection?.start() }
     }
 }
