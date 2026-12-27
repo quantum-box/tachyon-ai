@@ -262,6 +262,24 @@ struct PiRemoteStatus: View {
     }
 }
 
+struct PiRemoteBattery: View {
+    let power: PiRemotePower
+    var explains = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if explains, power.plugged || power.low {
+                Text(power.plugged ? "電源に接続中" : "残りわずか")
+            }
+            Text("\(power.percent)%").monospacedDigit()
+            Image(systemName: power.symbol)
+        }
+        .foregroundStyle(power.low ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(power.spoken)
+    }
+}
+
 // MARK: - Sessions
 
 private struct PiRemoteSessionList: View {
@@ -275,6 +293,16 @@ private struct PiRemoteSessionList: View {
                 PiRemoteStatus(connection: connection)
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
+            }
+            if let power = connection.power {
+                HStack {
+                    Text("Mac の電池")
+                    Spacer()
+                    PiRemoteBattery(power: power, explains: true)
+                }
+                .font(.subheadline)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(power.spoken)
             }
             if let error = connection.sessionsError {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)

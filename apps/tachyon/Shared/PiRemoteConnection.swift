@@ -126,6 +126,9 @@ final class PiRemoteConnection {
     let mac: PiRemoteMac
     private(set) var status = Status.paused
     private(set) var folders: [PiRemoteFolder] = []
+    /// As of now, so only while connected. Nil for an older Mac, or one without a battery.
+    var power: PiRemotePower? { online ? lastPower : nil }
+    private var lastPower: PiRemotePower?
     private(set) var sessions: [PiRemoteSession]?
     private(set) var sessionsError: String?
 
@@ -214,6 +217,7 @@ final class PiRemoteConnection {
     private func disconnect() {
         wire?.close()
         wire = nil
+        lastPower = nil
         arrivals = nil
         for index in waiting.indices { waiting[index].sentAt = nil }
         fail(.disconnected) { $0.method.policy == .fresh }
@@ -457,6 +461,10 @@ final class PiRemoteConnection {
         if case .sessions = event.event {
             Task { await refreshSessions() }
             if event.session == nil { return }
+        }
+        if case .power(let power) = event.event {
+            lastPower = power
+            return
         }
         guard let openID, event.session == openID else { return }
         if arrivals != nil {

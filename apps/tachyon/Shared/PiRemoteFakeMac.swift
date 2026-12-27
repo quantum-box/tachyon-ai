@@ -84,6 +84,7 @@ final class PiRemoteFakeMac {
     private(set) var opened: String?
     var diff = ""
     var notices = true
+    var power: [String: Any]? = ["percent": 57, "plugged": false]
     /// By session. Nil for a Mac that does not know modes.
     var modes: [String: String]? = [:]
     /// Where the phones take notices, by key.
@@ -245,6 +246,7 @@ final class PiRemoteFakeMac {
         }
         answered[request.id] = answer
         if !losing.contains(request.method) { send(answer) }
+        if request.method == "hello", let power { changePower(power) }
         after?(request)
     }
 
@@ -315,6 +317,11 @@ final class PiRemoteFakeMac {
         ["id": id, "tool": diff == nil ? "bash" : "edit", "title": detail, "detail": detail,
          "diff": (diff as Any?) ?? NSNull(), "folder": "/Users/me/git/pi-rs", "complete": complete,
          "can_allow_session": session, "expires_at": (Date().timeIntervalSince1970 + lasts) * 1000]
+    }
+
+    func changePower(_ power: [String: Any]?) {
+        self.power = power
+        send(["event": ["type": "power", "power": (power as Any?) ?? NSNull()]])
     }
 
     /// An event of a session. It also changes what opening the session again answers.
