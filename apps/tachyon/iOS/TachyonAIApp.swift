@@ -3,17 +3,21 @@ import SwiftUI
 @main
 struct TachyonAIApp: App {
     @StateObject private var app = AppState()
+    @UIApplicationDelegateAdaptor private var system: PiRemoteAppDelegate
 
     var body: some Scene {
         WindowGroup {
             #if DEBUG
             if let demo = PiRemoteDemo.shared {
                 PiRemoteDemoView(demo: demo)
+                    .onAppear { system.attach(demo.library) }
             } else {
                 RootView(app: app, account: app.account)
+                    .onAppear { system.attach(app.remote) }
             }
             #else
             RootView(app: app, account: app.account)
+                .onAppear { system.attach(app.remote) }
             #endif
         }
     }

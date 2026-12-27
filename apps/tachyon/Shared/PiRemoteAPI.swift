@@ -6,6 +6,8 @@ struct PiRemoteHost: Decodable, Equatable, Identifiable {
     struct Client: Decodable, Equatable {
         let id: String
         let publicKey: String
+        /// Whether this phone takes notices. Nil from an older server.
+        let notices: Bool?
     }
 
     let id: String
@@ -18,6 +20,8 @@ struct PiRemoteHost: Decodable, Equatable, Identifiable {
 
 struct PiRemoteHosts: Decodable, Equatable {
     let enabled: Bool
+    /// Whether the server can send notices. Nil from an older one.
+    let notices: Bool?
     let hosts: [PiRemoteHost]
 }
 
@@ -46,6 +50,17 @@ struct PiRemoteAPI {
         let receipt: Receipt = try BotAPI.decode(await call(body))
         guard let ticket = receipt.ticket?.ticket, !ticket.isEmpty else { throw TachyonAPI.APIError.badResponse }
         return ticket
+    }
+
+    /// Without a token, this phone gets no more notices of that Mac.
+    func subscribe(host: String, publicKey: String, token: String?) async throws {
+        #if DEBUG
+        let sandbox = true
+        #else
+        let sandbox = false
+        #endif
+        _ = try await call(["action": "subscribe", "host_id": host, "public_key": publicKey,
+                            "push_token": token ?? NSNull(), "sandbox": sandbox])
     }
 
     func unpair(host: String, client: String) async throws {

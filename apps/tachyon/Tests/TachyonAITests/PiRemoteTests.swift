@@ -480,6 +480,98 @@ final class PiRemoteConnectionTests: XCTestCase {
         }
     }
 
+    private final class Push: PiRemotePush {
+        var allows = true
+        private(set) var registered = false
+        func authorize() async -> Bool { allows }
+        func register() { registered = true }
+        func unregister() { registered = false }
+    }
+
+    func testNoticesFollowTheChoiceAndTheAccount() async throws {
+        let push = Push()
+        let key = "piRemoteNotices.account"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        try await pair()
+        library.use(push)
+        await library.refresh()
+        XCTAssertTrue(library.canNotify)
+        XCTAssertFalse(push.registered)
+
+        push.allows = false
+        await library.setNotices(true)
+        XCTAssertEqual(library.noticesProblem, .denied)
+        XCTAssertFalse(library.wantsNotices)
+        // An address that nobody asked for is not passed on.
+        library.receivedPushToken(Data(repeating: 9, count: 32))
+        await library.refresh()
+        XCTAssertTrue(mac.tokens.isEmpty)
+
+        push.allows = true
+        await library.setNotices(true)
+        XCTAssertTrue(push.registered)
+        library.receivedPushToken(Data(repeating: 1, count: 32))
+        let own = try XCTUnwrap(mac.phones.first?.key)
+        await eventually("subscribed") { self.mac.tokens[own] == String(repeating: "01", count: 32) }
+        library.receivedPushToken(Data(repeating: 2, count: 32))
+        await eventually("new address") { self.mac.tokens[own] == String(repeating: "02", count: 32) }
+
+        // The choice outlives the app, and a new pairing gets the address too.
+        library.switchAccount()
+        XCTAssertTrue(library.wantsNotices)
+        library.receivedPushToken(Data(repeating: 2, count: 32))
+        try await pair()
+        let new = try XCTUnwrap(mac.phones.last?.key)
+        XCTAssertNotEqual(new, own)
+        await eventually("paired again") { self.mac.tokens[new] != nil }
+
+        await library.setNotices(false)
+        XCTAssertFalse(push.registered)
+        XCTAssertNil(mac.tokens[new])
+
+        mac.notices = false
+        await library.refresh()
+        XCTAssertFalse(library.canNotify)
+    }
+
+    func testATappedNoticeOpensItsSession() async throws {
+        XCTAssertEqual(PiRemoteNotice.reference(host: "rh_01", session: "my session"), "09e10a7cfac4c723c23783759aa55d11")
+        let connection = try await open("s1")
+        func notice(_ session: String, host: String? = nil) throws -> PiRemoteNotice {
+            let host = host ?? mac.hostID
+            return try XCTUnwrap(PiRemoteNotice(["pi_host": host, "pi_session": PiRemoteNotice.reference(host: host, session: session)]))
+        }
+        XCTAssertNil(PiRemoteNotice(["aps": [:]]))
+        XCTAssertTrue(library.shows(try notice("s1")))
+        XCTAssertFalse(library.shows(try notice("s2")))
+        await eventually("list") { connection.sessions?.count == 2 }
+
+        library.open(try notice("s2", host: "rh_other"))
+        XCTAssertEqual(library.path.last, .session("s1"))
+        library.open(try notice("s2"))
+        XCTAssertEqual(library.path, [.mac(mac.hostID), .session("s2")])
+
+        // Closed: the list arrives after the tap.
+        library.presented = false
+        library.follow()
+        XCTAssertNil(library.connection)
+        library.open(try notice("s1"))
+        XCTAssertTrue(library.presented)
+        XCTAssertEqual(library.path, [.mac(mac.hostID)])
+        library.follow()
+        await eventually("list again") { self.library.connection?.sessions != nil }
+        library.openWanted()
+        XCTAssertEqual(library.path, [.mac(mac.hostID), .session("s1")])
+
+        // A session that is not listed leaves the person at the list, and going on forgets it.
+        library.open(try notice("gone"))
+        XCTAssertEqual(library.path, [.mac(mac.hostID)])
+        library.path = [.mac(mac.hostID), .session("s2")]
+        library.follow()
+        library.openWanted()
+        XCTAssertEqual(library.path.last, .session("s2"))
+    }
+
     private func count(_ method: String) -> Int { mac.requests.filter { $0.method == method }.count }
 
     func testPairOpenPromptStreamApproveDisconnectResume() async throws {

@@ -21,6 +21,7 @@ struct PiRemoteScreen: View {
         }
         .piRemotePrivate()
         .onChange(of: library.path, initial: true) { library.follow() }
+        .onChange(of: library.connection?.sessions) { library.openWanted() }
         .onDisappear { library.follow() }
         .onChange(of: phase) {
             switch phase {
@@ -62,6 +63,7 @@ private struct PiRemoteMacList: View {
     @State private var removing: PiRemoteMac?
     @State private var busy = false
     @State private var failure: String?
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         List {
@@ -85,6 +87,7 @@ private struct PiRemoteMacList: View {
                     Text("このテナントでは、いま Mac の操作を使えません。登録の削除はできます。")
                 }
             }
+            if library.canNotify && !library.macs.isEmpty { notices }
         }
         .disabled(busy)
         .navigationTitle("Mac")
@@ -109,6 +112,26 @@ private struct PiRemoteMacList: View {
             Button("キャンセル", role: .cancel) {}
         } message: { _ in
             Text("この iPhone から操作できなくなります。もう一度使うには、Mac で QR コードを表示して登録し直してください。Mac の会話やファイルは消えません。")
+        }
+    }
+
+    private var notices: some View {
+        Section {
+            Toggle(isOn: Binding(get: { library.wantsNotices }, set: { on in Task { await library.setNotices(on) } })) {
+                Label("通知", systemImage: "bell")
+            }
+            switch library.noticesProblem {
+            case .denied:
+                Button("iPhone の設定で通知を許可する") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                }
+            case .failed:
+                Label("通知の登録に失敗しました。通信できる場所で、この画面を下に引いて更新してください。",
+                      systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+            case nil: EmptyView()
+            }
+        } footer: {
+            Text("この iPhone から頼んだ作業の確認待ちと完了を知らせます。通知に出るのは Mac の名前だけで、会話の内容は出ません。")
         }
     }
 

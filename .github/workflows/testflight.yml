@@ -9,10 +9,10 @@
 #   and `APP_STORE_CONNECT_PRIVATE_KEY` (the contents of the .p8 file): an App
 #   Store Connect API key with the App Manager role or higher.
 #
-# No signing certificate is stored. The archive is built unsigned (the Mac one
-# signed ad hoc, so that it carries the App Sandbox entitlements), and the
-# export step signs it with a distribution certificate that Xcode manages in
-# the cloud, authenticated by the API key.
+# No signing certificate is stored. The archives are signed ad hoc, so that they
+# carry their entitlements (App Sandbox, push notifications), and the export
+# step signs them with a distribution certificate that Xcode manages in the
+# cloud, authenticated by the API key.
 name: TestFlight
 
 on:
@@ -92,6 +92,16 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             ${{ matrix.signing }}
+
+      # Xcode wants a provisioning profile to sign push notifications ad hoc, so
+      # the entitlements are added here; the export re-signs for distribution.
+      - name: Add the entitlements
+        if: matrix.platform == 'iOS'
+        run: |
+          app="$RUNNER_TEMP/TachyonAI.xcarchive/Products/Applications/Tachyon AI.app"
+          sed 's/\$(APS_ENVIRONMENT)/production/' Config/TachyonAI-iOS.entitlements > "$RUNNER_TEMP/iOS.entitlements"
+          codesign --force --sign - --entitlements "$RUNNER_TEMP/iOS.entitlements" "$app"
+          codesign --display --entitlements - "$app" 2>&1 | grep -A2 aps-environment
 
       - name: Sign and upload to TestFlight
         env:
