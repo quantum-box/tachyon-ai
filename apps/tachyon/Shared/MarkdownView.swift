@@ -11,16 +11,19 @@ import UIKit
 /// is parsed here and each block is laid out as its own view.
 struct MarkdownView: View, Equatable {
     let source: String
+    let inertLinks: Bool
 
-    init(_ source: String) {
+    /// `inertLinks` shows only the text of a link, with nothing to open.
+    init(_ source: String, inertLinks: Bool = false) {
         self.source = source
+        self.inertLinks = inertLinks
     }
 
     var body: some View {
         let blocks = MarkdownBlock.parse(source)
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                MarkdownBlockView(block: block).equatable()
+                MarkdownBlockView(block: block, inertLinks: inertLinks).equatable()
             }
         }
     }
@@ -30,13 +33,14 @@ struct MarkdownView: View, Equatable {
 /// list item and heading in a long answer on each new chunk.
 private struct MarkdownBlockView: View, Equatable {
     let block: MarkdownBlock
+    let inertLinks: Bool
 
     @ViewBuilder var body: some View {
         switch block {
         case .paragraph(let text):
-            Text(Self.inline(text)).textSelection(.enabled)
+            Text(inline(text)).textSelection(.enabled)
         case .heading(let level, let text):
-            Text(Self.inline(text))
+            Text(inline(text))
                 .zoomedFont(Self.headingSize(level), weight: level == 1 ? .bold : .semibold)
                 .textSelection(.enabled)
                 #if os(iOS)
@@ -48,7 +52,7 @@ private struct MarkdownBlockView: View, Equatable {
                 Text(marker)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                Text(Self.inline(text)).textSelection(.enabled)
+                Text(inline(text)).textSelection(.enabled)
             }
             .padding(.leading, CGFloat(min(indent, 5)) * 16)
             // List items sit closer together than paragraphs.
@@ -76,7 +80,7 @@ private struct MarkdownBlockView: View, Equatable {
             }
             .background(.quaternary.opacity(0.65), in: .rect(cornerRadius: 12))
         case .quote(let text):
-            Text(Self.inline(text))
+            Text(inline(text))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .padding(.leading, 10)
@@ -91,7 +95,7 @@ private struct MarkdownBlockView: View, Equatable {
                     ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                         GridRow {
                             ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
-                                Text(Self.inline(cell))
+                                Text(inline(cell))
                                     .fontWeight(index == 0 ? .semibold : .regular)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: 260, alignment: .leading)
@@ -114,10 +118,21 @@ private struct MarkdownBlockView: View, Equatable {
         }
     }
 
+    private func inline(_ text: String) -> AttributedString {
+        MarkdownInline.parse(text, inertLinks: inertLinks)
+    }
+}
+
+enum MarkdownInline {
     /// Bold, italics, inline code, links.
-    private static func inline(_ text: String) -> AttributedString {
+    static func parse(_ text: String, inertLinks: Bool = false) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        var parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        if inertLinks {
+            parsed.link = nil
+            parsed.imageURL = nil
+        }
+        return parsed
     }
 }
 

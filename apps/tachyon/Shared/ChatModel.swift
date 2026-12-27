@@ -36,6 +36,9 @@ struct ChatMessage: Identifiable {
     var stopped = false
     /// Answers the agent offered to a question it asked.
     var options: [String] = []
+    /// Show links as plain text. Outside text could have had a Bot put a figure
+    /// it read into an address, and opening that would send the figure away.
+    var inertLinks = false
     /// Names of the files sent with a user message.
     var attachments: [String] = []
     /// The files themselves, for messages sent in this run of the app

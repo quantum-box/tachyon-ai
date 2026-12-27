@@ -206,6 +206,38 @@ final class BotTests: XCTestCase {
         XCTAssertEqual(log.lines[5].message.failure, "失敗")
     }
 
+    func testWhatWasWrittenAfterReadingFieldHasNothingToPress() throws {
+        let json = """
+            [{"type":"say","text":"[詳細](https://example.com/)を"},
+             {"type":"say","text":"見ます。","field_read":true},
+             {"type":"tool_call","field_read":true},
+             {"type":"attempt_completion","result":"残高は1,234,567円です。","field_read":true},
+             {"type":"ask","text":"どれを調べますか？","options":["A社 1,234,567円","B社"],"field_read":true},
+             {"type":"ask","text":"続けますか？","options":["はい"],"field_read":false},
+             {"type":"say","text":"おはよう"}]
+            """
+        let lines = BotLog(try BotAPI.decode(Data(json.utf8)) as [BotChunk]).lines
+        XCTAssertEqual(lines.map(\.message.inertLinks), [true, true, true, false, false])
+        XCTAssertEqual(lines[2].message.text, "どれを調べますか？\n\n- A社 1,234,567円\n- B社")
+        XCTAssertEqual(lines.map(\.message.options), [[], [], [], ["はい"], []])
+
+        var plain = lines[1]
+        XCTAssertTrue(BotLine.sameContent(plain, lines[1]))
+        plain.message.inertLinks = false
+        XCTAssertFalse(BotLine.sameContent(plain, lines[1]))
+    }
+
+    func testInertLinksKeepTheirTextAndStyleButOpenNothing() {
+        let source = "**残高** [詳細](https://example.com/?q=1) <https://example.com/2> ![図](https://example.com/3.png)"
+        let opens = { (text: AttributedString) in text.runs.contains { $0.link != nil || $0.imageURL != nil } }
+        let live = MarkdownInline.parse(source)
+        let inert = MarkdownInline.parse(source, inertLinks: true)
+        XCTAssertTrue(opens(live))
+        XCTAssertFalse(opens(inert))
+        XCTAssertEqual(String(inert.characters), String(live.characters))
+        XCTAssertTrue(inert.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized })
+    }
+
     func testConsecutiveReplyBubblesShareAnAvatarButNotAcrossNoticesOrQuestions() throws {
         let json = """
             [{"type":"user","text":"明日教えて"},
