@@ -595,7 +595,9 @@ final class PiRemoteConnectionTests: XCTestCase {
 
         connection.drafts["s1"] = " テストを直して "
         await connection.send()
-        XCTAssertEqual(mac.requests.last { $0.method == "session.prompt" }?.params["text"] as? String, "テストを直して")
+        let prompt = try XCTUnwrap(mac.requests.last { $0.method == "session.prompt" })
+        XCTAssertEqual(prompt.params["text"] as? String, "テストを直して")
+        XCTAssertEqual(prompt.params["aiReview"] as? Bool, true)
         XCTAssertNil(connection.drafts["s1"])
         XCTAssertNil(connection.notice)
 
@@ -707,8 +709,9 @@ final class PiRemoteConnectionTests: XCTestCase {
 
     func testTheModeIsTheMacsAndLeavingConfirmationTakesTheOwner() async throws {
         let connection = try await open()
-        XCTAssertEqual(connection.transcript?.mode, .auto)
-        await connection.select(.auto, verifier: library.verifier)
+        XCTAssertEqual(connection.transcript?.mode, .ai)
+        XCTAssertEqual(connection.modes, [.confirm, .ai, .auto])
+        await connection.select(.ai, verifier: library.verifier)
         XCTAssertEqual(count("session.mode"), 0)
         await connection.select(.confirm, verifier: library.verifier)
         await eventually("confirm") { connection.transcript?.mode == .confirm }
@@ -716,6 +719,12 @@ final class PiRemoteConnectionTests: XCTestCase {
         await connection.select(.auto, verifier: library.verifier)
         await eventually("auto") { connection.transcript?.mode == .auto }
         XCTAssertEqual(asked, 1)
+        await connection.select(.ai, verifier: library.verifier)
+        await eventually("ai") { connection.transcript?.mode == .ai }
+        XCTAssertEqual(asked, 2, "changing modes requires fresh authentication")
+        let changes = mac.requests.filter { $0.method == "session.mode" }
+        XCTAssertEqual(changes.compactMap { $0.params["mode"] as? String }, ["confirm", "auto", "ai"])
+        XCTAssertEqual(changes.compactMap { $0.params["verified"] as? Bool }, [false, true, true])
         XCTAssertNil(connection.notice)
 
         // An older Mac always asks, so there is nothing to choose.
@@ -723,7 +732,51 @@ final class PiRemoteConnectionTests: XCTestCase {
         let other = try await open("s2")
         XCTAssertNil(other.transcript?.mode)
         await other.select(.confirm, verifier: library.verifier)
-        XCTAssertEqual(count("session.mode"), 2)
+        XCTAssertEqual(count("session.mode"), 3)
+    }
+
+    func testLegacyMacCanStillOpenButCannotSilentlyStartInFullAuto() async throws {
+        mac.supportsAIReview = false
+        let connection = try await open()
+        XCTAssertEqual(connection.transcript?.mode, .auto)
+        XCTAssertEqual(connection.modes, [.confirm, .auto])
+        await connection.select(.ai, verifier: library.verifier)
+        XCTAssertEqual(asked, 0)
+        XCTAssertEqual(count("session.mode"), 0)
+        do {
+            _ = try await connection.create(folder: "/Users/me/git/pi-rs", text: "はじめ")
+            XCTFail("a legacy Mac would start the first turn without review")
+        } catch { XCTAssertEqual(error as? PiRemoteFailure, .version) }
+        XCTAssertEqual(count("session.create"), 0)
+        await connection.select(.confirm, verifier: library.verifier)
+        await eventually("confirm") { connection.transcript?.mode == .confirm }
+    }
+
+    func testAIReviewCannotGrantSessionWideApproval() async throws {
+        let connection = try await open()
+        mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval("p", diff: "+a", session: true)], in: "s1")
+        await eventually("approval") { connection.transcript?.approvals.count == 1 }
+        let approval = try XCTUnwrap(connection.transcript?.approvals.first)
+        let rules = connection.rules(for: approval, seenAll: true)
+        XCTAssertEqual(rules.allowSession, .absent)
+        XCTAssertTrue(rules.allows(.allowOnce))
+        await connection.answer(approval, .allowSession, seenAll: true, verifier: library.verifier)
+        XCTAssertEqual(asked, 0)
+        XCTAssertEqual(count("approval.answer"), 0)
+        await connection.select(.confirm, verifier: library.verifier)
+        await eventually("confirm") { connection.transcript?.mode == .confirm }
+        XCTAssertTrue(connection.rules(for: approval, seenAll: true).allows(.allowSession))
+        let cancelled = PiRemoteVerifier(authenticate: { throw PiRemoteVerifier.Failure.cancelled })
+        await connection.select(.ai, verifier: cancelled)
+        XCTAssertEqual(count("session.mode"), 1)
+        XCTAssertEqual(connection.transcript?.mode, .confirm)
+
+        let changed = PiRemoteVerifier(authenticate: {
+            self.mac.emit(["type": "mode", "mode": "confirm", "aiReview": true], in: "s1")
+            await eventually("mode changed during authentication") { connection.transcript?.mode == .ai }
+        })
+        await connection.answer(approval, .allowSession, seenAll: true, verifier: changed)
+        XCTAssertEqual(count("approval.answer"), 0)
     }
 
     func testTheBatteryIsShownOnlyWhileConnected() async throws {
@@ -1021,9 +1074,12 @@ final class PiRemoteConnectionTests: XCTestCase {
     func testCreateReadsTheNewSession() async throws {
         let connection = try await open()
         let id = try await connection.create(folder: "/Users/me/git/pi-rs", text: "はじめ")
+        XCTAssertEqual(mac.requests.last { $0.method == "session.create" }?.params["aiReview"] as? Bool, true)
         library.path = [.mac(mac.hostID), .session(id)]
         library.follow()
         await eventually("new") { self.text(connection) == ["はじめ"] }
+        XCTAssertEqual(connection.transcript?.mode, .ai)
+        XCTAssertEqual(count("session.mode"), 0, "the Mac chooses AI review before the first prompt")
     }
 }
 

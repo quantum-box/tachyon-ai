@@ -126,6 +126,8 @@ final class PiRemoteConnection {
     let mac: PiRemoteMac
     private(set) var status = Status.paused
     private(set) var folders: [PiRemoteFolder] = []
+    private(set) var supportsAIReview = false
+    var modes: [PiRemoteMode] { supportsAIReview ? PiRemoteMode.allCases : [.confirm, .auto] }
     /// As of now, so only while connected. Nil for an older Mac, or one without a battery.
     var power: PiRemotePower? { online ? lastPower : nil }
     private var lastPower: PiRemotePower?
@@ -293,11 +295,13 @@ final class PiRemoteConnection {
         let restarted = instance != nil && instance != hello.instance
         instance = hello.instance
         folders = hello.folders
+        supportsAIReview = hello.aiReview == true
         gaps = 0
         status = .online
         let now = ContinuousClock.now
         fail(.uncertain) {
-            $0.method.policy == .act && ($0.instance != hello.instance || $0.verifiedUntil.map { $0 <= now } == true)
+            $0.method.policy == .act && ($0.instance != hello.instance || $0.verifiedUntil.map { $0 <= now } == true
+                || ($0.method == .create && !supportsAIReview))
         }
         await sync(full: restarted)
         guard mine == generation, let wire else { return }
@@ -511,7 +515,7 @@ final class PiRemoteConnection {
         defer { sending[id] = nil }
         do {
             let _: Nothing = try await call(.prompt, [
-                "session": id, "text": draft.trimmingCharacters(in: .whitespacesAndNewlines),
+                "session": id, "text": draft.trimmingCharacters(in: .whitespacesAndNewlines), "aiReview": true,
             ])
         } catch PiRemoteFailure.ended {
             return
@@ -539,7 +543,9 @@ final class PiRemoteConnection {
                 else { session = try c.nestedContainer(keyedBy: Key.self, forKey: .session).decode(String.self, forKey: .id) }
             }
         }
-        let created: Created = try await call(.create, ["folder": folder, "text": text])
+        // The first prompt starts running before the phone can choose a mode.
+        guard supportsAIReview else { throw PiRemoteFailure.version }
+        let created: Created = try await call(.create, ["folder": folder, "text": text, "aiReview": true])
         return created.session
     }
 
@@ -553,19 +559,20 @@ final class PiRemoteConnection {
         let _: Nothing = try await call(.model, ["session": id, "provider": model.provider, "id": model.id])
     }
 
-    /// Running without questions takes the owner of this phone, like allowing does.
     func select(_ mode: PiRemoteMode, verifier: PiRemoteVerifier) async {
-        guard let id = openID, let current = transcript?.mode, current != mode else { return }
+        guard online, let id = openID, let current = transcript?.mode,
+              current != mode, modes.contains(mode) else { return }
         notice = nil
         var verifiedUntil: ContinuousClock.Instant?
-        if mode == .auto {
+        if mode != .confirm {
+            let original = instance
             do {
-                verifiedUntil = try await verifier.verify()
+                verifiedUntil = try await verifier.verify(fresh: true)
             } catch PiRemoteVerifier.Failure.noPasscode {
                 notice = PiRemoteVerifier.needsPasscode
                 return
             } catch { return }
-            guard openID == id else { return }
+            guard openID == id, instance == original, transcript?.mode == current, modes.contains(mode) else { return }
         }
         await act {
             let _: Nothing = try await call(.mode, [
@@ -579,9 +586,15 @@ final class PiRemoteConnection {
         return try await call(.diff, ["session": id])
     }
 
+    private func allowsSessionGrant(_ approval: PiRemoteApproval) -> Bool {
+        transcript?.mode == .confirm && approval.canAllowSession
+    }
+
     func rules(for approval: PiRemoteApproval, seenAll: Bool, at date: Date = Date()) -> PiRemoteApprovalRules {
-        PiRemoteApprovalRules(complete: approval.complete, canAllowSession: approval.canAllowSession, seenAll: seenAll,
-                              expired: approval.expires <= date, connected: online, answering: answering != nil)
+        PiRemoteApprovalRules(complete: approval.complete,
+                              canAllowSession: allowsSessionGrant(approval),
+                              seenAll: seenAll, expired: approval.expires <= date,
+                              connected: online, answering: answering != nil)
     }
 
     /// `approval` is what was on screen. If the Mac changed it since, nothing is sent.
@@ -601,7 +614,8 @@ final class PiRemoteConnection {
                 return
             } catch { return }
             // The person may have taken a while, and the terminal can answer too.
-            guard openID == id, transcript?.approvals.contains(approval) == true else { return }
+            guard openID == id, transcript?.approvals.contains(approval) == true,
+                  decision != .allowSession || allowsSessionGrant(approval) else { return }
             guard approval.expires > Date() else {
                 notice = "確認の期限が切れました。"
                 return

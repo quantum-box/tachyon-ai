@@ -102,7 +102,6 @@ final class PiRemoteDemo {
         mac.items["s2"] = [["id": "1", "kind": "user", "text": "README の手順を最新にして"]]
         if scene == "session" { mac.power = ["percent": 12, "plugged": false] }
         if scene == "busy" { mac.power = ["percent": 84, "plugged": true] }
-        if scene == "session" { mac.modes = ["s1": "confirm"] }
         if scene == "busy" {
             mac.sessions[0]["state"] = "running"
             mac.approvals["s1"] = []

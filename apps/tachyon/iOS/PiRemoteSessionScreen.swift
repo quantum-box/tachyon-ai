@@ -208,7 +208,7 @@ struct PiRemoteSessionScreen: View {
     private func modeMenu(_ mode: PiRemoteMode) -> some View {
         Menu {
             // A picker would turn the second line into a choice of its own.
-            ForEach(PiRemoteMode.allCases, id: \.self) { choice in
+            ForEach(connection.modes, id: \.self) { choice in
                 Toggle(isOn: Binding(get: { choice == mode }, set: { _ in
                     Task { await connection.select(choice, verifier: library.verifier) }
                 })) {
@@ -218,7 +218,7 @@ struct PiRemoteSessionScreen: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: mode == .auto ? "bolt.fill" : "hand.raised.fill")
+                Image(systemName: mode.symbol)
                 Text(mode.title)
                 Image(systemName: "chevron.up.chevron.down").font(.caption2)
             }
@@ -234,6 +234,7 @@ struct PiRemoteSessionScreen: View {
         .tint(.primary)
         .disabled(!connection.online)
         .accessibilityLabel("モード: \(mode.title)")
+        .accessibilityHint(mode.detail)
     }
 
     private func round(_ symbol: String, _ title: String, _ color: Color, enabled: Bool,

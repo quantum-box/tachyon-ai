@@ -62,9 +62,9 @@ id = "A5"
 scene = "answer"
 outcome = "止める"
 status = "既存"
-text = "Mac がセッション全体の許可を認めない"
-why = "対象と許可条件を送信直前に確認する"
-source = "PiRemoteApprovalRules.swift, PiRemoteConnection.answer"
+text = "現在の実行モードまたは Mac の要求がセッション全体の許可を認めない"
+why = "AI確認では1回ごとに操作を確認する"
+source = "MacSession.canAllowSession, MacController.answer"
 when = { decision = ["allow"], permitted = ["no"] }
 
 [[rule]]

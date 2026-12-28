@@ -15,6 +15,19 @@ internal fun visible(text: String) = buildString {
     }
 }
 
+internal enum class MacMode(val value: String, val label: String) {
+    Confirm("confirm", "承認制"), AiReview("ai", "AI確認"), Auto("auto", "全自動");
+
+    companion object {
+        // Macs report AI review as confirmation for clients predating this option.
+        fun read(data: JSONObject): MacMode? = when (data.opt("mode")) {
+            "confirm" -> if (data.opt("aiReview") == true) AiReview else Confirm
+            "auto" -> Auto
+            else -> null
+        }
+    }
+}
+
 internal enum class Decision(val value: String) {
     Once("allow_once"), Session("allow_session"), Deny("deny")
 }
@@ -72,11 +85,14 @@ internal class MacSession(val id: String, data: JSONObject) {
 
     val title = details.optString("title").ifBlank { details.optString("folder_name") }
     var state by mutableStateOf(details.getString("state"))
-    var mode by mutableStateOf(data.opt("mode") as? String)
+    var mode by mutableStateOf(MacMode.read(data))
+        private set
     var model by mutableStateOf(data.optJSONObject("model")?.let(MacModel::from))
         private set
     val items = data.objects("items").map(MacItem::read).toMutableStateList()
     val approvals = data.objects("approvals").map(::Approval).toMutableStateList()
+
+    fun canAllowSession(approval: Approval) = mode == MacMode.Confirm && approval.session
 
     fun apply(envelope: JSONObject): Boolean {
         if (envelope.opt("session") != id) return true
@@ -97,7 +113,7 @@ internal class MacSession(val id: String, data: JSONObject) {
                 items[index] = items[index].copy(text = items[index].text + event.getString("text"))
             }
             "state" -> state = event.getString("state")
-            "mode" -> mode = event.getString("mode")
+            "mode" -> mode = MacMode.read(event)
             "model" -> model = MacModel.from(event)
             "approval" -> {
                 val nextApproval = Approval(event.getJSONObject("approval"))

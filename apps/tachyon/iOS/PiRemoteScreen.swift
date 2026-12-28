@@ -304,11 +304,14 @@ private struct PiRemoteSessionList: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(power.spoken)
             }
+            if connection.online && !connection.supportsAIReview {
+                PiRemoteUpdateNeeded()
+            }
             if let error = connection.sessionsError {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
             }
             if let sessions = connection.sessions {
-                if sessions.isEmpty {
+                if sessions.isEmpty && connection.supportsAIReview {
                     PiRemoteEmpty(symbol: "text.bubble", title: "まだ会話がありません",
                                   text: "右上のボタンから、フォルダを選んで始められます。")
                 }
@@ -326,7 +329,7 @@ private struct PiRemoteSessionList: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { creating = true } label: { Label("新しい会話", systemImage: "square.and.pencil") }
-                    .disabled(!connection.online)
+                    .disabled(!connection.online || !connection.supportsAIReview)
             }
         }
         .refreshable { await connection.refreshSessions() }
@@ -381,6 +384,15 @@ private struct PiRemoteSessionRow: View {
     }
 }
 
+private struct PiRemoteUpdateNeeded: View {
+    var body: some View {
+        Label("AI確認で会話を始めるには、Mac の pi-remote を更新して再接続してください。",
+              systemImage: "arrow.down.circle")
+            .font(.callout)
+            .foregroundStyle(.secondary)
+    }
+}
+
 /// Asks for the work first. The folder is already chosen: the one used last.
 private struct PiRemoteNewSession: View {
     let connection: PiRemoteConnection
@@ -405,7 +417,15 @@ private struct PiRemoteNewSession: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if !connection.online { PiRemoteStatus(connection: connection) }
+                    if !connection.online {
+                        PiRemoteStatus(connection: connection)
+                    } else if connection.supportsAIReview {
+                        Label("AI確認で開始します。必要な操作だけ承認を求めます。", systemImage: PiRemoteMode.ai.symbol)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        PiRemoteUpdateNeeded()
+                    }
                     folderButton
                     TextField("頼みたいこと（例: 落ちているテストを直して）", text: $text, axis: .vertical)
                         .lineLimit(5...)
@@ -477,7 +497,7 @@ private struct PiRemoteNewSession: View {
                 .padding(.vertical, 6)
             }
             .buttonStyle(.borderedProminent)
-            .disabled(busy || folder == nil || trimmed.isEmpty || !connection.online)
+            .disabled(busy || folder == nil || trimmed.isEmpty || !connection.online || !connection.supportsAIReview)
         }
         .padding()
         .background(.bar)

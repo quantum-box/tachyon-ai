@@ -50,8 +50,8 @@ final class PiRemoteVerifier {
     }
 
     /// Until when an answer may say that the person was verified.
-    func verify() async throws -> ContinuousClock.Instant {
-        if let until, now() < until { return until }
+    func verify(fresh: Bool = false) async throws -> ContinuousClock.Instant {
+        if !fresh, let until, now() < until { return until }
         until = nil
         let current = account
         try await authenticate()

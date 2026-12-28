@@ -18,7 +18,11 @@ private const val PATCH = "--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n # T
 private class DemoSession(val id: String, val folder: String, val title: String) {
     var seq = 0L
     var state = "idle"
-    var mode = "confirm"
+    var mode = "ai"
+
+    fun withMode(row: JSONObject) = row.put("mode", if (mode == "ai") "confirm" else mode)
+        .put("aiReview", mode == "ai")
+
     var model = "gpt-6"
     var change = ""
     var approval: JSONObject? = null
@@ -51,7 +55,7 @@ private class DemoMac : Macs {
             approval = obj(
                 "id" to "edit", "tool" to "edit", "folder" to PROJECT,
                 "detail" to "README.md にインストール手順を追加", "diff" to PATCH,
-                "complete" to true, "can_allow_session" to true,
+                "complete" to true, "can_allow_session" to false,
                 "expires_at" to System.currentTimeMillis() + 600_000L,
             )
         },
@@ -123,7 +127,7 @@ private class DemoMac : Macs {
             val result = JSONObject()
             when (method) {
                 "hello" -> {
-                    result.put("protocol", 1).put("folders", JSONArray(listOf(PROJECT, PI).map {
+                    result.put("protocol", 1).put("aiReview", true).put("folders", JSONArray(listOf(PROJECT, PI).map {
                         obj("path" to it, "name" to it.substringAfterLast('/'))
                     }))
                     update(obj("type" to "power", "power" to obj("percent" to 78, "plugged" to false)))
@@ -138,8 +142,8 @@ private class DemoMac : Macs {
                 }
                 else -> with(sessions.first { it.id == params.getString("session") }) {
                     when (method) {
-                        "session.open" -> result.put("session", summary()).put("reset", true)
-                            .put("epoch", "demo").put("seq", seq).put("mode", mode)
+                        "session.open" -> withMode(result).put("session", summary()).put("reset", true)
+                            .put("epoch", "demo").put("seq", seq)
                             .put("model", models.first { it.getString("id") == model })
                             .put("approvals", JSONArray(listOfNotNull(approval))).put("items", JSONArray(items))
                         "models.list" -> result.put("models", JSONArray(models))
@@ -150,7 +154,7 @@ private class DemoMac : Macs {
                         }
                         "session.mode" -> {
                             mode = params.getString("mode")
-                            event(obj("type" to "mode", "mode" to mode))
+                            event(withMode(obj("type" to "mode")))
                         }
                         "session.prompt" -> prompt(params.getString("text"))
                         "session.diff" -> result.put("diff", change).put("truncated", false)
