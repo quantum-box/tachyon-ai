@@ -56,9 +56,19 @@ internal class MacController(
         }
     }
 
-    private suspend fun reloadHosts() {
-        hosts = macs.hosts()
+    private suspend fun reloadHosts(): List<MacHost> {
+        val current = macs.hosts()
+        currentCoroutineContext().ensureActive()
+        hosts = current
         enabled = macs.enabled
+        return current
+    }
+
+    fun enter() {
+        if (active != null) return
+        perform {
+            reloadHosts().singleOrNull { it.paired }?.let(::startConnection)
+        }
     }
 
     fun refresh() = perform { reloadHosts() }
@@ -71,7 +81,7 @@ internal class MacController(
         }
         try {
             macs.pair(link) { digits = it }
-            reloadHosts()
+            reloadHosts().singleOrNull { it.id == link.host }?.let(::startConnection)
         } finally {
             digits = null
         }
@@ -127,7 +137,11 @@ internal class MacController(
     }
 
     fun connect(host: MacHost) {
-        if (busy || !macs.enabled || !host.paired || online || connection?.isActive == true) return
+        if (!busy) startConnection(host)
+    }
+
+    private fun startConnection(host: MacHost) {
+        if (!macs.enabled || !host.paired || online || connection?.isActive == true) return
         connection?.cancel()
         active = host
         problem = null
