@@ -7,11 +7,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -78,7 +78,7 @@ fun BotScreen(chat: Chat, back: () -> Unit) {
         val work = remember { BotWork(scope, chat::expire) }
         Column(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
-                .safeDrawingPadding().imePadding().padding(horizontal = 14.dp),
+                .safeDrawingPadding().imePadding().wrapContentWidth().widthIn(max = 760.dp).padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -89,7 +89,7 @@ fun BotScreen(chat: Chat, back: () -> Unit) {
                         panel == BotPanel.Edit && bot?.editable == false -> "Bot の情報"
                         else -> panel.title
                     },
-                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(if (chat.isDemo) "オフラインデモ" else chat.login.selected.name,
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -98,7 +98,9 @@ fun BotScreen(chat: Chat, back: () -> Unit) {
                     IconButton(enabled = !work.busy, onClick = { work.run { library.list() } }) {
                         Icon(Icons.Default.Refresh, "Bot を更新")
                     }
-                    IconButton(onClick = { panel = BotPanel.Create }) { Icon(Icons.Default.Add, "Bot を作る") }
+                    IconButton(onClick = { panel = BotPanel.Create }) {
+                        Icon(Icons.Default.Add, "Bot を作る")
+                    }
                 } else if (panel == BotPanel.Main && bot != null) {
                     Box {
                         IconButton(onClick = { menu = true }, enabled = !work.busy) {
@@ -145,24 +147,46 @@ fun BotScreen(chat: Chat, back: () -> Unit) {
 private fun BotList(chat: Chat, work: BotWork, create: () -> Unit) {
     val library = chat.bots
     LaunchedEffect(Unit) { work.run { library.list() } }
-    LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Text("あなただけの相談相手を作れます。Bot を共有しても、会話と記憶は利用者ごとに分かれます。",
-                Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    val colors = MaterialTheme.colorScheme
+    LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxWidth(), contentPadding = PaddingValues(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         items(library.bots, key = { it.id }) { bot ->
-            Surface(onClick = { library.selected = bot }, shape = RoundedCornerShape(20.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(bot.name, fontWeight = FontWeight.Bold)
-                    if (bot.description.isNotEmpty()) Text(bot.description, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    val label = if (bot.shared) "会社に公開" else "非公開"
-                    Text(if (bot.id in library.unread) "$label  •  未読あり" else label,
-                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+            Surface(onClick = { library.selected = bot }, shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, colors.outlineVariant)) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Emblem(R.drawable.ic_bot, if (bot.shared) colors.secondary else colors.primary, 48.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(bot.name, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                        if (bot.description.isNotBlank()) Text(bot.description, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurfaceVariant)
+                        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(if (bot.shared) Icons.Default.Person else Icons.Default.Lock, null,
+                                Modifier.size(14.dp), tint = colors.onSurfaceVariant)
+                            Text(if (bot.shared) "会社に公開" else "非公開",
+                                color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                            if (bot.id in library.unread) {
+                                Spacer(Modifier.width(3.dp))
+                                Box(Modifier.size(7.dp).background(colors.primary, CircleShape))
+                                Text("未読", color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                    Glyph(R.drawable.ic_next, size = 18.dp, tint = colors.onSurfaceVariant)
                 }
             }
         }
-        item { Button(onClick = create, modifier = Modifier.fillMaxWidth()) { Text("新しい Bot を作る") } }
+        item {
+            Button(onClick = create, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+                shape = RoundedCornerShape(17.dp)) {
+                Icon(Icons.Default.Add, null, Modifier.size(20.dp))
+                Text("新しい Bot を作る", Modifier.padding(start = 8.dp), fontSize = 16.sp)
+            }
+            Text("Bot を共有しても、会話と記憶は利用者ごとに分かれます。", Modifier.padding(12.dp),
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 
@@ -344,12 +368,7 @@ private fun ColumnScope.BotConversation(chat: Chat, bot: Bot, work: BotWork) {
         if (sending || page?.answering == true) item { Text("返答中…", color = MaterialTheme.colorScheme.primary) }
         itemsIndexed(rows.asReversed()) { index, row ->
             Column(Modifier.fillMaxWidth(), horizontalAlignment = if (row.user) Alignment.End else Alignment.Start) {
-                if (!row.user) Text(if (row.notice == null) bot.name else "お知らせ", fontWeight = FontWeight.SemiBold)
-                Surface(shape = RoundedCornerShape(16.dp), color = if (row.user) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surface) {
-                    SelectionContainer { Text(row.text, Modifier.padding(14.dp),
-                        color = if (row.failed) MaterialTheme.colorScheme.error else LocalContentColor.current) }
-                }
+                Message(row.text, row.user, if (row.notice == null) bot.name else "お知らせ", row.failed, bot = true)
                 if (index == 0 && canWrite && draft.isBlank()) row.options.forEach { choice ->
                     OutlinedButton(onClick = { draft = choice }) { Text(choice) }
                 }
@@ -382,16 +401,22 @@ private fun ColumnScope.BotConversation(chat: Chat, bot: Bot, work: BotWork) {
                 }
             }) { Text("以前の会話を読む") }
         }
-        if (page != null && rows.isEmpty()) item { Text(bot.description.ifEmpty { "話しかけてみましょう。" }) }
+        if (page != null && rows.isEmpty()) item {
+            Column(Modifier.fillParentMaxHeight(.86f).verticalScroll(rememberScrollState()).fillMaxWidth().padding(vertical = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Emblem(R.drawable.ic_bot, size = 72.dp)
+                Text(bot.name, Modifier.padding(top = 18.dp), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold)
+                Text(bot.description.ifEmpty { "話しかけてみましょう。" }, Modifier.padding(top = 8.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
     val tooLong = draft.toByteArray().size > 65536
     if (tooLong) Text("メッセージを短くしてください。", color = MaterialTheme.colorScheme.error)
-    Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), maxLines = 5, shape = RoundedCornerShape(22.dp),
-            placeholder = { Text("メッセージを入力") })
-        VoiceButton(chat, true) { text -> draft = listOf(draft, text).filter(String::isNotBlank).joinToString("\n") }
-        FilledIconButton(onClick = ::send, enabled = canWrite && draft.isNotBlank() && !tooLong) {
-            Icon(Icons.AutoMirrored.Filled.Send, "Bot に送信")
-        }
+    Box(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp)) {
+        MessageBar(chat, draft, { draft = it }, "メッセージを入力",
+            actionLabel = "Bot に送信", enabled = canWrite && draft.isNotBlank() && !tooLong, action = ::send,
+            dictate = { text -> draft = listOf(draft, text).filter(String::isNotBlank).joinToString("\n") })
     }
 }
