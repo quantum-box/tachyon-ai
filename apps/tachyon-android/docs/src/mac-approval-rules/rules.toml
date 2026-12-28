@@ -1,0 +1,98 @@
+strength = ["止める", "送る"]
+
+[scene.answer]
+title = "承認の送信直前"
+[scene.answer.conditions]
+decision = ["deny", "allow"]
+current = ["yes", "no"]
+complete = ["yes", "no"]
+seen = ["yes", "no"]
+fresh = ["yes", "no"]
+permitted = ["yes", "no"]
+verified = ["yes", "no"]
+
+[[promise]]
+scene = "answer"
+text = "接続中の同じ要求にしか回答しない"
+outcome = "送る"
+only = { current = ["yes"] }
+
+[[rule]]
+id = "A1"
+scene = "answer"
+outcome = "止める"
+status = "既存"
+text = "接続中の同一セッションで、同じ要求に回答できる状態ではない"
+why = "対象と許可条件を送信直前に確認する"
+source = "PiRemoteApprovalRules.swift, PiRemoteConnection.answer"
+when = { current = ["no"] }
+
+[[rule]]
+id = "A2"
+scene = "answer"
+outcome = "止める"
+status = "既存"
+text = "操作内容の一部が欠けている"
+why = "対象と許可条件を送信直前に確認する"
+source = "PiRemoteApprovalRules.swift, PiRemoteConnection.answer"
+when = { decision = ["allow"], complete = ["no"] }
+
+[[rule]]
+id = "A3"
+scene = "answer"
+outcome = "止める"
+status = "既存"
+text = "コマンドと差分を末尾まで表示していない"
+why = "対象と許可条件を送信直前に確認する"
+source = "PiRemoteApprovalRules.swift, PiRemoteConnection.answer"
+when = { decision = ["allow"], seen = ["no"] }
+
+[[rule]]
+id = "A4"
+scene = "answer"
+outcome = "止める"
+status = "既存"
+text = "期限が切れた"
+why = "対象と許可条件を送信直前に確認する"
+source = "PiRemoteApprovalRules.swift, PiRemoteConnection.answer"
+when = { decision = ["allow"], fresh = ["no"] }
+
+[[rule]]
+id = "A5"
+scene = "answer"
+outcome = "止める"
+status = "既存"
+text = "Mac がセッション全体の許可を認めない"
+why = "対象と許可条件を送信直前に確認する"
+source = "PiRemoteApprovalRules.swift, PiRemoteConnection.answer"
+when = { decision = ["allow"], permitted = ["no"] }
+
+[[rule]]
+id = "A6"
+scene = "answer"
+outcome = "止める"
+status = "既存"
+text = "本人確認が無効"
+why = "対象と許可条件を送信直前に確認する"
+source = "PiRemoteApprovalRules.swift, PiRemoteConnection.answer"
+when = { decision = ["allow"], verified = ["no"] }
+
+[[rule]]
+id = "A7"
+scene = "answer"
+outcome = "送る"
+status = "既存"
+text = "現在の要求を拒否する"
+why = "本人が選んだ回答だけを送る"
+source = "PiRemoteConnection.answer"
+when = { decision = ["deny"], current = ["yes"] }
+
+[[rule]]
+id = "A8"
+scene = "answer"
+outcome = "送る"
+status = "既存"
+text = "全条件を満たして許可する"
+why = "本人が選んだ回答だけを送る"
+source = "PiRemoteConnection.answer"
+when = { decision = ["allow"], current = ["yes"], complete = ["yes"], seen = ["yes"], fresh = ["yes"], permitted = ["yes"], verified = ["yes"] }

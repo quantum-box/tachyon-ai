@@ -49,7 +49,11 @@ class Chat(
     val isDemo: Boolean = false,
     private val expired: () -> Unit,
 ) {
-    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
+    val tenantApi = (api as? TachyonApi)?.tenant
+    internal val bots by lazy { BotLibrary(tenantApi) }
+    fun expire() { if (scope.isActive) expired() }
+
+    internal val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
     private val drafts = mutableMapOf<String?, String>()
     private var turnJob: Job? = null
     private var listJob: Job? = null
