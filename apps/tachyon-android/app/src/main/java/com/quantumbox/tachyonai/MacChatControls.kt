@@ -49,36 +49,36 @@ internal fun MacChatHeader(mac: MacController, session: MacSession, back: () -> 
     HorizontalDivider(color = colors.outlineVariant)
 }
 
+private val MacMode.icon get() = when (this) {
+    MacMode.Confirm -> R.drawable.ic_shield
+    MacMode.AiReview -> R.drawable.ic_sparkles
+    MacMode.Auto -> R.drawable.ic_bolt
+}
+
 @Composable
-internal fun MacInputControls(mac: MacController, session: MacSession, onAuto: () -> Unit) {
-    val auto = session.mode == "auto"
+internal fun MacInputControls(mac: MacController, session: MacSession, onSelect: (MacMode) -> Unit) {
     val model = session.model?.name?.takeIf { it.isNotBlank() }?.let(::visible) ?: "モデル"
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val icons = maxWidth >= 238.dp && LocalDensity.current.fontScale <= 1.2f
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Picker(Modifier.weight(1f, fill = false), R.drawable.ic_layers, model, "モデルを選択",
                 !mac.busy, icons, mac::listModels)
-            if (auto || session.mode == "confirm") {
-                var expanded by remember(session.mode) { mutableStateOf(false) }
+            session.mode?.let { current ->
+                var expanded by remember(current) { mutableStateOf(false) }
                 Box {
-                    Picker(Modifier, if (auto) R.drawable.ic_bolt else R.drawable.ic_shield,
-                        if (auto) "自動実行" else "承認制", "実行モード", !mac.busy, icons) { expanded = true }
+                    Picker(Modifier, current.icon, current.label, "実行モード", !mac.busy, icons) { expanded = true }
                     DropdownMenu(expanded, { expanded = false }, shape = RoundedCornerShape(18.dp),
                         containerColor = MaterialTheme.colorScheme.surface) {
-                        DropdownMenuItem(text = { Text("実行前に確認") },
-                            leadingIcon = { Glyph(R.drawable.ic_shield) },
-                            trailingIcon = { if (!auto) Icon(Icons.Default.Check, "選択中") },
-                            onClick = {
-                                expanded = false
-                                if (auto) mac.mode(session, false, false)
-                            })
-                        DropdownMenuItem(text = { Text("自動実行") },
-                            leadingIcon = { Glyph(R.drawable.ic_bolt) },
-                            trailingIcon = { if (auto) Icon(Icons.Default.Check, "選択中") },
-                            onClick = {
-                                expanded = false
-                                if (!auto) onAuto()
-                            })
+                        for (option in MacMode.entries) {
+                            if (option == MacMode.AiReview && !mac.supportsAiReview) continue
+                            DropdownMenuItem(text = { Text(option.label) },
+                                leadingIcon = { Glyph(option.icon) },
+                                trailingIcon = { if (current == option) Icon(Icons.Default.Check, "選択中") },
+                                onClick = {
+                                    expanded = false
+                                    if (current != option) onSelect(option)
+                                })
+                        }
                     }
                 }
             }
@@ -88,14 +88,14 @@ internal fun MacInputControls(mac: MacController, session: MacSession, onAuto: (
 
 @Composable
 internal fun AutoModeStatus(mac: MacController, session: MacSession) {
-    if (session.mode != "auto") return
+    if (session.mode != MacMode.Auto) return
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Glyph(R.drawable.ic_bolt, size = 16.dp, tint = colors.onSurfaceVariant)
-        Text("自動実行中 · 操作ごとの確認なし", Modifier.weight(1f),
+        Text("全自動 · 操作ごとの確認なし", Modifier.weight(1f),
             color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        TextButton(enabled = !mac.busy, onClick = { mac.mode(session, false, false) }) {
+        TextButton(enabled = !mac.busy, onClick = { mac.mode(session, MacMode.Confirm, verified = false) }) {
             Text("承認制に変更")
         }
     }

@@ -20,6 +20,8 @@ internal class MacController(
     var digits by mutableStateOf<String?>(null)
     var active by mutableStateOf<MacHost?>(null)
     var online by mutableStateOf(false)
+    var supportsAiReview by mutableStateOf(false)
+        private set
     var power by mutableStateOf<MacPower?>(null)
     var folders by mutableStateOf(emptyList<JSONObject>())
     var sessions by mutableStateOf(emptyList<JSONObject>())
@@ -111,6 +113,7 @@ internal class MacController(
         peer?.close()
         peer = null
         online = false
+        supportsAiReview = false
         power = null
         session = null
         models = null
@@ -191,6 +194,7 @@ internal class MacController(
                     }
                     val hello = call("hello", JSONObject().put("protocol", 1))
                     require(hello.getInt("protocol") == 1)
+                    supportsAiReview = hello.opt("aiReview") == true
                     folders = hello.objects("folders")
                     update.trySend(Unit)
                     for (signal in update) {
@@ -225,9 +229,13 @@ internal class MacController(
 
     fun open(id: String) = perform { load(id) }
 
+    // Tell the Mac that this phone distinguishes AI review from manual approval.
+    private fun turn(text: String) = JSONObject().put("text", text.trim()).put("aiReview", true)
+
     fun create(folder: String, text: String) = perform {
+        if (!supportsAiReview) throw ApiError("新規作成には Mac の pi-remote を更新してください。")
         require(folders.any { it.getString("path") == folder } && text.isNotBlank())
-        val result = call("session.create", JSONObject().put("folder", folder).put("text", text.trim()))
+        val result = call("session.create", turn(text).put("folder", folder))
         val id = result.optJSONObject("session")?.getString("id") ?: result.getString("session")
         load(id)
     }
@@ -250,7 +258,7 @@ internal class MacController(
         val id = session?.id ?: return
         val draft = drafts[id] ?: return
         if (draft.isBlank()) return
-        act("session.prompt", JSONObject().put("text", draft.trim())) {
+        act("session.prompt", turn(draft)) {
             if (drafts[id] == draft) drafts.remove(id)
         }
     }
@@ -268,13 +276,16 @@ internal class MacController(
         act("session.model", params)
     }
 
-    fun mode(expected: MacSession, auto: Boolean, verified: Boolean) {
-        if (session !== expected || !online || expected.mode == null || (auto && !verified)) return
-        act("session.mode", JSONObject().put("mode", if (auto) "auto" else "confirm").put("verified", auto))
+    fun mode(expected: MacSession, target: MacMode, verified: Boolean) {
+        if (session !== expected || !online || expected.mode == null || expected.mode == target) return
+        if (target == MacMode.AiReview && !supportsAiReview) return
+        if (target != MacMode.Confirm && !verified) return
+        act("session.mode", JSONObject().put("mode", target.value).put("verified", verified))
     }
 
     fun answer(expected: MacSession, approval: Approval, decision: Decision, seen: Boolean, verified: Boolean) {
         val current = online && !busy && session === expected && approval in expected.approvals
+        if (decision == Decision.Session && !expected.canAllowSession(approval)) return
         if (!approval.allows(decision, current, seen, verified, System.currentTimeMillis())) return
         val params = JSONObject().put("approval", approval.id).put("decision", decision.value)
             .put("verified", decision != Decision.Deny && verified)

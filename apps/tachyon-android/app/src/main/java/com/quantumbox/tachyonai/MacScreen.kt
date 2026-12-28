@@ -75,9 +75,9 @@ private class MacAccess(private val activity: FragmentActivity, private val demo
         run()
     }
 
-    fun verify(action: () -> Unit) {
+    fun verify(fresh: Boolean = false, action: () -> Unit) {
         if (pending != null) return
-        if (demo || SystemClock.elapsedRealtime() < until) {
+        if (demo || (!fresh && SystemClock.elapsedRealtime() < until)) {
             open = true
             action()
             return
@@ -303,9 +303,14 @@ private fun Sessions(mac: MacController) {
     if (creating) BackHandler { creating = false }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(if (creating) "新しいセッション" else "セッション", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-        TextButton(onClick = { creating = !creating; search = "" }, enabled = !mac.busy) {
+        TextButton(onClick = { creating = !creating; search = "" }, enabled = !mac.busy && mac.supportsAiReview) {
             Text(if (creating) "キャンセル" else "新規作成")
         }
+    }
+    if (!mac.supportsAiReview) {
+        Text("AI確認で新しいセッションを作成するには、Mac の pi-remote を更新してください。",
+            Modifier.padding(bottom = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall)
     }
     SearchField(search, if (creating) "作業フォルダを検索" else "セッションを検索") { search = it }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp),
@@ -316,7 +321,12 @@ private fun Sessions(mac: MacController) {
                     placeholder = { Text("Mac に依頼する内容") }, maxLines = 6)
                 folder?.let { path ->
                     Text(visible(path))
-                    Text("このフォルダでコマンドや変更を確認なしで実行する場合があります。", color = MaterialTheme.colorScheme.error)
+                    Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Glyph(R.drawable.ic_sparkles, size = 18.dp, tint = MaterialTheme.colorScheme.primary)
+                        Text("AI確認で開始します。必要な操作だけ承認を求めます。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Button(onClick = { mac.create(path, draft) }, enabled = draft.isNotBlank() && !mac.busy) { Text("作業を開始") }
                 }
                 if (mac.folders.isEmpty()) Text("Mac で作業フォルダを設定してください。")
@@ -329,7 +339,11 @@ private fun Sessions(mac: MacController) {
         } else {
             val matches = mac.sessions.filter { it.optString("title").contains(search, true) }
             if (matches.isEmpty()) item {
-                Text(if (search.isBlank()) "新規作成から作業を始められます。" else "一致するセッションはありません",
+                Text(when {
+                    search.isNotBlank() -> "一致するセッションはありません"
+                    mac.supportsAiReview -> "新規作成から作業を始められます。"
+                    else -> "セッションはありません。"
+                },
                     Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(matches) { row ->
@@ -377,7 +391,7 @@ internal fun SessionState(state: String) {
 private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSession, access: MacAccess, back: () -> Unit) {
     val draft = mac.drafts[session.id].orEmpty()
     var reviewing by remember { mutableStateOf<Approval?>(null) }
-    var switching by remember { mutableStateOf(false) }
+    var switching by remember(session.mode) { mutableStateOf<MacMode?>(null) }
     val focus = LocalFocusManager.current
     MacChatHeader(mac, session, back)
     val list = rememberLazyListState()
@@ -443,19 +457,31 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
             dictate = { text -> mac.drafts[session.id] = listOf(mac.drafts[session.id].orEmpty(), text)
                 .filter(String::isNotBlank).joinToString("\n") },
             stop = stop, voiceEnabled = !mac.busy, controlsOnFocus = true) {
-            MacInputControls(mac, session) { switching = true }
+            MacInputControls(mac, session) { target ->
+                if (target == MacMode.Confirm) mac.mode(session, target, verified = false)
+                else switching = target
+            }
         }
     }
-    if (switching) AlertDialog(
-        onDismissRequest = { switching = false },
-        title = { Text("自動実行に変更しますか？") },
-        text = { Text("このセッションではコマンドの実行とファイル変更の前に確認しなくなります。") },
-        confirmButton = { TextButton(onClick = {
-            switching = false
-            access.verify { if (session.mode == "confirm") mac.mode(session, true, true) }
-        }) { Text("自動に変更") } },
-        dismissButton = { TextButton(onClick = { switching = false }) { Text("キャンセル") } }
-    )
+    switching?.let { target ->
+        val previous = session.mode
+        AlertDialog(
+            onDismissRequest = { switching = null },
+            title = { Text("${target.label}に変更しますか？") },
+            text = {
+                Text(if (target == MacMode.AiReview)
+                    "Mac 上の AI が操作を審査します。許可された操作はそのまま実行し、判断できない場合は承認を求めます。"
+                else "このセッションでは AI の審査や操作ごとの承認なしで、コマンドの実行やファイル変更を行います。")
+            },
+            confirmButton = { TextButton(onClick = {
+                switching = null
+                access.verify(fresh = true) {
+                    if (session.mode == previous) mac.mode(session, target, verified = true)
+                }
+            }) { Text("${target.label}に変更") } },
+            dismissButton = { TextButton(onClick = { switching = null }) { Text("キャンセル") } }
+        )
+    }
     mac.diff?.let { diff ->
         AlertDialog(onDismissRequest = { mac.diff = null }, title = { Text("変更内容") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) { Code(diff) } },
@@ -525,7 +551,7 @@ private fun Review(mac: MacController, session: MacSession, approval: Approval, 
             if (!seen) Text("最後までスクロールしてください。", style = MaterialTheme.typography.labelSmall)
             if (approval.complete) {
                 for (decision in listOf(Decision.Once, Decision.Session)) {
-                    if (decision == Decision.Session && !approval.session) continue
+                    if (decision == Decision.Session && !session.canAllowSession(approval)) continue
                     TextButton(enabled = approval.allows(decision, mac.online && !mac.busy, seen, true, now),
                         onClick = {
                             access.verify {

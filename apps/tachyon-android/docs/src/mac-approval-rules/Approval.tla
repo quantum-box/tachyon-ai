@@ -4,8 +4,8 @@ CONSTANT Recheck
 VARIABLES phase, current, fresh, verified, complete, seen, permitted, deny
 
 vars == <<phase, current, fresh, verified, complete, seen, permitted, deny>>
-scope == <<current, fresh, verified>>
-fixed == <<complete, seen, permitted, deny>>
+scope == <<current, fresh, verified, permitted>>
+fixed == <<complete, seen, deny>>
 
 Init == /\ phase = "review"
         /\ current = TRUE
@@ -24,16 +24,17 @@ Review == /\ phase = "review"
 Verify == /\ phase = "checking"
           /\ phase' = "ready"
           /\ verified' = ~deny
-          /\ UNCHANGED <<current, fresh, fixed>>
+          /\ UNCHANGED <<current, fresh, permitted, fixed>>
 
 Invalidate == /\ phase \in {"checking", "ready"}
               /\ current' \in {current, FALSE}
               /\ fresh' \in {fresh, FALSE}
               /\ verified' \in {verified, FALSE}
+              /\ permitted' \in {permitted, FALSE}
               /\ UNCHANGED <<phase, fixed>>
 
 Send == /\ phase = "ready"
-        /\ (~Recheck \/ (current /\ (deny \/ (fresh /\ verified))))
+        /\ (~Recheck \/ (current /\ (deny \/ (fresh /\ verified /\ permitted))))
         /\ phase' = "sent"
         /\ UNCHANGED <<scope, fixed>>
 

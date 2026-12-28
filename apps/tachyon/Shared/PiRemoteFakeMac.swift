@@ -87,6 +87,7 @@ final class PiRemoteFakeMac {
     var power: [String: Any]? = ["percent": 57, "plugged": false]
     /// By session. Nil for a Mac that does not know modes.
     var modes: [String: String]? = [:]
+    var supportsAIReview = true
     /// Where the phones take notices, by key.
     private(set) var tokens: [String: String] = [:]
     var models: [[String: Any]] = [["provider": "anthropic", "id": "claude-opus-5-6", "name": "Claude Opus 5.6"]]
@@ -263,18 +264,21 @@ final class PiRemoteFakeMac {
         let id = request.params["session"] as? String ?? ""
         switch request.method {
         case "hello":
-            return ["protocol": 1, "instance": instance, "label": label, "version": "1", "folders": folders]
+            var hello: [String: Any] = ["protocol": 1, "instance": instance, "label": label, "version": "1", "folders": folders]
+            if supportsAIReview, modes != nil { hello["aiReview"] = true }
+            return hello
         case "sessions.list": return ["sessions": sessions]
         case "session.open":
             guard let session = sessions.first(where: { $0["id"] as? String == id }) else { throw Refusal(code: "not_found") }
             if opened != id { opened = id }
             let known = (request.params["after"] as? NSNumber)?.int64Value
             let resumes = request.params["epoch"] as? String == epoch && known.map { $0 <= seq && seq - $0 <= Int64(log.count) } == true
+            let mode = modes.map { $0[id] ?? (supportsAIReview ? "ai" : "auto") }
             return ["session": session, "epoch": epoch, "seq": seq, "reset": !resumes,
                     "items": resumes ? [] : items[id] ?? [],
                     "events": resumes ? log.filter { ($0["seq"] as! Int64) > known! } : [],
                     "approvals": approvals[id] ?? [], "model": ["provider": "anthropic", "id": "claude-opus-5-6"],
-                    "mode": modes.map { $0[id] ?? "auto" } ?? NSNull()]
+                    "mode": mode.map { $0 == "ai" ? "confirm" : $0 } ?? NSNull(), "aiReview": mode == "ai"]
         case "session.create":
             if let createFailure { throw Refusal(code: "failed", message: createFailure) }
             let new = "s\(sessions.count + 1)"
@@ -286,9 +290,11 @@ final class PiRemoteFakeMac {
         case "session.abort", "session.close", "session.model": return [:]
         case "session.mode":
             let mode = request.params["mode"] as? String ?? ""
-            guard mode == "confirm" || request.params["verified"] as? Bool == true else { throw Refusal(code: "invalid") }
+            guard modes != nil, mode == "confirm" ||
+                    ((mode == "auto" || (mode == "ai" && supportsAIReview)) && request.params["verified"] as? Bool == true)
+            else { throw Refusal(code: "invalid") }
             modes?[id] = mode
-            emit(["type": "mode", "mode": mode], in: id)
+            emit(["type": "mode", "mode": mode == "ai" ? "confirm" : mode, "aiReview": mode == "ai"], in: id)
             return [:]
         case "models.list": return ["models": models, "current": ["provider": "anthropic", "id": "claude-opus-5-6"]]
         case "approval.answer":

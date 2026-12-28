@@ -18,6 +18,8 @@ class MacControllerTest {
         var failConnect = false
         val calls = mutableListOf<String>()
         var failOnPrompt = false
+        var aiReview = false
+        val modes = mutableListOf<JSONObject>()
 
         override suspend fun hosts() = devices
         override suspend fun pair(link: RemoteLink, confirm: (String) -> Unit) {
@@ -40,8 +42,25 @@ class MacControllerTest {
         override suspend fun send(message: JSONObject) {
             val method = message.getString("method")
             calls.add(method)
+            if (method == "session.create" || method == "session.prompt") {
+                assertEquals(method, true, message.getJSONObject("params").opt("aiReview"))
+            }
             val result = when (method) {
-                "hello" -> JSONObject("""{"protocol":1,"folders":[]}""")
+                "hello" -> JSONObject("""{"protocol":1,"folders":[{"path":"project"}]}""").apply {
+                    if (aiReview) put("aiReview", true)
+                }
+                "session.create" -> JSONObject("""{"session":"s"}""")
+                "session.mode" -> {
+                    val params = message.getJSONObject("params")
+                    modes.add(params)
+                    val requested = params.getString("mode")
+                    val event = JSONObject().put("type", "mode")
+                        .put("mode", if (requested == "ai") "confirm" else requested)
+                        .put("aiReview", requested == "ai")
+                    inbox.send(JSONObject().put("session", "s").put("epoch", "e")
+                        .put("seq", 1 + modes.size).put("event", event))
+                    JSONObject()
+                }
                 "sessions.list" -> JSONObject("""{"sessions":[{"id":"s"}]}""")
                 "session.open" -> {
                     val first = calls.count { it == method } == 1
@@ -54,7 +73,7 @@ class MacControllerTest {
                           "approvals":[{"id":"a","tool":"edit","folder":"project","detail":"README",
                             "complete":true,"can_allow_session":true,"expires_at":4102444800000}]
                         }
-                    """)
+                    """).apply { if (aiReview) put("aiReview", true) }
                 }
                 "session.prompt" -> {
                     if (failOnPrompt) return close()
@@ -162,6 +181,65 @@ class MacControllerTest {
         runCurrent()
         assertTrue(current.approvals.isEmpty())
         assertEquals(1, host.calls.count { it == "approval.answer" })
+        mac.close()
+    }
+
+    @Test fun aiReviewStartsOnTheFirstTurnAndRequiresVerificationWhenReselected() = runTest {
+        val host = Host().apply { aiReview = true }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        assertTrue(mac.supportsAiReview)
+        mac.create("project", "作業")
+        runCurrent()
+        val session = mac.session!!
+        assertEquals(MacMode.AiReview, session.mode)
+        assertEquals(listOf("hello", "sessions.list", "session.create", "session.open"), host.calls)
+        mac.drafts["s"] = "続き"
+        mac.prompt()
+        runCurrent()
+        assertEquals("session.prompt", host.calls.last())
+        val approval = session.approvals.single()
+        assertFalse(session.canAllowSession(approval))
+        mac.mode(session, MacMode.Confirm, verified = false)
+        runCurrent()
+        assertEquals(MacMode.Confirm, session.mode)
+        assertTrue(session.canAllowSession(approval))
+        for (mode in listOf(MacMode.AiReview, MacMode.Auto)) {
+            mac.mode(session, mode, verified = false)
+            runCurrent()
+            assertNotEquals(mode, session.mode)
+            mac.mode(session, mode, verified = true)
+            runCurrent()
+            assertEquals(mode, session.mode)
+            mac.answer(session, approval, Decision.Session, seen = true, verified = true)
+            runCurrent()
+            assertFalse("approval.answer" in host.calls)
+        }
+        assertEquals(listOf("confirm", "ai", "auto"), host.modes.map { it.getString("mode") })
+        assertEquals(listOf(false, true, true), host.modes.map { it.getBoolean("verified") })
+        mac.close()
+        assertFalse(mac.supportsAiReview)
+    }
+
+    @Test fun legacyMacSupportsExistingSessionsButCannotStartAnUncheckedTurn() = runTest {
+        val host = Host()
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        assertFalse(mac.supportsAiReview)
+        mac.create("project", "作業")
+        runCurrent()
+        assertFalse("session.create" in host.calls)
+        assertTrue(mac.problem.orEmpty().contains("更新"))
+        mac.open("s")
+        runCurrent()
+        val session = mac.session!!
+        assertEquals(MacMode.Confirm, session.mode)
+        mac.mode(session, MacMode.AiReview, verified = true)
+        runCurrent()
+        assertTrue(host.modes.isEmpty())
+        assertTrue(session.canAllowSession(session.approvals.single()))
         mac.close()
     }
 
