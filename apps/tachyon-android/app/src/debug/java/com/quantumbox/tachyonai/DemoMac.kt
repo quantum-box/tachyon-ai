@@ -1,0 +1,179 @@
+package com.quantumbox.tachyonai
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal fun demoMacs(): Macs? = DemoMac()
+
+private fun obj(vararg pairs: Pair<String, Any>) = JSONObject().apply {
+    pairs.forEach { (name, value) -> put(name, value) }
+}
+
+private const val PROJECT = "/Users/demo/git/tachyon-ai"
+private const val PI = "/Users/demo/git/pi-rs"
+private const val PATCH = "--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n # Tachyon AI\n+Run ./gradlew installDebug to install the app."
+
+private class DemoSession(val id: String, val folder: String, val title: String) {
+    var seq = 0L
+    var state = "idle"
+    var mode = "confirm"
+    var model = "gpt-6"
+    var change = ""
+    var approval: JSONObject? = null
+    var job: Job? = null
+    val items = mutableListOf<JSONObject>()
+    fun add(kind: String, text: String): JSONObject {
+        val row = obj("id" to items.size.toString(), "kind" to kind, "text" to text)
+        items.add(row)
+        return row
+    }
+
+    fun summary() = obj(
+        "id" to id, "title" to title, "state" to state, "folder" to folder,
+        "folder_name" to folder.substringAfterLast('/'), "updated_at" to System.currentTimeMillis(),
+        "in_terminal" to false,
+    )
+}
+
+private class DemoMac : Macs {
+    private var demo = MacHost("demo", "MacBook Pro（デモ）", true)
+    private val models = listOf(
+        obj("provider" to "openai", "id" to "gpt-6", "name" to "GPT-6"),
+        obj("provider" to "anthropic", "id" to "claude-sonnet-5", "name" to "Claude Sonnet 5"),
+    )
+    private val sessions = mutableListOf(
+        DemoSession("1", PROJECT, "README に起動手順を追加").apply {
+            add("user", "README に Android の起動手順を追加してください。")
+            add("assistant", "変更案を作りました。差分をご確認ください。")
+            state = "waiting"
+            approval = obj(
+                "id" to "edit", "tool" to "edit", "folder" to PROJECT,
+                "detail" to "README.md にインストール手順を追加", "diff" to PATCH,
+                "complete" to true, "can_allow_session" to true,
+                "expires_at" to System.currentTimeMillis() + 600_000L,
+            )
+        },
+        DemoSession("2", PI, "テストの結果を確認").apply {
+            add("user", "テストの結果を教えてください。")
+            add("tool", "").put("title", "cargo test --offline").put("status", "done")
+                .put("output", "test result: ok. 12 passed; 0 failed")
+            add("assistant", "デモのテストはすべて成功しました。")
+        }
+    )
+
+    override suspend fun hosts() = listOf(demo)
+    override suspend fun pair(link: RemoteLink, confirm: (String) -> Unit) {
+        throw ApiError("デモでは実際の Mac を登録できません。")
+    }
+
+    override suspend fun remove(host: String) {
+        demo = demo.copy(paired = false)
+    }
+
+    override suspend fun connect(host: String): MacPeer {
+        check(demo.paired && demo.id == host)
+        return Peer(CoroutineScope(currentCoroutineContext()))
+    }
+
+    private inner class Peer(private val scope: CoroutineScope) : MacPeer {
+        private val inbox = Channel<JSONObject>(Channel.UNLIMITED)
+        override suspend fun receive() = inbox.receive()
+        override fun close() {
+            sessions.forEach {
+                it.job?.cancel()
+                if (it.state == "running") it.state = "idle"
+            }
+            inbox.cancel()
+        }
+
+        private fun update(event: JSONObject) {
+            inbox.trySend(obj("event" to event))
+        }
+
+        private fun DemoSession.event(data: JSONObject) {
+            inbox.trySend(obj("session" to id, "epoch" to "demo", "seq" to ++seq, "event" to data))
+        }
+
+        private fun DemoSession.status(value: String) {
+            state = value
+            event(obj("type" to "state", "state" to value))
+            update(obj("type" to "sessions"))
+        }
+
+        private fun DemoSession.line(kind: String, text: String) {
+            event(obj("type" to "item", "item" to add(kind, text)))
+        }
+
+        private fun DemoSession.prompt(text: String) {
+            job?.cancel()
+            line("user", text)
+            status("running")
+            job = scope.launch {
+                delay(3_000)
+                line("assistant", "デモの依頼を受け取りました。実際の Mac では何も実行していません。")
+                status("idle")
+            }
+        }
+
+        override suspend fun send(message: JSONObject) {
+            val method = message.getString("method")
+            val params = message.getJSONObject("params")
+            val result = JSONObject()
+            when (method) {
+                "hello" -> {
+                    result.put("protocol", 1).put("folders", JSONArray(listOf(PROJECT, PI).map {
+                        obj("path" to it, "name" to it.substringAfterLast('/'))
+                    }))
+                    update(obj("type" to "power", "power" to obj("percent" to 78, "plugged" to false)))
+                }
+                "sessions.list" -> result.put("sessions", JSONArray(sessions.map { it.summary() }))
+                "session.create" -> {
+                    val text = params.getString("text")
+                    val session = DemoSession((sessions.size + 1).toString(), params.getString("folder"), text.take(32))
+                    sessions.add(0, session)
+                    session.prompt(text)
+                    result.put("session", session.id)
+                }
+                else -> with(sessions.first { it.id == params.getString("session") }) {
+                    when (method) {
+                        "session.open" -> result.put("session", summary()).put("reset", true)
+                            .put("epoch", "demo").put("seq", seq).put("mode", mode)
+                            .put("model", models.first { it.getString("id") == model })
+                            .put("approvals", JSONArray(listOfNotNull(approval))).put("items", JSONArray(items))
+                        "models.list" -> result.put("models", JSONArray(models))
+                        "session.model" -> {
+                            model = params.getString("id")
+                            event(obj("type" to "model", "id" to model))
+                        }
+                        "session.mode" -> {
+                            mode = params.getString("mode")
+                            event(obj("type" to "mode", "mode" to mode))
+                        }
+                        "session.prompt" -> prompt(params.getString("text"))
+                        "session.diff" -> result.put("diff", change).put("truncated", false)
+                        "session.abort", "approval.answer" -> {
+                            job?.cancel()
+                            val pending = approval
+                            if (pending != null) {
+                                approval = null
+                                event(obj("type" to "approval_done", "id" to pending.getString("id")))
+                                if (params.optString("decision", "deny") == "deny") {
+                                    line("assistant", "変更を見送りました。")
+                                } else {
+                                    change = PATCH
+                                    line("assistant", "デモの README を更新しました。")
+                                }
+                            } else line("notice", "作業を停止しました。")
+                            status("idle")
+                        }
+                        "session.close" -> Unit
+                        else -> error("Unknown demo method")
+                    }
+                }
+            }
+            inbox.send(obj("id" to message.getString("id"), "result" to result))
+        }
+    }
+}

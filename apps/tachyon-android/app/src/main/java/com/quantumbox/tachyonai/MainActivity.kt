@@ -6,7 +6,7 @@ import android.os.Bundle
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -15,7 +15,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val account by viewModels<Account>()
 
     override fun onCreate(savedInstanceState: Bundle?) {

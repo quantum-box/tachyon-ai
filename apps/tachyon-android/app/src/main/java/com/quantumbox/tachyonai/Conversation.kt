@@ -13,6 +13,8 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -26,9 +28,34 @@ import kotlinx.coroutines.launch
 
 private val colors @Composable get() = MaterialTheme.colorScheme
 
+private enum class Destination { Chat, Bot, Mac }
+
 @Composable
 fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
+    var destination by rememberSaveable { mutableStateOf(Destination.Chat) }
+    val back = { destination = Destination.Chat }
+    when (destination) {
+        Destination.Bot -> return BotScreen(chat, back)
+        Destination.Mac -> return MacScreen(chat, back)
+        Destination.Chat -> Unit
+    }
     val drawer = rememberDrawerState(DrawerValue.Closed)
+    var remote by remember { mutableStateOf(chat.isDemo) }
+    LaunchedEffect(drawer.isOpen) {
+        if (drawer.isOpen && !chat.isDemo) {
+            remote = try {
+                val data = requireNotNull(chat.tenantApi).request("v1/ai/remote-hosts")
+                data.opt("enabled") == true || data.objects("hosts").any { it.objects("clients").isNotEmpty() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: AuthExpired) {
+                chat.expire()
+                false
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val input = remember { FocusRequester() }
@@ -37,7 +64,7 @@ fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
         drawerState = drawer, gesturesEnabled = !streaming,
         drawerContent = {
             ModalDrawerSheet(drawerState = drawer) {
-                History(chat, select, logout) { scope.launch { drawer.close() } }
+                History(chat, select, logout, remote, { destination = it }) { scope.launch { drawer.close() } }
             }
         }
     ) {
@@ -84,7 +111,8 @@ fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
 }
 
 @Composable
-private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit, close: () -> Unit) {
+private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit,
+                    remote: Boolean, navigate: (Destination) -> Unit, close: () -> Unit) {
     var search by remember { mutableStateOf("") }
     var tenants by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 16.dp)) {
@@ -92,6 +120,16 @@ private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit, cl
             Brand(36.dp)
             Text("チャット履歴", Modifier.weight(1f).padding(start = 12.dp), fontWeight = FontWeight.Bold)
             IconButton(onClick = chat::refreshSessions) { Icon(Icons.Default.Refresh, "履歴を更新") }
+        }
+        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledTonalButton(onClick = { navigate(Destination.Bot) }, modifier = Modifier.weight(1f)) {
+                Text("Bot")
+            }
+            if (remote) {
+                FilledTonalButton(onClick = { navigate(Destination.Mac) }, modifier = Modifier.weight(1f)) {
+                    Text("Mac")
+                }
+            }
         }
         OutlinedTextField(value = search, onValueChange = { search = it }, singleLine = true,
             leadingIcon = { Icon(Icons.Default.Search, null) }, placeholder = { Text("チャットを検索") },
@@ -260,6 +298,12 @@ private fun Composer(chat: Chat, input: FocusRequester) {
                         }
                     }
                     if (model?.supportsEffort == true) Effort(chat, streaming)
+                    key(chat.session?.id) {
+                        VoiceButton(chat, !streaming) { text ->
+                            chat.draft = if (chat.draft.isBlank()) text else chat.draft + "\n" + text
+                            input.requestFocus()
+                        }
+                    }
                     FilledIconButton(
                         onClick = {
                             if (streaming) chat.stop() else {

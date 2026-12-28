@@ -1,0 +1,397 @@
+package com.quantumbox.tachyonai
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.*
+import org.json.JSONObject
+
+internal enum class BotPanel(val title: String) {
+    Main("Bot"), Create("Bot を作る"), Edit("Bot を編集"), Schedule("予定と自動実行"),
+    Memory("記憶"), Friends("Bot の友達"), Connections("外部接続と Marketplace"), Mac("Mac に実装を依頼")
+}
+
+internal class BotWork(private val scope: CoroutineScope, private val expired: () -> Unit) {
+    var busy by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+
+    fun run(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: AuthExpired) {
+                expired()
+            } catch (e: ApiError) {
+                error = e.message
+            } catch (_: Exception) {
+                error = "Bot の情報を取得できません。通信環境を確認してください。"
+            } finally {
+                busy = false
+            }
+        }
+    }
+}
+
+@Composable
+fun BotScreen(chat: Chat, back: () -> Unit) {
+    val library = chat.bots
+    val bot = library.selected
+    var panel by remember { mutableStateOf(BotPanel.Main) }
+    var menu by remember { mutableStateOf(false) }
+    fun goBack() {
+        when {
+            panel != BotPanel.Main -> panel = BotPanel.Main
+            bot != null -> library.selected = null
+            else -> back()
+        }
+    }
+    BackHandler { goBack() }
+    key(panel, bot?.id) {
+        val scope = rememberCoroutineScope()
+        val work = remember { BotWork(scope, chat::expire) }
+        Column(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+                .safeDrawingPadding().imePadding().padding(horizontal = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = ::goBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
+                Column(Modifier.weight(1f)) {
+                    Text(when {
+                        panel == BotPanel.Main && bot != null -> bot.name
+                        panel == BotPanel.Edit && bot?.editable == false -> "Bot の情報"
+                        else -> panel.title
+                    },
+                        fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (chat.isDemo) "オフラインデモ" else chat.login.selected.name,
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (panel == BotPanel.Main && bot == null) {
+                    IconButton(enabled = !work.busy, onClick = { work.run { library.list() } }) {
+                        Icon(Icons.Default.Refresh, "Bot を更新")
+                    }
+                    IconButton(onClick = { panel = BotPanel.Create }) { Icon(Icons.Default.Add, "Bot を作る") }
+                } else if (panel == BotPanel.Main && bot != null) {
+                    Box {
+                        IconButton(onClick = { menu = true }, enabled = !work.busy) {
+                            Icon(Icons.Default.MoreVert, "Bot の設定")
+                        }
+                        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                            val choices = buildList {
+                                add(BotPanel.Edit)
+                                if (!chat.isDemo) {
+                                    add(BotPanel.Schedule)
+                                    add(BotPanel.Memory)
+                                    if (bot.privateOwner) {
+                                        add(BotPanel.Friends)
+                                        add(BotPanel.Mac)
+                                    }
+                                    add(BotPanel.Connections)
+                                }
+                            }
+                            choices.forEach { choice ->
+                                DropdownMenuItem(text = { Text(if (choice == BotPanel.Edit && !bot.editable) "Bot の情報" else choice.title) }, onClick = { menu = false; panel = choice })
+                            }
+                        }
+                    }
+                }
+            }
+            if (work.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            work.error?.let { message ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                    IconButton(onClick = { work.error = null }) { Icon(Icons.Default.Close, "閉じる") }
+                }
+            }
+            when {
+                panel == BotPanel.Create || panel == BotPanel.Edit -> BotEditor(chat, bot, work) { panel = BotPanel.Main }
+                bot == null -> BotList(chat, work) { panel = BotPanel.Create }
+                panel == BotPanel.Main -> BotConversation(chat, bot, work)
+                else -> BotSettings(chat, bot, panel, work)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotList(chat: Chat, work: BotWork, create: () -> Unit) {
+    val library = chat.bots
+    LaunchedEffect(Unit) { work.run { library.list() } }
+    LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("あなただけの相談相手を作れます。Bot を共有しても、会話と記憶は利用者ごとに分かれます。",
+                Modifier.padding(vertical = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(library.bots, key = { it.id }) { bot ->
+            Surface(onClick = { library.selected = bot }, shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(bot.name, fontWeight = FontWeight.Bold)
+                    if (bot.description.isNotEmpty()) Text(bot.description, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    val label = if (bot.shared) "会社に公開" else "非公開"
+                    Text(if (bot.id in library.unread) "$label  •  未読あり" else label,
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        item { Button(onClick = create, modifier = Modifier.fillMaxWidth()) { Text("新しい Bot を作る") } }
+    }
+}
+
+@Composable
+private fun BotEditor(chat: Chat, bot: Bot?, work: BotWork, done: () -> Unit) {
+    var draft by remember {
+        mutableStateOf(bot ?: Bot("", "", "", "仕事の相談相手として、短く具体的に答えてください。", "", false, true))
+    }
+    if (!draft.editable) {
+        SelectionContainer {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(draft.name, fontWeight = FontWeight.Bold)
+                Text(draft.description)
+                Text("モデル　" + draft.model.ifBlank { "既定" })
+                Text("指示", fontWeight = FontWeight.Bold)
+                Text(draft.instructions)
+            }
+        }
+        return
+    }
+    fun save() {
+        val value = draft
+        work.run { chat.bots.save(value); done() }
+    }
+    var sharing by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var models by remember { mutableStateOf(false) }
+    Column(Modifier.widthIn(max = 680.dp).verticalScroll(rememberScrollState()).padding(bottom = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(draft.name, { draft = draft.copy(name = it) }, Modifier.fillMaxWidth(),
+            singleLine = true, label = { Text("名前") })
+        OutlinedTextField(draft.description, { draft = draft.copy(description = it) }, Modifier.fillMaxWidth(),
+            label = { Text("説明") }, maxLines = 4)
+        OutlinedTextField(draft.instructions, { draft = draft.copy(instructions = it) }, Modifier.fillMaxWidth(),
+            label = { Text("指示") }, minLines = 4, maxLines = 8)
+        Box {
+            val label = chat.models.find { it.id == draft.model }?.name ?: draft.model.ifEmpty { "既定" }
+            OutlinedButton(onClick = { models = true }) { Text("モデル　$label"); Icon(Icons.Default.ArrowDropDown, null) }
+            DropdownMenu(models, { models = false }, modifier = Modifier.heightIn(max = 320.dp)) {
+                (listOf(Model("", "既定")) + chat.models).forEach { model ->
+                    DropdownMenuItem(text = { Text(model.name) }, onClick = { draft = draft.copy(model = model.id); models = false })
+                }
+            }
+        }
+        if (!chat.isDemo) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("会社に公開", Modifier.weight(1f))
+                Switch(draft.shared, { draft = draft.copy(shared = it) })
+            }
+            if (draft.shared) Text("同じ会社の全員が名前と指示を読めます。指示に秘密情報を書かないでください。")
+        }
+        if (sharing) AlertDialog(onDismissRequest = { sharing = false },
+            title = { Text("会社全員に名前と指示を共有しますか？") },
+            text = { Text("友達登録、自動回答の許可、Mac の登録と待機中の依頼は解除され、非公開に戻しても復活しません。") },
+            confirmButton = { TextButton(onClick = { sharing = false; save() }) { Text("共有して保存") } },
+            dismissButton = { TextButton(onClick = { sharing = false }) { Text("キャンセル") } })
+        Button(onClick = { if (draft.shared && bot?.shared != true) sharing = true else save() },
+            enabled = !work.busy && draft.name.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+            Text(if (draft.shared) "会社に公開して保存" else "保存")
+        }
+        if (bot != null) {
+            TextButton(onClick = { deleting = true }, enabled = !work.busy) {
+                Text("Bot を削除", color = MaterialTheme.colorScheme.error)
+            }
+            if (deleting) AlertDialog(onDismissRequest = { deleting = false },
+                title = { Text("「${bot.name}」を削除しますか？") },
+                text = { Text("全員が使えなくなり、自動実行も停止します。友達や Mac の登録、待機中の依頼は解除されます。元に戻せません。") },
+                confirmButton = { TextButton(onClick = { deleting = false; work.run { chat.bots.delete(bot); done() } }) { Text("削除する") } },
+                dismissButton = { TextButton(onClick = { deleting = false }) { Text("キャンセル") } })
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.BotConversation(chat: Chat, bot: Bot, work: BotWork) {
+    val library = chat.bots
+    val focus = LocalFocusManager.current
+    val list = rememberLazyListState()
+    var page by remember { mutableStateOf<BotPage?>(null) }
+    var before by remember { mutableStateOf<String?>(null) }
+    var earlier by remember { mutableStateOf(emptyList<BotRow>()) }
+    var failed by remember { mutableStateOf(false) }
+    var sending by remember { mutableStateOf(false) }
+    var draft by library.draftFor(bot.id)
+    val canWrite = !work.busy && !failed && page?.answering == false
+    val rows = earlier + page?.log?.rows.orEmpty()
+
+    suspend fun reload() {
+        failed = true
+        val current = page
+        val loaded = library.history(bot, from = current?.start)
+        if (current?.start == null) before = loaded.start.takeIf { loaded.hasEarlier }
+        page = loaded
+        failed = false
+    }
+
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            do {
+                if (!work.busy && !failed) work.run { reload() }
+                delay(60_000)
+            } while (isActive)
+        }
+    }
+
+    if (page?.answering == true) LaunchedEffect(owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive) {
+                delay(3000)
+                if (!work.busy && !failed) work.run { reload() }
+            }
+        }
+    }
+
+    fun send() {
+        if (!canWrite || draft.isBlank()) return
+        val log = page?.log ?: return
+        val text = draft
+        val count = log.rows.size
+        focus.clearFocus()
+        work.run {
+            sending = true
+            draft = ""
+            failed = true
+            try {
+                var problem: Exception? = null
+                try {
+                    library.send(bot, text, log)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: AuthExpired) {
+                    throw e
+                } catch (e: Exception) {
+                    problem = e
+                }
+                try {
+                    reload()
+                } catch (error: Exception) {
+                    if (error !is CancellationException && problem != null && draft.isEmpty()) draft = text
+                    throw error
+                }
+                if (problem != null && page?.log?.rows?.drop(count)?.none { it.user && it.raw == text.trim() } == true) {
+                    if (draft.isEmpty()) draft = text
+                    throw problem
+                }
+            } finally {
+                sending = false
+            }
+        }
+    }
+
+    val newest = rows.lastOrNull { it.notice?.read == false }?.notice
+    val atBottom by remember { derivedStateOf { !list.canScrollBackward } }
+    val resumed by owner.lifecycle.currentStateAsState()
+    LaunchedEffect(newest?.id, atBottom, resumed, page) {
+        if (newest == null || !atBottom || resumed != Lifecycle.State.RESUMED || sending || failed) return@LaunchedEffect
+        try {
+            library.markRead(bot, newest)
+            if (rows.lastOrNull { it.notice?.read == false }?.notice?.id == newest.id) {
+                fun read(row: BotRow) = row.copy(notice = row.notice?.copy(read = true))
+                earlier = earlier.map(::read)
+                page?.log?.rows?.let { log -> log.indices.forEach { i -> log[i] = read(log[i]) } }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: AuthExpired) {
+            chat.expire()
+        } catch (_: Exception) {
+            // Keep unread notices until the next foreground refresh.
+        }
+    }
+
+    if (failed && !work.busy) {
+        TextButton(onClick = { work.run { reload() } }) { Text("会話を読み直す") }
+    }
+    LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxWidth().weight(1f), state = list, reverseLayout = true,
+        verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
+        if (sending || page?.answering == true) item { Text("返答中…", color = MaterialTheme.colorScheme.primary) }
+        itemsIndexed(rows.asReversed()) { index, row ->
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = if (row.user) Alignment.End else Alignment.Start) {
+                if (!row.user) Text(if (row.notice == null) bot.name else "お知らせ", fontWeight = FontWeight.SemiBold)
+                Surface(shape = RoundedCornerShape(16.dp), color = if (row.user) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surface) {
+                    SelectionContainer { Text(row.text, Modifier.padding(14.dp),
+                        color = if (row.failed) MaterialTheme.colorScheme.error else LocalContentColor.current) }
+                }
+                if (index == 0 && canWrite && draft.isBlank()) row.options.forEach { choice ->
+                    OutlinedButton(onClick = { draft = choice }) { Text(choice) }
+                }
+                row.notice?.let { notice ->
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        if (!notice.read) Text("未読", color = MaterialTheme.colorScheme.primary)
+                        if (notice.rateable) listOf("good" to "役に立った", "bad" to "不要").forEach { (value, label) ->
+                            TextButton(enabled = !work.busy, onClick = {
+                                work.run {
+                                    val rating = if (notice.rating == value) JSONObject.NULL else value
+                                    library.call(bot, "notices", notice.id, "rating", body = JSONObject().put("rating", rating), method = "PUT")
+                                    earlier = earlier.map { line ->
+                                        if (line.notice?.id == notice.id) line.copy(notice = notice.copy(rating = rating as? String)) else line
+                                    }
+                                    reload()
+                                }
+                            }) { Text(if (notice.rating == value) "✓ $label" else label) }
+                        }
+                    }
+                }
+            }
+        }
+        if (before != null) item {
+            TextButton(enabled = !work.busy, onClick = {
+                val cursor = before
+                work.run {
+                    val previous = library.history(bot, before = cursor)
+                    before = previous.start.takeIf { previous.hasEarlier && it != cursor }
+                    earlier = previous.log.rows + earlier
+                }
+            }) { Text("以前の会話を読む") }
+        }
+        if (page != null && rows.isEmpty()) item { Text(bot.description.ifEmpty { "話しかけてみましょう。" }) }
+    }
+    val tooLong = draft.toByteArray().size > 65536
+    if (tooLong) Text("メッセージを短くしてください。", color = MaterialTheme.colorScheme.error)
+    Row(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), maxLines = 5, shape = RoundedCornerShape(22.dp),
+            placeholder = { Text("メッセージを入力") })
+        VoiceButton(chat, true) { text -> draft = listOf(draft, text).filter(String::isNotBlank).joinToString("\n") }
+        FilledIconButton(onClick = ::send, enabled = canWrite && draft.isNotBlank() && !tooLong) {
+            Icon(Icons.AutoMirrored.Filled.Send, "Bot に送信")
+        }
+    }
+}

@@ -1,0 +1,34 @@
+package com.quantumbox.tachyonai
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import org.junit.Rule
+import org.junit.Test
+
+class MacScreenTest {
+    @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    @Test fun demoMacReviewAndFollowUp() {
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("オフラインデモを試す").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("オフラインデモを試す").performClick()
+        ui.onNodeWithContentDescription("チャット履歴").performClick()
+        ui.onNodeWithText("Mac").performClick()
+        ui.onNodeWithText("接続").performClick()
+        ui.onNodeWithText("電池 78%", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("README に起動手順を追加").performClick()
+        ui.onNodeWithText("操作を確認する", substring = true).performClick()
+        ui.onNodeWithText("Run ./gradlew", substring = true).performScrollTo()
+        ui.onNodeWithText("今回だけ許可").assertIsEnabled().performClick()
+        ui.onNodeWithText("デモの README を更新しました。").assertIsDisplayed()
+        ui.onNodeWithText("差分").performClick()
+        ui.onNodeWithText("Run ./gradlew", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("閉じる").performClick()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("新規作成").performClick()
+        ui.onNodeWithText("pi-rs").performClick()
+        ui.onNodeWithText("Mac に依頼する内容").performTextInput("デモを確認")
+        ui.onNodeWithText("作業を開始").performClick()
+        ui.onNodeWithContentDescription("作業を停止").performClick()
+        ui.onNodeWithText("待機中").assertIsDisplayed()
+    }
+}

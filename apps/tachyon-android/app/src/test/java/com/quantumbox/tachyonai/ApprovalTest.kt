@@ -1,0 +1,33 @@
+package com.quantumbox.tachyonai
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class ApprovalTest {
+    private fun row() = JSONObject("""{"id":"a","tool":"edit","folder":"p","detail":"x","expires_at":100,"complete":true}""")
+
+    @Test fun everyRuleCombination() {
+        val rows = requireNotNull(javaClass.getResourceAsStream("/approval.csv")).bufferedReader()
+            .use { it.readLines().drop(1) }
+        assertEquals(128, rows.distinct().size)
+        rows.forEach { line ->
+            val values = line.split(",").map { it == "1" }
+            val decision = if (values[0]) Decision.Session else Decision.Deny
+            val approval = Approval(row().put("complete", values[2]).put("can_allow_session", values[5]))
+            val now = if (values[4]) 99L else 100L
+            assertEquals(line, values[7], approval.allows(decision, values[1], values[3], values[6], now))
+            if (values[0] && values[5]) {
+                assertEquals(line, values[7], Approval(row().put("complete", values[2]))
+                    .allows(Decision.Once, values[1], values[3], values[6], now))
+            }
+        }
+    }
+
+    @Test fun incompleteRequestsCannotBeApproved() {
+        for (invalid in listOf(row().put("diff", 7), row().put("complete", "true"), row().put("detail", JSONObject.NULL))) {
+            assertFalse(Approval(invalid).allows(Decision.Once, true, true, true, 99))
+        }
+        assertEquals("ls⟨U+202E⟩x", visible("ls\u202ex"))
+    }
+}

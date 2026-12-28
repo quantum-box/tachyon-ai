@@ -15,9 +15,9 @@ internal interface AuthVault {
     fun write(value: String?)
 }
 
-internal class KeystoreVault(context: Context) : AuthVault {
-    private val preferences = context.getSharedPreferences("auth", Context.MODE_PRIVATE)
-    private val alias = "com.quantumbox.tachyonai.auth"
+internal class KeystoreVault(context: Context, private val name: String = "auth") : AuthVault {
+    private val preferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
+    private val alias = "com.quantumbox.tachyonai.$name"
 
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
