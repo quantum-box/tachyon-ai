@@ -15,6 +15,10 @@ import androidx.biometric.BiometricManager.Authenticators.*
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -146,18 +150,20 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
     val opened = mac.session
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()
         .wrapContentWidth().widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
-        Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = exit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
-            Column(Modifier.weight(1f)) {
-                Text(visible(opened?.title ?: mac.active?.name ?: "Mac"), fontWeight = FontWeight.Bold, fontSize = 18.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val detail = listOfNotNull(if (chat.isDemo) "オフラインデモ" else null, mac.power)
-                if (detail.isNotEmpty()) Text(detail.joinToString("  ·  "), style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (opened == null) {
+            Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = exit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
+                Column(Modifier.weight(1f)) {
+                    Text(visible(mac.active?.name ?: "Mac"), fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val detail = listOfNotNull(if (chat.isDemo) "オフラインデモ" else null, mac.power?.description)
+                    if (detail.isNotEmpty()) Text(detail.joinToString("  ·  "), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (access.open && (mac.active == null || mac.online || mac.problem != null)) IconButton(onClick = {
+                    if (mac.online) mac.refreshSessions() else mac.active?.let(mac::connect) ?: mac.refresh()
+                }, enabled = !mac.busy) { Icon(Icons.Default.Refresh, "Mac を更新") }
             }
-            if (access.open && opened == null && (mac.active == null || mac.online || mac.problem != null)) IconButton(onClick = {
-                if (mac.online) mac.refreshSessions() else mac.active?.let(mac::connect) ?: mac.refresh()
-            }, enabled = !mac.busy) { Icon(Icons.Default.Refresh, "Mac を更新") }
         }
         if (mac.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         (access.problem ?: mac.problem)?.let {
@@ -180,7 +186,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             !mac.online -> if (mac.problem == null) Text("Mac に接続中…")
                 else Button(onClick = { mac.active?.let(mac::connect) }) { Text("再接続") }
             opened == null -> Sessions(mac)
-            else -> key(opened) { MacChat(chat, mac, opened, access) }
+            else -> key(opened) { MacChat(chat, mac, opened, access, exit) }
         }
     }
 }
@@ -343,7 +349,7 @@ private fun stateLabel(state: String) = when (state) {
 private val attention @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFFCA75) else Color(0xFF915000)
 
 @Composable
-private fun SessionState(state: String) {
+internal fun SessionState(state: String) {
     val color = when (state) {
         "waiting" -> attention
         "running" -> MaterialTheme.colorScheme.primary
@@ -357,29 +363,24 @@ private fun SessionState(state: String) {
 }
 
 @Composable
-private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSession, access: MacAccess) {
+private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSession, access: MacAccess, back: () -> Unit) {
     val draft = mac.drafts[session.id].orEmpty()
     var reviewing by remember { mutableStateOf<Approval?>(null) }
     var switching by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-        SessionState(session.state)
-        TextButton(onClick = mac::listModels, enabled = !mac.busy) { Text(session.model ?: "モデル", Modifier.widthIn(max = 112.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        TextButton(onClick = mac::showDiff, enabled = !mac.busy) { Text("差分") }
-        if (session.mode in listOf("auto", "confirm")) {
-            TextButton(onClick = {
-                if (session.mode == "auto") mac.mode(session, false, false) else switching = true
-            }, enabled = !mac.busy) { Text(if (session.mode == "auto") "自動 → 確認する" else "確認中 → 自動") }
-        }
-    }
-    if (session.mode == "auto") Text("コマンドと変更を確認なしで実行します。",
-        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+    val focus = LocalFocusManager.current
+    MacChatHeader(mac, session, back)
     val list = rememberLazyListState()
     val atEnd = !list.canScrollForward
     LaunchedEffect(session.items.size, session.items.lastOrNull()?.text?.length) {
         if (session.items.isNotEmpty() && atEnd) list.scrollToItem(session.items.lastIndex)
     }
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(vertical = 12.dp)) {
+    LazyColumn(Modifier.weight(1f).fillMaxWidth().pointerInput(focus) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            focus.clearFocus()
+        }
+    }, state = list, verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(vertical = 22.dp)) {
         items(session.items) { item ->
             when (item.kind) {
                 "tool" -> {
@@ -400,30 +401,39 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
     session.approvals.firstOrNull()?.let { approval ->
         Surface(onClick = { reviewing = approval }, enabled = !mac.busy,
             modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
-            color = attention.copy(.09f), contentColor = attention, border = BorderStroke(1.dp, attention.copy(.4f))) {
+            color = if (isSystemInDarkTheme()) Color(0xFF2C241C) else Color(0xFFFFF8EB),
+            contentColor = attention, border = BorderStroke(1.dp, attention.copy(.26f))) {
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(Icons.Default.Warning, null, Modifier.size(22.dp))
+                Emblem(R.drawable.ic_shield, attention, 36.dp)
                 Column(Modifier.weight(1f)) {
                     Text("操作を確認する（${session.approvals.size} 件）", fontWeight = FontWeight.Bold)
-                    approval.tool?.let {
+                    (approval.detail?.takeIf { it.isNotBlank() } ?: approval.tool)?.let {
                         Text(visible(it), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall)
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Glyph(R.drawable.ic_next, size = 16.dp)
             }
         }
     }
+    AutoWarning(mac, session)
     val stop = session.state == "running" && draft.isBlank()
     Box(Modifier.padding(vertical = 10.dp)) {
         MessageBar(chat, draft, { mac.drafts[session.id] = it }, "Mac に依頼",
             actionLabel = if (stop) "作業を停止" else "Mac に送信",
             enabled = !mac.busy && (stop || draft.isNotBlank()),
-            action = { if (stop) mac.abort() else mac.prompt() },
+            action = {
+                if (stop) mac.abort() else {
+                    focus.clearFocus()
+                    mac.prompt()
+                }
+            },
             dictate = { text -> mac.drafts[session.id] = listOf(mac.drafts[session.id].orEmpty(), text)
                 .filter(String::isNotBlank).joinToString("\n") },
-            stop = stop, voiceEnabled = !mac.busy)
+            stop = stop, voiceEnabled = !mac.busy, controlsOnFocus = true) {
+            MacInputControls(mac, session) { switching = true }
+        }
     }
     if (switching) AlertDialog(
         onDismissRequest = { switching = false },
@@ -444,9 +454,20 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
         AlertDialog(onDismissRequest = { mac.models = null }, title = { Text("モデルを選択") },
             text = {
                 LazyColumn {
-                    items(models) { model ->
-                        TextButton(onClick = { mac.selectModel(model) }) {
-                            Text(visible(model.optString("name", model.optString("id"))))
+                    items(models) { row ->
+                        val model = MacModel.from(row)
+                        val selected = session.model?.matches(model) == true
+                        val colors = MaterialTheme.colorScheme
+                        Surface(onClick = { mac.selectModel(row) }, shape = RoundedCornerShape(14.dp),
+                            color = if (selected) colors.secondaryContainer else Color.Transparent) {
+                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(visible(model.name), fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                                    if (model.provider.isNotBlank()) Text(visible(model.provider),
+                                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (selected) Icon(Icons.Default.Check, "選択中", tint = colors.primary)
+                            }
                         }
                     }
                 }

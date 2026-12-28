@@ -49,6 +49,17 @@ internal data class MacItem(
     }
 }
 
+internal data class MacModel(val id: String, val provider: String, val name: String) {
+    fun matches(other: MacModel) = id == other.id && provider == other.provider
+
+    companion object {
+        fun from(row: JSONObject): MacModel {
+            val id = row.optString("id")
+            return MacModel(id, row.optString("provider"), (row.opt("name") as? String)?.takeIf { it.isNotBlank() } ?: id)
+        }
+    }
+}
+
 internal class MacSession(val id: String, data: JSONObject) {
     private val details = data.getJSONObject("session")
     private val epoch = data.get("epoch")
@@ -62,7 +73,8 @@ internal class MacSession(val id: String, data: JSONObject) {
     val title = details.optString("title").ifBlank { details.optString("folder_name") }
     var state by mutableStateOf(details.getString("state"))
     var mode by mutableStateOf(data.opt("mode") as? String)
-    var model by mutableStateOf(data.optJSONObject("model")?.optString("id"))
+    var model by mutableStateOf(data.optJSONObject("model")?.let(MacModel::from))
+        private set
     val items = data.objects("items").map(MacItem::read).toMutableStateList()
     val approvals = data.objects("approvals").map(::Approval).toMutableStateList()
 
@@ -86,7 +98,7 @@ internal class MacSession(val id: String, data: JSONObject) {
             }
             "state" -> state = event.getString("state")
             "mode" -> mode = event.getString("mode")
-            "model" -> model = event.getString("id")
+            "model" -> model = MacModel.from(event)
             "approval" -> {
                 val nextApproval = Approval(event.getJSONObject("approval"))
                 approvals.removeAll { it.id == nextApproval.id }

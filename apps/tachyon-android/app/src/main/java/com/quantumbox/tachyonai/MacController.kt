@@ -5,6 +5,10 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.util.UUID
 
+internal data class MacPower(val percent: Int, val plugged: Boolean) {
+    val description get() = "電池 ${percent}%" + if (plugged) "・電源接続中" else ""
+}
+
 internal class MacController(
     private val macs: Macs,
     private val scope: CoroutineScope,
@@ -16,7 +20,7 @@ internal class MacController(
     var digits by mutableStateOf<String?>(null)
     var active by mutableStateOf<MacHost?>(null)
     var online by mutableStateOf(false)
-    var power by mutableStateOf<String?>(null)
+    var power by mutableStateOf<MacPower?>(null)
     var folders by mutableStateOf(emptyList<JSONObject>())
     var sessions by mutableStateOf(emptyList<JSONObject>())
     var session by mutableStateOf<MacSession?>(null)
@@ -155,7 +159,7 @@ internal class MacController(
                                 val event = message.getJSONObject("event")
                                 when (event.getString("type")) {
                                     "power" -> power = event.optJSONObject("power")?.let {
-                                        "電池 ${it.getInt("percent")}%" + if (it.optBoolean("plugged")) "・電源接続中" else ""
+                                        MacPower(it.getInt("percent").coerceIn(0, 100), it.optBoolean("plugged"))
                                     }
                                     "sessions" -> update.trySend(Unit)
                                 }

@@ -145,7 +145,8 @@ private class DemoMac : Macs {
                         "models.list" -> result.put("models", JSONArray(models))
                         "session.model" -> {
                             model = params.getString("id")
-                            event(obj("type" to "model", "id" to model))
+                            val selected = models.first { it.getString("id") == model }
+                            event(JSONObject(selected.toString()).put("type", "model"))
                         }
                         "session.mode" -> {
                             mode = params.getString("mode")
