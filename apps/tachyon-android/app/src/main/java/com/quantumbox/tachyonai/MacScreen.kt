@@ -138,7 +138,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             if (!chat.isDemo) activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
-    LaunchedEffect(Unit) { access.verify { mac.refresh() } }
+    LaunchedEffect(Unit) { access.verify { mac.enter() } }
     val exit = {
         when {
             mac.session != null && !mac.busy -> mac.leave()
@@ -174,17 +174,28 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Emblem(R.drawable.ic_mac, size = 72.dp)
                 Text("Mac に接続", Modifier.padding(vertical = 20.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Button(onClick = { access.verify { mac.refresh() } }) {
+                Button(onClick = { access.verify { mac.enter() } }) {
                     Icon(Icons.Default.Lock, null, Modifier.size(18.dp))
                     Text("本人確認をする", Modifier.padding(start = 8.dp))
                 }
             }
+            mac.active == null && mac.busy && mac.hosts == null && mac.digits == null -> Unit
             mac.active == null -> Registration(mac, access, chat.isDemo) {
                 scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
                     .setPrompt("Mac の QR コードを読み取る").setOrientationLocked(false).setBeepEnabled(false))
             }
-            !mac.online -> if (mac.problem == null) Text("Mac に接続中…")
-                else Button(onClick = { mac.active?.let(mac::connect) }) { Text("再接続") }
+            !mac.online -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Emblem(R.drawable.ic_mac, size = 64.dp)
+                Spacer(Modifier.height(18.dp))
+                if (mac.problem == null) {
+                    Text("Mac に接続中…", style = MaterialTheme.typography.titleMedium)
+                    LinearProgressIndicator(Modifier.width(168.dp).padding(top = 16.dp))
+                } else {
+                    Button(onClick = { mac.active?.let(mac::connect) }) { Text("再接続") }
+                }
+                TextButton(onClick = exit, modifier = Modifier.padding(top = 8.dp)) { Text("Mac 一覧に戻る") }
+            }
             opened == null -> Sessions(mac)
             else -> key(opened) { MacChat(chat, mac, opened, access, exit) }
         }
@@ -417,7 +428,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
             }
         }
     }
-    AutoWarning(mac, session)
+    AutoModeStatus(mac, session)
     val stop = session.state == "running" && draft.isBlank()
     Box(Modifier.padding(vertical = 10.dp)) {
         MessageBar(chat, draft, { mac.drafts[session.id] = it }, "Mac に依頼",

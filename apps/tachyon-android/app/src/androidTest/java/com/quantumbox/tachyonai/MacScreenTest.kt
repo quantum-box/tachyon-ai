@@ -13,9 +13,18 @@ class MacScreenTest {
         ui.onNodeWithText("オフラインデモを試す").performClick()
         ui.onNodeWithContentDescription("チャット履歴").performClick()
         ui.onNodeWithText("Mac").performClick()
-        ui.onNodeWithText("接続").performClick()
+        ui.onNodeWithText("接続").assertDoesNotExist()
         ui.onNodeWithText("電池 78%", substring = true).assertIsDisplayed()
         ui.onNodeWithText("README に起動手順を追加").performClick()
+    }
+
+    @Test fun backFromAutoConnectedSessionListShowsRegistrationWithoutReconnecting() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("セッション").assertIsDisplayed()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("接続").assertIsDisplayed().performClick()
+        ui.onNodeWithText("セッション").assertIsDisplayed()
     }
 
     @Test fun focusedComposerShowsModelAndKeepsAutomaticExecutionBehindConfirmation() {
@@ -34,7 +43,8 @@ class MacScreenTest {
         ui.onNodeWithText("承認制").performClick()
         ui.onNodeWithText("自動実行").performClick()
         ui.onNodeWithText("自動に変更").performClick()
-        ui.onNodeWithText("確認に戻す").performClick()
+        ui.onNodeWithText("自動実行中", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("承認制に変更").performClick()
         ui.onNodeWithText("承認制").assertIsDisplayed()
         ui.onNodeWithText("変更案を作りました。差分をご確認ください。").performTouchInput { click() }
         ui.onNodeWithText("承認制").assertDoesNotExist()

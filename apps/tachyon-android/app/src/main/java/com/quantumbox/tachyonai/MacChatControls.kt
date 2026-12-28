@@ -87,17 +87,16 @@ internal fun MacInputControls(mac: MacController, session: MacSession, onAuto: (
 }
 
 @Composable
-internal fun AutoWarning(mac: MacController, session: MacSession) {
+internal fun AutoModeStatus(mac: MacController, session: MacSession) {
+    if (session.mode != "auto") return
     val colors = MaterialTheme.colorScheme
-    if (session.mode == "auto") {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp)
-            .background(colors.error.copy(alpha = .07f), RoundedCornerShape(14.dp))
-            .padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("コマンドと変更を確認なしで実行します。", Modifier.weight(1f),
-                color = colors.error, style = MaterialTheme.typography.bodySmall)
-            TextButton(enabled = !mac.busy, onClick = { mac.mode(session, false, false) }) {
-                Text("確認に戻す")
-            }
+    Row(Modifier.fillMaxWidth().padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Glyph(R.drawable.ic_bolt, size = 16.dp, tint = colors.onSurfaceVariant)
+        Text("自動実行中 · 操作ごとの確認なし", Modifier.weight(1f),
+            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        TextButton(enabled = !mac.busy, onClick = { mac.mode(session, false, false) }) {
+            Text("承認制に変更")
         }
     }
 }

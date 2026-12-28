@@ -12,14 +12,23 @@ import org.junit.Test
 class MacControllerTest {
     private class Host : Macs, MacPeer {
         private val inbox = Channel<JSONObject>(Channel.UNLIMITED)
-        private val host = MacHost("mac", "Mac", true)
+        var devices = listOf(MacHost("mac", "Mac", true))
+        override var enabled = true
+        val connections = mutableListOf<String>()
+        var failConnect = false
         val calls = mutableListOf<String>()
         var failOnPrompt = false
 
-        override suspend fun hosts() = listOf(host)
-        override suspend fun pair(link: RemoteLink, confirm: (String) -> Unit) = error("Already paired")
+        override suspend fun hosts() = devices
+        override suspend fun pair(link: RemoteLink, confirm: (String) -> Unit) {
+            devices = devices + MacHost(link.host, "New Mac", true)
+        }
         override suspend fun remove(host: String) = error("Not requested")
-        override suspend fun connect(host: String) = this
+        override suspend fun connect(host: String): MacPeer {
+            connections += host
+            if (failConnect) throw ApiError("Unavailable")
+            return this
+        }
         override fun close() { inbox.close() }
         override suspend fun receive() = inbox.receive()
 
@@ -55,6 +64,74 @@ class MacControllerTest {
             }
             inbox.send(JSONObject().put("id", message.getString("id")).put("result", result))
         }
+    }
+
+    @Test fun enteringOpensTheOnlyPairedHostOnceWithoutRunningAnything() = runTest {
+        val host = Host().apply { devices = listOf(MacHost("other", "Other", false)) + devices }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        mac.enter()
+        runCurrent()
+        assertEquals(listOf("mac"), host.connections)
+        assertEquals(listOf("hello", "sessions.list"), host.calls)
+        assertTrue(mac.online)
+        assertNull(mac.session)
+        mac.close()
+        mac.refresh()
+        runCurrent()
+        assertNull(mac.active)
+        assertEquals(1, host.connections.size)
+    }
+
+    @Test fun noImplicitConnectionForUnpairedDisabledOrAmbiguousHosts() = runTest {
+        val paired = MacHost("one", "Mac", true)
+        val host = Host()
+        val mac = MacController(host, backgroundScope) { fail() }
+        for (devices in listOf(emptyList(), listOf(paired.copy(paired = false)),
+            listOf(paired, paired.copy(id = "two")))) {
+            host.devices = devices
+            mac.enter()
+            runCurrent()
+            assertEquals(devices, mac.hosts)
+            assertNull(mac.active)
+        }
+        host.devices = listOf(paired)
+        host.enabled = false
+        mac.enter()
+        runCurrent()
+        assertFalse(mac.enabled)
+        assertNull(mac.active)
+        assertTrue(host.connections.isEmpty())
+    }
+
+    @Test fun aNewPairingOpensThatMacEvenWhenAnotherIsPaired() = runTest {
+        val host = Host()
+        val mac = MacController(host, backgroundScope) { fail() }
+        val id = "rh_" + "a0".repeat(13)
+        mac.pair("tachyon-ai://pi-remote?v=1&host=$id&key=${"0f".repeat(32)}&secret=${"A".repeat(43)}")
+        runCurrent()
+        assertEquals(listOf(id), host.connections)
+        assertTrue(mac.online)
+        assertNull(mac.digits)
+        mac.close()
+    }
+
+    @Test fun failedEntryWaitsForExplicitRetry() = runTest {
+        val host = Host().apply { failConnect = true }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        assertNotNull(mac.problem)
+        assertFalse(mac.online)
+        mac.enter()
+        runCurrent()
+        assertEquals(1, host.connections.size)
+        host.failConnect = false
+        mac.connect(mac.active!!)
+        runCurrent()
+        assertTrue(mac.online)
+        assertEquals(2, host.connections.size)
+        mac.close()
     }
 
     @Test fun buffersWhileOpeningAndReplacesTheSessionAfterAGap() = runTest {
