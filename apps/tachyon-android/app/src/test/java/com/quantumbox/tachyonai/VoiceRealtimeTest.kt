@@ -24,6 +24,7 @@ class VoiceRealtimeTest {
 
     private fun responder(
         model: String = "gpt-live-transcribe",
+        beforeCreated: String? = null,
         response: (String) -> String?,
     ) = object : WebSocket.Factory {
         override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
@@ -42,10 +43,36 @@ class VoiceRealtimeTest {
                     return true
                 }
             }
+            beforeCreated?.let { listener.onMessage(socket, it) }
             listener.onMessage(socket,
                 """{"type":"session.created","session":{"audio":{"input":{"transcription":{"model":"$model"}}}}}""")
             return socket
         }
+    }
+
+    @Test fun noticesBeforeSessionCreationDoNotPreventDictation() = runBlocking {
+        server.enqueue(MockResponse().setBody(issued))
+        server.enqueue(MockResponse().setBody("{}"))
+        val socket = responder(beforeCreated = """{"type":"rate_limits.updated"}""") {
+            if (it == "input_audio_buffer.commit")
+                """{"type":"conversation.item.input_audio_transcription.completed","transcript":"テスト"}"""
+            else null
+        }
+        assertEquals("テスト", transcribeVoice(api, flowOf(ByteArray(4_800)), socket) {})
+        assertTrue(closed)
+    }
+
+    @Test fun initialRejectionNeverSendsAudioOrExposesTheServerMessage() = runBlocking {
+        server.enqueue(MockResponse().setBody(issued))
+        val socket = responder(beforeCreated =
+            """{"type":"error","error":{"code":"credit_balance_exhausted","message":"sensitive"}}""") { null }
+        val error = runCatching { transcribeVoice(api, flowOf(ByteArray(4_800)), socket) {} }.exceptionOrNull()
+        assertTrue(error is ApiError)
+        assertTrue(error?.message.orEmpty().contains("クレジット"))
+        assertFalse(error?.message.orEmpty().contains("sensitive"))
+        assertTrue(sent.isEmpty())
+        assertTrue(closed)
+        assertEquals(1, server.requestCount)
     }
 
     @Test fun deliveredTextCanDifferFromPartialsAndUsageRoundsUpOnce() = runBlocking {

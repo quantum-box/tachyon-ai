@@ -43,8 +43,18 @@ private fun JSONObject.transcription() = optJSONObject("session")?.optJSONObject
     ?.optJSONObject("input")?.optJSONObject("transcription")
 
 private suspend fun VoiceEvents.configure(socket: WebSocket, issued: String): String {
-    val created = incoming.receive()
-    if (created.optString("type") != "session.created") throw ApiError("文字起こしを開始できませんでした。")
+    // Informational events may precede session creation. Keep the microphone
+    // buffered until the server confirms that the session is ready.
+    var created = incoming.receive()
+    while (created.optString("type") != "session.created") {
+        if (created.optString("type") == "error") {
+            if (created.optJSONObject("error")?.optString("code") == "credit_balance_exhausted") {
+                throw ApiError("文字起こし用の OpenAI クレジットが不足しています。管理者にご確認ください。")
+            }
+            throw ApiError("文字起こしを開始できませんでした。")
+        }
+        created = incoming.receive()
+    }
     val original = created.transcription()?.optString("model") ?: issued
     if (original == MODEL) return original
 
