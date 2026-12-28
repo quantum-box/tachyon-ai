@@ -22,23 +22,33 @@ import kotlin.random.Random
 private val Night = Color(0xFF040819)
 private val Ice = Color(0xFFACECFF)
 private val dark = darkColorScheme(
-    primary = Color(0xFFA9C6FF), onPrimary = Color(0xFF082453),
+    primary = Color(0xFFA9CCFF), onPrimary = Color(0xFF082453),
     primaryContainer = Color(0xFF203768), onPrimaryContainer = Color(0xFFDBE8FF),
-    background = Night, surface = Color(0xFF0D1325), onSurface = Color(0xFFF1F5FF),
+    secondaryContainer = Color(0xFF1D3252), onSecondaryContainer = Color(0xFFCBE1FF),
+    onBackground = Color(0xFFF1F5FF), surfaceContainerHigh = Color(0xFF1C2940),
+    surfaceContainerHighest = Color(0xFF26344B), outline = Color(0xFF8496B4),
+    secondary = Color(0xFFBFD4FF), background = Night, surface = Color(0xFF131D31), onSurface = Color(0xFFF1F5FF),
     surfaceContainer = Color(0xFF181F34), surfaceContainerLow = Color(0xFF10182A),
     onSurfaceVariant = Color(0xFFABB5CE), outlineVariant = Color(0xFF313C56)
 )
 private val light = lightColorScheme(
-    primary = Color(0xFF265ACB), onPrimary = Color.White,
+    primary = Color(0xFF245CE5), onPrimary = Color.White,
     primaryContainer = Color(0xFFDFEAFF), onPrimaryContainer = Color(0xFF122C60),
-    background = Color(0xFFF6F8FE), surface = Color.White, onSurface = Color(0xFF141D34),
+    secondaryContainer = Color(0xFFE4EEFF), onSecondaryContainer = Color(0xFF1748B2),
+    onBackground = Color(0xFF141D34), surfaceContainerHigh = Color(0xFFF2F6FD),
+    surfaceContainerHighest = Color(0xFFEAF0FC), outline = Color(0xFF76859E),
+    secondary = Color(0xFF455C84), background = Color(0xFFF6F9FF), surface = Color.White, onSurface = Color(0xFF141D34),
     surfaceContainer = Color(0xFFEDF1FB), surfaceContainerLow = Color(0xFFF5F7FC),
-    onSurfaceVariant = Color(0xFF576580), outlineVariant = Color(0xFFDCE2F0)
+    onSurfaceVariant = Color(0xFF576580), outlineVariant = Color(0xFFDDE6F4)
 )
 
 @Composable
 fun TachyonTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light) { Surface(content = content) }
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) dark else light,
+        shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(18.dp),
+            large = RoundedCornerShape(24.dp))) {
+        Surface(color = MaterialTheme.colorScheme.background, content = content)
+    }
 }
 
 @Composable

@@ -5,21 +5,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.*
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
@@ -63,7 +58,7 @@ fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
     ModalNavigationDrawer(
         drawerState = drawer, gesturesEnabled = !streaming,
         drawerContent = {
-            ModalDrawerSheet(drawerState = drawer) {
+            ModalDrawerSheet(drawerState = drawer, drawerContainerColor = colors.surface) {
                 History(chat, select, logout, remote, { destination = it }) { scope.launch { drawer.close() } }
             }
         }
@@ -77,15 +72,15 @@ fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
                 IconButton(onClick = {
                     focus.clearFocus()
                     scope.launch { drawer.open() }
-                }, enabled = !streaming) { Icon(Icons.Default.Menu, "チャット履歴") }
+                }, enabled = !streaming) { Glyph(R.drawable.ic_history, "チャット履歴", 24.dp) }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(chat.session?.name ?: "Tachyon AI", fontWeight = FontWeight.SemiBold,
+                    Text(chat.session?.name ?: "Tachyon AI", fontSize = 19.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(chat.login.selected.name, color = colors.onSurfaceVariant, fontSize = 12.sp,
+                    Text(chat.login.selected.name, color = colors.onSurfaceVariant, fontSize = 13.sp,
                         lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = { chat.open(null) }, enabled = !streaming) {
-                    Icon(Icons.Default.Add, "新規チャット")
+                    Glyph(R.drawable.ic_chat, "新規チャット", 23.dp)
                 }
             }
             Box(Modifier.weight(1f).widthIn(max = 760.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -117,26 +112,26 @@ private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit,
     var tenants by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Brand(36.dp)
-            Text("チャット履歴", Modifier.weight(1f).padding(start = 12.dp), fontWeight = FontWeight.Bold)
+            Brand(32.dp)
+            Text("チャット履歴", Modifier.weight(1f).padding(start = 12.dp), fontSize = 19.sp, fontWeight = FontWeight.Bold)
             IconButton(onClick = chat::refreshSessions) { Icon(Icons.Default.Refresh, "履歴を更新") }
         }
         Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            FilledTonalButton(onClick = { navigate(Destination.Bot) }, modifier = Modifier.weight(1f)) {
-                Text("Bot")
+            FilledTonalButton(onClick = { navigate(Destination.Bot) }, modifier = Modifier.weight(1f).heightIn(min = 54.dp), shape = RoundedCornerShape(16.dp)) {
+                Glyph(R.drawable.ic_bot, size = 20.dp)
+                Text("Bot", Modifier.padding(start = 8.dp))
             }
             if (remote) {
-                FilledTonalButton(onClick = { navigate(Destination.Mac) }, modifier = Modifier.weight(1f)) {
-                    Text("Mac")
+                FilledTonalButton(onClick = { navigate(Destination.Mac) }, modifier = Modifier.weight(1f).heightIn(min = 54.dp), shape = RoundedCornerShape(16.dp)) {
+                    Glyph(R.drawable.ic_mac, size = 20.dp)
+                    Text("Mac", Modifier.padding(start = 8.dp))
                 }
             }
         }
-        OutlinedTextField(value = search, onValueChange = { search = it }, singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, null) }, placeholder = { Text("チャットを検索") },
-            shape = CircleShape, modifier = Modifier.fillMaxWidth())
+        SearchField(search, "チャットを検索") { search = it }
         Spacer(Modifier.height(14.dp))
         NavigationDrawerItem(
-            label = { Text("新規チャット") }, selected = chat.session == null,
+            shape = RoundedCornerShape(16.dp), label = { Text("新規チャット") }, selected = chat.session == null,
             icon = { Icon(Icons.Default.Add, null) }, onClick = { chat.open(null); close() }
         )
         if (chat.listError != null) Text(chat.listError.orEmpty(), Modifier.padding(12.dp), color = colors.error)
@@ -147,58 +142,80 @@ private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit,
             }
             items(results, key = { it.id }) { session ->
                 NavigationDrawerItem(
+                    shape = RoundedCornerShape(16.dp), icon = { Glyph(R.drawable.ic_new_message, size = 18.dp) },
                     label = { Text(session.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     selected = chat.session?.id == session.id,
                     onClick = { chat.open(session); close() }
                 )
             }
         }
-        HorizontalDivider()
-        Box {
-            TextButton(onClick = { tenants = true }, enabled = chat.login.tenants.size > 1) {
-                Icon(Icons.Default.AccountCircle, null)
-                Text(chat.login.selected.name, Modifier.padding(start = 8.dp), maxLines = 1)
-                if (chat.login.tenants.size > 1) Icon(Icons.Default.ArrowDropDown, "会社を切り替える")
-            }
-            DropdownMenu(expanded = tenants, onDismissRequest = { tenants = false }) {
-                chat.login.tenants.forEach { tenant ->
-                    DropdownMenuItem(text = { Text(tenant.name) }, onClick = {
-                        tenants = false
-                        select(tenant)
-                    })
+        HorizontalDivider(color = colors.outlineVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                TextButton(onClick = { tenants = true }, enabled = chat.login.tenants.size > 1,
+                    colors = ButtonDefaults.textButtonColors(disabledContentColor = colors.onSurface)) {
+                    Icon(Icons.Default.AccountCircle, null)
+                    Text(chat.login.selected.name, Modifier.weight(1f, fill = false).padding(start = 8.dp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (chat.login.tenants.size > 1) Icon(Icons.Default.ArrowDropDown, "会社を切り替える")
+                }
+                DropdownMenu(expanded = tenants, onDismissRequest = { tenants = false }) {
+                    chat.login.tenants.forEach { tenant ->
+                        DropdownMenuItem(text = { Text(tenant.name) }, onClick = {
+                            tenants = false
+                            select(tenant)
+                        })
+                    }
                 }
             }
+            TextButton(onClick = logout) { Text(if (chat.isDemo) "デモを終了" else "ログアウト") }
         }
-        TextButton(onClick = logout) { Text(if (chat.isDemo) "デモを終了" else "ログアウト") }
     }
 }
 
 @Composable
 private fun Starters(insert: (String) -> Unit) {
-    Column(
-        Modifier.widthIn(max = 440.dp).verticalScroll(rememberScrollState()).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Brand(64.dp)
-        Spacer(Modifier.height(20.dp))
-        Text("何をお手伝いしましょうか？", fontWeight = FontWeight.SemiBold,
-            fontSize = 22.sp, lineHeight = 32.sp, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(28.dp))
-        listOf(
-            Triple(Icons.Default.Email, "メールを書く", "打ち合わせのお礼メールを、簡潔で丁寧な文面で書いてください。"),
-            Triple(Icons.Default.Star, "アイデアを出す", "週末の朝を楽しむアイデアを提案してください。"),
-            Triple(Icons.AutoMirrored.Filled.List, "文章を要約する", "次の文章の要点を3つにまとめてください。\n\n")
-        ).forEach { (icon, title, prompt) ->
-            Surface(onClick = { insert(prompt) }, shape = RoundedCornerShape(18.dp), color = colors.surface,
-                border = BorderStroke(1.dp, colors.outlineVariant)) {
-                Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, null, Modifier.size(20.dp), tint = colors.primary)
-                    Text(title, Modifier.weight(1f).padding(start = 14.dp), fontSize = 15.sp)
-                    Icon(Icons.Default.Add, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val compact = maxHeight < 460.dp || WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        val spacious = !compact && maxWidth >= 450.dp && maxHeight >= 580.dp
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            if (!compact) {
+                ChatMark(spacious)
+                Text("何から始めますか？", fontWeight = FontWeight.Bold, fontSize = if (spacious) 31.sp else 26.sp,
+                    lineHeight = 40.sp, textAlign = TextAlign.Center)
+                Text("マイクをタップして音声でも入力できます",
+                    Modifier.padding(top = 8.dp, bottom = if (spacious) 36.dp else 26.dp),
+                    color = colors.onSurfaceVariant, fontSize = if (spacious) 16.sp else 14.sp, textAlign = TextAlign.Center)
+            }
+            Surface(Modifier.widthIn(max = 472.dp).padding(horizontal = 22.dp),
+                shape = RoundedCornerShape(24.dp), color = colors.surface,
+                shadowElevation = 1.dp, border = BorderStroke(1.dp, colors.outlineVariant)) {
+                Column {
+                    Starter(spacious, R.drawable.ic_mail, colors.primary, "メールを書く") {
+                        insert("打ち合わせのお礼メールを、簡潔で丁寧な文面で書いてください。")
+                    }
+                    HorizontalDivider(Modifier.padding(start = 68.dp), color = colors.outlineVariant)
+                    Starter(spacious, R.drawable.ic_idea, if (isSystemInDarkTheme()) Color(0xFFFFC76A) else Color(0xFFAF6400),
+                        "アイデアを出す") { insert("週末の朝を楽しむアイデアを提案してください。") }
+                    HorizontalDivider(Modifier.padding(start = 68.dp), color = colors.outlineVariant)
+                    Starter(spacious, R.drawable.ic_summary, if (isSystemInDarkTheme()) Color(0xFF61DACB) else Color(0xFF008378),
+                        "文章を要約する") { insert("次の文章の要点を3つにまとめてください。\n\n") }
                 }
             }
-            Spacer(Modifier.height(10.dp))
         }
+    }
+}
+
+@Composable
+private fun Starter(spacious: Boolean, icon: Int, color: Color, title: String, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = click)
+        .padding(horizontal = 16.dp, vertical = if (spacious) 17.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Emblem(icon, color, if (spacious) 42.dp else 36.dp)
+        Text(title, Modifier.weight(1f).padding(horizontal = 14.dp), fontWeight = FontWeight.Medium,
+            fontSize = if (spacious) 18.sp else 16.sp)
+        Glyph(R.drawable.ic_insert, size = 17.dp, tint = colors.onSurfaceVariant)
     }
 }
 
@@ -217,25 +234,10 @@ private fun Transcript(chat: Chat) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             chat.messages.forEachIndexed { index, message ->
-                if (message.user) {
-                    Surface(Modifier.align(Alignment.End).fillMaxWidth(.87f).wrapContentWidth(Alignment.End),
-                        shape = RoundedCornerShape(20.dp, 20.dp, 4.dp, 20.dp),
-                        color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
-                        SelectionContainer { Text(message.text, Modifier.padding(14.dp), lineHeight = 25.sp) }
-                    }
-                } else {
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Brand(24.dp)
-                            Text("Tachyon AI", Modifier.padding(start = 8.dp), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        }
-                        val text = remember(message.raw) { message.text }
-                        SelectionContainer { Text(text, Modifier.padding(top = 10.dp), lineHeight = 26.sp) }
-                        if (index == chat.messages.lastIndex && chat.turn == Turn.Ready) {
-                            message.options.forEach { option ->
-                                OutlinedButton(onClick = { chat.draft = option }, enabled = chat.draft.isBlank()) { Text(option) }
-                            }
-                        }
+                Message(remember(message.raw) { message.text }, message.user, "Tachyon AI")
+                if (!message.user && index == chat.messages.lastIndex && chat.turn == Turn.Ready) {
+                    message.options.forEach { option ->
+                        OutlinedButton(onClick = { chat.draft = option }, enabled = chat.draft.isBlank()) { Text(option) }
                     }
                 }
             }
@@ -270,52 +272,40 @@ private fun Composer(chat: Chat, input: FocusRequester) {
         chat.modelError?.let {
             TextButton(onClick = chat::refreshModels) { Text("$it 再試行", color = colors.error) }
         }
-        Surface(shape = RoundedCornerShape(28.dp), color = colors.surface,
-            border = BorderStroke(1.dp, colors.outlineVariant)) {
-            Column(Modifier.padding(10.dp)) {
-                BasicTextField(
-                    value = chat.draft, onValueChange = { chat.draft = it },
-                    modifier = Modifier.fillMaxWidth().focusRequester(input).padding(10.dp),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-                    maxLines = 6, cursorBrush = SolidColor(colors.primary),
-                    decorationBox = { field ->
-                        if (chat.draft.isEmpty()) Text("メッセージを入力", color = colors.onSurfaceVariant)
-                        field()
-                    }
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        TextButton(onClick = { picker = true }, enabled = model != null && !streaming && !chat.isDemo) {
-                            Text(model?.name ?: "モデルを取得中…", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false))
-                            if (!chat.isDemo) Icon(Icons.Default.ArrowDropDown, "モデルを選択")
-                        }
-                        DropdownMenu(expanded = picker, onDismissRequest = { picker = false },
-                            modifier = Modifier.heightIn(max = 360.dp)) {
-                            chat.models.forEach { item ->
-                                DropdownMenuItem(text = { Text(item.name) }, onClick = { chat.choose(item); picker = false })
-                            }
-                        }
-                    }
-                    if (model?.supportsEffort == true) Effort(chat, streaming)
-                    key(chat.session?.id) {
-                        VoiceButton(chat, !streaming) { text ->
-                            chat.draft = if (chat.draft.isBlank()) text else chat.draft + "\n" + text
-                            input.requestFocus()
-                        }
-                    }
-                    FilledIconButton(
-                        onClick = {
-                            if (streaming) chat.stop() else {
-                                focus.clearFocus()
-                                chat.send()
-                            }
-                        }, enabled = streaming || (model != null && chat.draft.isNotBlank())
-                    ) {
-                        if (streaming) Icon(Icons.Default.Close, "生成を停止") else Icon(Icons.AutoMirrored.Filled.Send, "送信")
+        MessageBar(chat, chat.draft, { chat.draft = it }, "メッセージを入力",
+            actionLabel = if (streaming) "生成を停止" else "送信",
+            enabled = streaming || (model != null && chat.draft.isNotBlank()),
+            action = {
+                if (streaming) chat.stop() else {
+                    focus.clearFocus()
+                    chat.send()
+                }
+            },
+            dictate = { text ->
+                chat.draft = if (chat.draft.isBlank()) text else chat.draft + "\n" + text
+                input.requestFocus()
+            },
+            stop = streaming, voiceEnabled = !streaming, request = input
+        ) {
+            Box(Modifier.weight(1f)) {
+                TextButton(onClick = { picker = true }, enabled = model != null && !streaming && !chat.isDemo,
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface,
+                        containerColor = colors.surfaceContainer,
+                        disabledContentColor = colors.onSurfaceVariant)) {
+                    Text(model?.name ?: "モデルを取得中…", fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false))
+                    if (!chat.isDemo) Icon(Icons.Default.ArrowDropDown, "モデルを選択")
+                }
+                DropdownMenu(expanded = picker, onDismissRequest = { picker = false },
+                    modifier = Modifier.heightIn(max = 360.dp)) {
+                    chat.models.forEach { item ->
+                        DropdownMenuItem(text = { Text(item.name) }, onClick = { chat.choose(item); picker = false },
+                            trailingIcon = { if (item == model) Icon(Icons.Default.Check, "選択中") })
                     }
                 }
             }
+            if (model?.supportsEffort == true) Effort(chat, streaming)
         }
     }
 }
