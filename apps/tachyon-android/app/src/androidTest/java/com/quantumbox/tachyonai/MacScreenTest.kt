@@ -8,7 +8,7 @@ import org.junit.Test
 class MacScreenTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
-    @Test fun demoMacReviewAndFollowUp() {
+    private fun openSession() {
         ui.waitUntil(5_000) { ui.onAllNodesWithText("オフラインデモを試す").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("オフラインデモを試す").performClick()
         ui.onNodeWithContentDescription("チャット履歴").performClick()
@@ -16,6 +16,34 @@ class MacScreenTest {
         ui.onNodeWithText("接続").performClick()
         ui.onNodeWithText("電池 78%", substring = true).assertIsDisplayed()
         ui.onNodeWithText("README に起動手順を追加").performClick()
+    }
+
+    @Test fun focusedComposerShowsModelAndKeepsAutomaticExecutionBehindConfirmation() {
+        openSession()
+        ui.onNodeWithText("MacBook Pro（デモ）").assertIsDisplayed()
+        ui.onNodeWithText("確認待ち").assertIsDisplayed()
+        ui.onNodeWithText("GPT-6").assertDoesNotExist()
+        ui.onNodeWithText("承認制").assertDoesNotExist()
+        ui.onNodeWithText("Mac に依頼").performTextInput("残す下書き")
+        ui.onNodeWithText("GPT-6").performClick()
+        ui.onNodeWithText("Claude Sonnet 5").performClick()
+        ui.onNodeWithText("Claude Sonnet 5").assertIsDisplayed()
+        ui.onNodeWithText("承認制").performClick()
+        ui.onNodeWithText("自動実行").performClick()
+        ui.onNodeWithText("キャンセル").performClick()
+        ui.onNodeWithText("承認制").performClick()
+        ui.onNodeWithText("自動実行").performClick()
+        ui.onNodeWithText("自動に変更").performClick()
+        ui.onNodeWithText("確認に戻す").performClick()
+        ui.onNodeWithText("承認制").assertIsDisplayed()
+        ui.onNodeWithText("変更案を作りました。差分をご確認ください。").performTouchInput { click() }
+        ui.onNodeWithText("承認制").assertDoesNotExist()
+        ui.onNodeWithText("差分").assertIsDisplayed()
+        ui.onNode(hasSetTextAction()).assertTextContains("残す下書き")
+    }
+
+    @Test fun demoMacReviewAndFollowUp() {
+        openSession()
         ui.onNodeWithText("操作を確認する", substring = true).performClick()
         ui.onNodeWithText("Run ./gradlew", substring = true).performScrollTo()
         ui.onNodeWithText("今回だけ許可").assertIsEnabled().performClick()

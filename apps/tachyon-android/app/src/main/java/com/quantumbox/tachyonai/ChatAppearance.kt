@@ -1,6 +1,7 @@
 package com.quantumbox.tachyonai
 
 import androidx.annotation.DrawableRes
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
@@ -18,6 +19,9 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,27 +118,44 @@ internal fun MessageBar(
     chat: Chat, value: String, change: (String) -> Unit, hint: String,
     actionLabel: String, enabled: Boolean, action: () -> Unit, dictate: (String) -> Unit,
     stop: Boolean = false, voiceEnabled: Boolean = true, request: FocusRequester = remember { FocusRequester() },
-    controls: (@Composable RowScope.() -> Unit)? = null
+    controlsOnFocus: Boolean = false, controls: (@Composable RowScope.() -> Unit)? = null
 ) {
     var focused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val expanded = controls != null && (!controlsOnFocus || focused)
+    if (controlsOnFocus && focused) {
+        val window = LocalWindowInfo.current
+        val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        var keyboardOpened by remember { mutableStateOf(false) }
+        LaunchedEffect(keyboardVisible) {
+            if (keyboardOpened && !keyboardVisible && window.isWindowFocused) focus.clearFocus()
+            keyboardOpened = keyboardVisible
+        }
+        BackHandler { focus.clearFocus() }
+    }
     val border = if (focused) palette.primary.copy(.7f) else palette.outlineVariant
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), color = palette.surface,
         shadowElevation = 1.dp, border = BorderStroke(1.dp, border)) {
-        Column(Modifier.padding(8.dp)) {
-            val field = @Composable { modifier: Modifier ->
-                BasicTextField(value, change, modifier.focusRequester(request).onFocusChanged { focused = it.isFocused }
-                    .padding(horizontal = 12.dp, vertical = 11.dp), maxLines = 5,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = palette.onSurface, fontSize = 17.sp),
+        Box(Modifier.padding(8.dp)) {
+            Column(Modifier.fillMaxWidth()) {
+                BasicTextField(value, change,
+                    Modifier.fillMaxWidth().padding(end = if (expanded) 0.dp else 96.dp)
+                        .focusRequester(request).onFocusChanged { focused = it.isFocused }
+                        .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 12.dp),
+                    maxLines = 5, textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = palette.onSurface, fontSize = 17.sp),
                     cursorBrush = SolidColor(palette.primary), decorationBox = { editor ->
                         Box {
                             if (value.isEmpty()) Text(hint, fontSize = 17.sp, color = palette.onSurfaceVariant)
                             editor()
                         }
                     })
+                if (expanded) {
+                    Row(Modifier.fillMaxWidth().padding(end = 96.dp).heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically) { controls?.invoke(this) }
+                }
             }
-            if (controls != null) field(Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (controls == null) field(Modifier.weight(1f)) else controls()
+            Row(Modifier.align(Alignment.BottomEnd), verticalAlignment = Alignment.CenterVertically) {
                 VoiceButton(chat, voiceEnabled, dictate)
                 FilledIconButton(onClick = action, enabled = enabled,
                     colors = IconButtonDefaults.filledIconButtonColors(
