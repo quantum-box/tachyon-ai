@@ -74,7 +74,7 @@ struct BotPage: Decodable {
 /// Decode only what can appear in a Bot's chat. In particular, tool arguments,
 /// tool results, reasoning, and events from other agents never reach a message row.
 enum BotChunk: Decodable, Equatable {
-    case user(String)
+    case user(String, id: String? = nil)
     /// `fieldRead`: the Bot wrote it after it read the person's Field data.
     case text(String, completion: Bool, notice: BotNotice?, fieldRead: Bool = false)
     case question(String, [String], fieldRead: Bool = false)
@@ -82,7 +82,7 @@ enum BotChunk: Decodable, Equatable {
     case boundary, done, ignored
 
     private enum Key: String, CodingKey {
-        case type, agent, text, result, message, options, notice, fieldRead
+        case type, agent, text, result, message, options, notice, fieldRead, messageId
     }
 
     init(from decoder: Decoder) throws {
@@ -94,7 +94,8 @@ enum BotChunk: Decodable, Equatable {
         let fieldRead = try c.decodeIfPresent(Bool.self, forKey: .fieldRead) ?? false
         switch try c.decode(String.self, forKey: .type) {
         case "user":
-            self = .user(try c.decode(String.self, forKey: .text))
+            self = .user(try c.decode(String.self, forKey: .text),
+                         id: try c.decodeIfPresent(String.self, forKey: .messageId))
         case "say", "attempt_completion":
             let completion = try c.decode(String.self, forKey: .type) == "attempt_completion"
             self = .text(try c.decode(String.self, forKey: completion ? .result : .text),
@@ -242,8 +243,9 @@ struct BotAPI {
     }
 
     /// A dropped connection does not cancel a server-side turn. Never replay this POST.
-    func send(_ text: String, to id: String, receive: (BotChunk) -> Void) async throws {
+    func send(_ text: String, to id: String, accepted: () -> Void, receive: (BotChunk) -> Void) async throws {
         var req = try await request("POST", Self.path([id, "messages"]), [:], ["message": text])
+        try Task.checkCancellation()
         req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let (bytes, response) = try await session.bytes(for: req)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -252,6 +254,8 @@ struct BotAPI {
             try TachyonAPI.check(response, data)
             throw TachyonAPI.APIError.badResponse
         }
+        try Task.checkCancellation()
+        accepted()
         for try await line in bytes.lines {
             try Task.checkCancellation()
             // The Bot endpoint emits one JSON object per data line; comments are heartbeats.

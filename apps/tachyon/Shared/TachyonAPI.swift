@@ -53,7 +53,7 @@ enum AgentEvent {
         case question
     }
 
-    /// A message the user sent (history only).
+    /// A message in history, or an echo of the request on a live stream.
     case user(String)
     /// More reply text to append.
     case text(String, source: TextSource)
@@ -110,13 +110,19 @@ final class TachyonAPI {
 
     private let auth: AuthService
     private let session: URLSession
+    private let chatConfig: () async throws -> Config
 
-    init(auth: AuthService) {
-        self.auth = auth
+    convenience init(auth: AuthService) {
         let configuration = URLSessionConfiguration.ephemeral
         // An agent turn can stay quiet for a long time between keep-alives.
         configuration.timeoutIntervalForRequest = 120
-        session = URLSession(configuration: configuration)
+        self.init(auth: auth, session: URLSession(configuration: configuration), chatConfig: auth.config)
+    }
+
+    init(auth: AuthService, session: URLSession, chatConfig: @escaping () async throws -> Config) {
+        self.auth = auth
+        self.session = session
+        self.chatConfig = chatConfig
     }
 
     // MARK: - Transcript cleanup
@@ -184,7 +190,8 @@ final class TachyonAPI {
     /// Starts a conversation. Follow-up messages reuse the returned session id.
     /// The project is kept in the session's metadata, which can only be set here.
     func createSession(projectID: String?) async throws -> String {
-        let config = try await auth.config()
+        let config = try await chatConfig()
+        try Task.checkCancellation()
         var body: [String: Any] = [:]
         if let projectID {
             body["metadata"] = ["project_id": projectID]
@@ -206,12 +213,13 @@ final class TachyonAPI {
     func execute(
         sessionID: String, task: String, model: String?, effort: ReasoningEffort,
         attachments: [Attachment] = [], clientTools: [[String: Any]] = [], instructions: String? = nil,
-        maximumOutputTokens: Int? = nil
+        maximumOutputTokens: Int? = nil, accepted: @escaping @MainActor () -> Void
     ) -> AsyncThrowingStream<AgentEvent, Error> {
         AsyncThrowingStream { continuation in
             let work = Task { @MainActor in
                 do {
-                    let config = try await auth.config()
+                    let config = try await chatConfig()
+                    try Task.checkCancellation()
                     let model = model ?? config.chatModel
                     var body: [String: Any] = [
                         "task": task,
@@ -231,18 +239,12 @@ final class TachyonAPI {
                     if let effort = effort.apiValue, ReasoningEffort.isSupported(by: model) {
                         body["reasoning_effort"] = effort
                     }
-                    if !attachments.isEmpty {
-                        body["attachments"] = attachments.map { file in
-                            [
-                                "filename": file.filename,
-                                "content_type": file.contentType,
-                                "data": file.data.base64EncodedString(),
-                            ]
-                        }
-                    }
                     var request = try makeRequest(
-                        config, "POST", "v1/llms/sessions/\(sessionID)/agent/execute", body: body)
+                        config, "POST", "v1/llms/sessions/\(sessionID)/agent/execute")
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    request.httpBody = try await Self.encodeTask(body, attachments: attachments)
+                    try Task.checkCancellation()
 
                     let (bytes, response) = try await session.bytes(for: request)
                     guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -252,6 +254,8 @@ final class TachyonAPI {
                         throw APIError.badResponse
                     }
 
+                    try Task.checkCancellation()
+                    accepted()
                     // `lines` drops blank lines, so frames are read line by line: each
                     // `data:` line is a complete JSON chunk carrying its own `type`.
                     for try await line in bytes.lines {
@@ -262,6 +266,9 @@ final class TachyonAPI {
                             guard let chunk = try? JSONSerialization.jsonObject(with: Data(payload.utf8))
                                     as? [String: Any] else { continue }
                             if chunk["type"] as? String == "done" { break }
+                            // Only history constructs rows from user events. A live echo
+                            // must not duplicate the local text or discard its files.
+                            if chunk["type"] as? String == "user" { continue }
                             for event in Self.events(from: chunk) {
                                 continuation.yield(event)
                             }
@@ -274,6 +281,18 @@ final class TachyonAPI {
             }
             continuation.onTermination = { _ in work.cancel() }
         }
+    }
+
+    /// Keep base64 and JSON encoding for multi-megabyte uploads off the UI thread.
+    nonisolated private static func encodeTask(_ fields: [String: Any], attachments: [Attachment]) async throws -> Data {
+        var body = fields
+        if !attachments.isEmpty {
+            body["attachments"] = attachments.map { file in
+                ["filename": file.filename, "content_type": file.contentType,
+                 "data": file.data.base64EncodedString()]
+            }
+        }
+        return try JSONSerialization.data(withJSONObject: body)
     }
 
     private static let webTools: [[String: String]] = [
@@ -427,7 +446,7 @@ final class TachyonAPI {
 
     /// The user's conversations, newest first.
     func listSessions() async throws -> [SessionSummary] {
-        let config = try await auth.config()
+        let config = try await chatConfig()
         let request = try makeRequest(config, "GET", "v1/llms/sessions", query: ["limit": "50", "offset": "0"])
         let (data, response) = try await session.data(for: request)
         try Self.check(response, data)
@@ -464,9 +483,10 @@ final class TachyonAPI {
 
     /// Everything said in a conversation so far, oldest first.
     func history(sessionID: String) async throws -> [AgentEvent] {
-        let config = try await auth.config()
-        let request = try makeRequest(
+        let config = try await chatConfig()
+        var request = try makeRequest(
             config, "GET", "v1/llms/sessions/\(sessionID)/agent/messages", query: ["limit": "500", "offset": "0"])
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response) = try await session.data(for: request)
         try Self.check(response, data)
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

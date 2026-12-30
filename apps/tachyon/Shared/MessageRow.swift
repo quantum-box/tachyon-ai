@@ -6,6 +6,7 @@ struct MessageRow: View {
     /// Only the last question in a finished turn can be answered.
     let onOption: ((String) -> Void)?
     var onRestore: (() -> Void)?
+    var onRetry: (() -> Void)?
     var onOpenFile: ((Attachment) -> Void)?
     var onOpenSharedFile: ((SharedFile) -> Void)?
     var onOpenReply: (() -> Void)?
@@ -48,8 +49,51 @@ struct MessageRow: View {
                             }
                         }
                 }
+                if let delivery = message.delivery {
+                    deliveryStatus(delivery)
+                }
             }
             .frame(maxWidth: 560, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder
+    private func deliveryStatus(_ delivery: MessageDelivery) -> some View {
+        switch delivery {
+        case .sending:
+            Label("送信中…", systemImage: "clock")
+                .zoomedFont(.caption)
+                .foregroundStyle(.secondary)
+        case .failed(let detail), .unconfirmed(let detail):
+            VStack(alignment: .trailing, spacing: 5) {
+                Label {
+                    Text(delivery.canRetry ? "未送信" : "送信結果を確認できません")
+                } icon: {
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+                }
+                .zoomedFont(.callout, weight: .medium)
+                Text(detail)
+                    .zoomedFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+                if onRestore != nil || (delivery.canRetry && onRetry != nil) {
+                    HStack(spacing: 8) {
+                        if let onRestore {
+                            Button("入力欄に戻す", action: onRestore)
+                                .accessibilityHint("送信せずに編集します。")
+                        }
+                        if let onRetry, delivery.canRetry {
+                            Button(action: onRetry) {
+                                Label("再送", systemImage: "arrow.clockwise")
+                            }
+                            .accessibilityHint("このメッセージをもう一度送ります。")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                }
+            }
         }
     }
 

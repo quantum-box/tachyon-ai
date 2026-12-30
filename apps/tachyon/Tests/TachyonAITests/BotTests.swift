@@ -536,6 +536,186 @@ final class BotTests: XCTestCase {
         XCTAssertEqual(chat.draft, "")
     }
 
+    func testOptimisticBotSendSurvivesEchoAndDifferentPersistedAnswer() async throws {
+        let fixture = Fixture()
+        fixture.afterSend = Fixture.reply.replacingOccurrences(of: "答え", with: "保存した答え")
+        let (_, chat) = try await fixture.open()
+        let count = fixture.calls.count
+        chat.draft = "質問"
+        chat.send()
+        let id = try XCTUnwrap(chat.log.lines.last?.id)
+        XCTAssertTrue(chat.submitting)
+        XCTAssertEqual(chat.log.lines.map(\.message.text), ["質問"])
+        XCTAssertTrue(chat.draft.isEmpty)
+        XCTAssertEqual(fixture.calls.count, count)
+        chat.draft = "次のメモ"
+        chat.send()
+        fixture.onCall = { [weak chat] call in
+            if call.method == "GET", call.path.hasSuffix("/messages") {
+                XCTAssertEqual(chat?.log.lines.map(\.message.text), ["質問", "答え"])
+                XCTAssertEqual(chat?.log.lines.first?.id, id)
+                XCTAssertNil(chat?.log.lines.first?.message.delivery)
+                XCTAssertFalse(chat?.canSend ?? true)
+            }
+            return nil
+        }
+        await chat.stream?.value
+        XCTAssertEqual(chat.log.lines.map(\.message.text), ["質問", "保存した答え"])
+        XCTAssertEqual(chat.log.lines.first?.id, id)
+        XCTAssertEqual(chat.draft, "次のメモ")
+        XCTAssertTrue(chat.canSend)
+        XCTAssertEqual(fixture.calls.filter { $0.method == "POST" }.count, 1)
+    }
+
+    func testRejectedMessageAndNewDraftSurviveSwitchAndRetryOnce() async throws {
+        let fixture = Fixture()
+        fixture.status = 429
+        fixture.afterSend = Fixture.empty
+        let (library, chat) = try await fixture.open()
+        chat.draft = "質問"
+        chat.send()
+        let id = try XCTUnwrap(chat.log.lines.last?.id)
+        chat.draft = "次のメモ"
+        await chat.stream?.value
+        XCTAssertEqual(chat.failedSends.first?.user.id, id)
+        XCTAssertTrue(chat.failedSends.first?.user.delivery?.canRetry == true)
+        chat.restoreSend(id)
+        XCTAssertEqual(chat.draft, "次のメモ")
+        library.open("b_2")
+        XCTAssertNil(library.chat?.failedSends.first?.user)
+        library.open("b_1")
+        let reopened = try XCTUnwrap(library.chat)
+        reopened.retrySend(id)
+        XCTAssertNil(reopened.stream)
+        await reopened.refresh()
+        fixture.status = 200
+        fixture.afterSend = Fixture.reply
+        reopened.retrySend(id)
+        reopened.retrySend(id)
+        XCTAssertNil(reopened.failedSends.first?.user)
+        XCTAssertEqual(reopened.log.lines.last?.id, id)
+        await reopened.stream?.value
+        XCTAssertEqual(reopened.log.lines.first?.id, id)
+        XCTAssertEqual(reopened.log.lines.map(\.message.text), ["質問", "答え"])
+        XCTAssertEqual(reopened.draft, "次のメモ")
+        XCTAssertEqual(fixture.calls.filter { $0.method == "POST" }.count, 2)
+    }
+
+    func testStaleHistoryDuringTurnCannotEraseTheOptimisticRowOrEnableResend() async throws {
+        let fixture = Fixture()
+        fixture.history = Fixture.reply
+        fixture.afterSend = Fixture.reply.replacingOccurrences(of: #""answering":false"#, with: #""answering":true"#)
+        let (_, chat) = try await fixture.open()
+        chat.draft = "質問"
+        chat.send()
+        let id = try XCTUnwrap(chat.log.lines.last?.id)
+        await chat.stream?.value
+        XCTAssertEqual(chat.log.lines.map(\.message.text), ["質問", "答え", "質問", "答え"])
+        XCTAssertFalse(chat.canWrite)
+        XCTAssertNil(chat.failedSends.first?.user)
+        XCTAssertNil(chat.historyPreview)
+        fixture.history = """
+            {"messages":[{"type":"user","text":"質問"},{"type":"say","text":"答え"},
+              {"type":"user","text":"質問"},{"type":"say","text":"新しい答え"}],
+             "start":"c-1","has_earlier":false,"answering":false}
+            """
+        await chat.refresh()
+        XCTAssertTrue(chat.canWrite)
+        XCTAssertEqual(chat.log.lines.map(\.message.text), ["質問", "答え", "質問", "新しい答え"])
+        XCTAssertEqual(chat.log.lines.last(where: { $0.message.role == .user })?.id, id)
+        XCTAssertEqual(fixture.calls.filter { $0.method == "POST" }.count, 1)
+    }
+
+    func testUncertainBotSendCannotBeRetriedAndPreservesExistingDraft() async throws {
+        let fixture = Fixture()
+        fixture.status = 502
+        fixture.afterSend = Fixture.empty
+        let (_, chat) = try await fixture.open()
+        chat.draft = "メモ"
+        chat.send("質問")
+        await chat.stream?.value
+        let failed = try XCTUnwrap(chat.failedSends.first?.user)
+        guard case .unconfirmed = failed.delivery else { return XCTFail("Missing uncertainty") }
+        chat.retrySend(failed.id)
+        XCTAssertEqual(chat.draft, "メモ")
+        XCTAssertEqual(fixture.calls.filter { $0.method == "POST" }.count, 1)
+        fixture.history = Fixture.reply
+        await chat.refresh()
+        XCTAssertNil(chat.failedSends.first?.user)
+        XCTAssertEqual(chat.log.lines.first?.id, failed.id)
+    }
+
+    func testPendingRatingIsVisibleDuringRequestAndRollsBackOnFailure() async throws {
+        let fixture = Fixture()
+        fixture.history = """
+            {"messages":[{"type":"say","text":"お知らせ","notice":
+              {"id":"n_1","read":true,"rateable":true,"rating":"bad"}}],
+             "has_earlier":false,"answering":false}
+            """
+        let (library, chat) = try await fixture.open()
+        let notice = try XCTUnwrap(chat.log.lines.first?.notice)
+        fixture.onCall = { [weak chat] call in
+            guard call.method == "PUT" else { return nil }
+            XCTAssertEqual(chat?.displayedRating(notice), "good")
+            XCTAssertEqual(chat?.historyPreview?.log.lines.first?.notice?.rating, "bad")
+            return (500, "{}")
+        }
+        await chat.rate(notice, "good")
+        XCTAssertEqual(library.chat?.displayedRating(notice), "bad")
+        XCTAssertNil(chat.rating)
+        XCTAssertNotNil(chat.error)
+    }
+
+    func testReopeningAfterInterruptedSendMatchesOnlyMessagesAfterServerAnchor() async throws {
+        let fixture = Fixture()
+        fixture.history = """
+            {"messages":[{"type":"user","text":"同じ文","message_id":"old"},
+              {"type":"user","text":"同じ文","message_id":"anchor"}],
+             "start":"c-1","has_earlier":false,"answering":false}
+            """
+        let (library, chat) = try await fixture.open()
+        XCTAssertEqual(chat.log.lines.last?.serverMessageID, "anchor")
+        chat.draft = "同じ文"
+        chat.send()
+        let id = try XCTUnwrap(chat.log.lines.last?.id)
+        let turn = try XCTUnwrap(chat.stream)
+        library.close()
+        await turn.value
+        library.open("b_1")
+        let reopened = try XCTUnwrap(library.chat)
+        await reopened.refresh()
+        XCTAssertEqual(reopened.failedSends.first?.id, id)
+        XCTAssertNil(reopened.stream)
+        // The oldest turn slipped off the first page, so the count did not grow.
+        fixture.history = """
+            {"messages":[{"type":"user","text":"同じ文","message_id":"anchor"},
+              {"type":"user","text":"同じ文","message_id":"new"}],
+             "start":"c-2","has_earlier":true,"answering":false}
+            """
+        await reopened.refresh()
+        XCTAssertTrue(reopened.failedSends.isEmpty)
+        XCTAssertEqual(reopened.log.lines.last?.id, id)
+        XCTAssertNotEqual(reopened.log.lines.first?.id, id)
+        XCTAssertEqual(reopened.log.lines.last?.serverMessageID, "new")
+        XCTAssertFalse(fixture.calls.contains { $0.method == "POST" })
+    }
+
+    func testBotAccessLossErasesHistoryAndRetainsOwnUnsentText() async throws {
+        let fixture = Fixture()
+        fixture.status = 403
+        fixture.history = Fixture.reply
+        let (library, chat) = try await fixture.open()
+        chat.draft = "まだ送っていない文章"
+        chat.send()
+        await chat.stream?.value
+        XCTAssertEqual(chat.draft, "まだ送っていない文章")
+        XCTAssertTrue(chat.log.lines.isEmpty)
+        XCTAssertTrue(chat.failedSends.isEmpty)
+        XCTAssertFalse(chat.canWrite)
+        XCTAssertNil(chat.historyPreview)
+        XCTAssertTrue(library.chat === chat)
+    }
+
     func testConflictRestoresTextAndDoesNotRetry() async throws {
         let fixture = Fixture()
         fixture.status = 409

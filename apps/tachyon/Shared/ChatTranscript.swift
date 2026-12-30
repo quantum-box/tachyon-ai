@@ -54,14 +54,18 @@ struct ChatTranscript: View {
                         message: message,
                         isStreaming: last && model.isRunning,
                         onOption: last && !model.isRunning && canChoose ? { model.send($0) } : nil,
-                        onRestore: last && canChoose && model.canRestoreRequest ? {
-                            model.restoreRequest()
+                        onRestore: canChoose && model.canRestoreRequest(from: message) ? {
+                            model.restoreRequest(from: message.id)
                             focusInput()
+                        } : nil,
+                        onRetry: canChoose && !model.isRunning && message.delivery?.canRetry == true ? {
+                            model.retrySend(message.id)
                         } : nil,
                         onOpenFile: onOpenFile,
                         onOpenSharedFile: onOpenSharedFile,
                         onOpenReply: onOpenReply.map { show in { show(message) } },
-                        onOpenArtifact: onOpenArtifact)
+                        onOpenArtifact: onOpenArtifact,
+                        groupLists: true)
                 }
                 if let status {
                     HStack(spacing: 10) {
@@ -80,7 +84,7 @@ struct ChatTranscript: View {
 
     private var status: String? {
         if let activity = model.activity { return activity }
-        guard model.isRunning, let last = model.messages.last,
+        guard model.isRunning, !model.sending, let last = model.messages.last,
               last.role == .user || last.text.isEmpty else { return nil }
         return "返答を準備中…"
     }

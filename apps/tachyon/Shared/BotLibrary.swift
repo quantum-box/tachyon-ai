@@ -33,6 +33,7 @@ final class BotLibrary {
     private(set) var chat: BotChat?
     var sheet: BotSheet?
     private var drafts: [String: String] = [:]
+    private var failedSends: [String: [BotSubmission]] = [:]
     private var revision = 0
     // This library belongs to one sign-in and tenant. Keep only the last few
     // private conversations in memory, never a live chat, lease or paging cursor.
@@ -58,12 +59,14 @@ final class BotLibrary {
             items = list.bots
             unread = Set(list.unread ?? [])
             drafts = drafts.filter { entry in items.contains { $0.id == entry.key } }
+            failedSends = failedSends.filter { entry in items.contains { $0.id == entry.key } }
             if let chat {
                 if let updated = items.first(where: { $0.id == chat.bot.id }) {
                     chat.bot = updated
                 } else {
                     close()
                     drafts[chat.bot.id] = nil
+                    failedSends[chat.bot.id] = nil
                     error = "この Bot は削除されたか、共有が終了しました。"
                 }
             }
@@ -92,12 +95,15 @@ final class BotLibrary {
         if !previews.isEmpty && !api.canPreviewHistory() { forgetPreviews() }
         let preview = previews.first { $0.id == id }
         previews.removeAll { $0.id == id }
-        chat = BotChat(bot: bot, library: self, draft: drafts.removeValue(forKey: id) ?? "", preview: preview)
+        chat = BotChat(bot: bot, library: self, draft: drafts.removeValue(forKey: id) ?? "",
+                       preview: preview, failedSends: failedSends.removeValue(forKey: id) ?? [])
     }
 
     func close() {
         guard let chat else { return }
         if !chat.draft.isEmpty { drafts[chat.bot.id] = chat.draft }
+        let remaining = chat.unresolvedSends
+        failedSends[chat.bot.id] = remaining.isEmpty ? nil : remaining
         if let preview = chat.historyPreview {
             previews.append(preview)
             if previews.count > 3 { previews.removeFirst() }
@@ -133,6 +139,7 @@ final class BotLibrary {
         items.removeAll { $0.id == id }
         unread.remove(id)
         drafts[id] = nil
+        failedSends[id] = nil
         sheet = nil
     }
 
@@ -196,6 +203,7 @@ struct BotHistoryPreview {
 struct BotLine: Identifiable {
     var message: ChatMessage
     var notice: BotNotice?
+    var serverMessageID: String?
     var id: UUID { message.id }
 
     /// Tool boundaries can split a single reply. Notices always stand alone.
@@ -208,9 +216,9 @@ struct BotLine: Identifiable {
     static func sameContent(_ lhs: Self, _ rhs: Self) -> Bool {
         let a = lhs.message
         let b = rhs.message
-        return a.role == b.role && a.text == b.text && a.options == b.options
+        return a.role == b.role && a.text == b.text && a.options == b.options && a.delivery == b.delivery
             && a.inertLinks == b.inertLinks
-            && a.failure == b.failure && lhs.notice == rhs.notice
+            && a.failure == b.failure && lhs.notice == rhs.notice && lhs.serverMessageID == rhs.serverMessageID
     }
 }
 
@@ -224,10 +232,31 @@ struct BotLog {
         for chunk in chunks { append(chunk) }
     }
 
+    mutating func beginSend(_ message: ChatMessage) {
+        var user = message
+        user.delivery = .sending
+        lines.append(BotLine(message: user))
+        continuing = false
+    }
+
+    mutating func accept(_ id: UUID) {
+        guard let index = lines.indices.last, lines[index].id == id else { return }
+        lines[index].message.delivery = nil
+    }
+
+    /// A different or longer persisted answer must not redraw the whole
+    /// transcript, including the user's just-sent bubble.
+    mutating func preservePrefix(of previous: BotLog) {
+        for i in lines.indices.prefix(previous.lines.count) {
+            guard BotLine.sameContent(lines[i], previous.lines[i]) else { break }
+            lines[i] = previous.lines[i]
+        }
+    }
+
     mutating func append(_ chunk: BotChunk) {
         switch chunk {
-        case .user(let text):
-            lines.append(BotLine(message: ChatMessage(role: .user, text: text)))
+        case .user(let text, let id):
+            lines.append(BotLine(message: ChatMessage(role: .user, text: text), serverMessageID: id))
         case .text(let text, let completion, let notice, let fieldRead):
             guard !text.isEmpty else { return }
             if continuing, notice == nil, let index = lines.indices.last {
