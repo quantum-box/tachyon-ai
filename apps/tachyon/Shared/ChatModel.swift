@@ -20,6 +20,34 @@ enum ChatErrorMessage {
     }
 }
 
+/// Only a local user row can have a delivery state. A successful HTTP response
+/// ends the send, even if the answer then takes minutes or the stream breaks.
+enum MessageDelivery: Equatable {
+    case sending
+    case failed(String)
+    case unconfirmed(String)
+
+    /// Retrying a turn the server might have received can run and bill it twice.
+    static func failure(_ error: Error, detail: String, beforeRequest: Bool = false) -> Self {
+        if beforeRequest || error is AuthService.AuthError { return .failed(detail) }
+        if case TachyonAPI.APIError.http(let status, _, _) = error,
+           [400, 401, 402, 403, 404, 409, 413, 422, 429].contains(status) {
+            return .failed(detail)
+        }
+        if let network = error as? URLError,
+           [.notConnectedToInternet, .dataNotAllowed, .cannotFindHost, .dnsLookupFailed,
+            .cannotConnectToHost].contains(network.code) {
+            return .failed(detail)
+        }
+        return .unconfirmed("すでに届いている可能性があります。履歴を確認してください。")
+    }
+
+    var canRetry: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+}
+
 struct ChatMessage: Identifiable {
     enum Role {
         case user
@@ -29,6 +57,7 @@ struct ChatMessage: Identifiable {
     let id = UUID()
     let role: Role
     var text: String
+    var delivery: MessageDelivery?
     /// An assistant reply as it arrived, before tool-call markup is hidden from `text`.
     var raw = ""
     /// A problem with the run is not part of the answer the user can copy.
@@ -71,6 +100,56 @@ struct Transcript {
     mutating func appendUser(_ text: String, files: [Attachment]) {
         messages.append(ChatMessage(role: .user, text: text, attachments: files.map(\.filename), files: files))
         lastSource = nil
+    }
+
+    /// A retry reuses the bubble and its original attachments, even when the
+    /// person has already started writing the next message.
+    mutating func beginSend(_ text: String, files: [Attachment]) -> ChatMessage {
+        appendUser(text, files: files)
+        messages[messages.count - 1].delivery = .sending
+        return messages[messages.count - 1]
+    }
+
+    mutating func retry(_ id: UUID) -> ChatMessage? {
+        guard let last = messages.last, last.id == id, last.delivery?.canRetry == true else { return nil }
+        messages[messages.count - 1].delivery = .sending
+        return messages[messages.count - 1]
+    }
+
+    mutating func accept(_ id: UUID) {
+        guard messages.last?.id == id, messages.last?.delivery == .sending else { return }
+        messages[messages.count - 1].delivery = nil
+    }
+
+    mutating func failSend(_ id: UUID, error: Error, beforeRequest: Bool) {
+        guard messages.last?.id == id, messages.last?.delivery == .sending else { return }
+        messages[messages.count - 1].delivery = .failure(
+            error, detail: ChatErrorMessage.describe(error), beforeRequest: beforeRequest)
+    }
+
+    /// A dropped POST may still have reached the server. Only accept a new
+    /// turn following the same history. Replay its display events, never its
+    /// live tool callbacks, and keep the local files and bubble identity.
+    mutating func reconcileSend(_ id: UUID, with history: [AgentEvent]) {
+        guard let user = messages.last, user.id == id, case .unconfirmed = user.delivery else { return }
+        let prior = messages.dropLast().filter { $0.role == .user && $0.delivery == nil }
+        var index = 0
+        for (offset, event) in history.enumerated() {
+            guard case .user(let raw) = event else { continue }
+            let text = SharedSessionText.userMessage(raw).text
+            if index < prior.count {
+                guard prior[index].text == text else { return }
+                index += 1
+                continue
+            }
+            guard text == user.text else { return }
+            messages[messages.count - 1].delivery = nil
+            for part in history.dropFirst(offset + 1) {
+                if case .user = part { break }
+                apply(part)
+            }
+            return
+        }
     }
 
     mutating func apply(_ event: AgentEvent) {
@@ -122,16 +201,25 @@ struct Transcript {
     /// Only offer to put a failed request back when all its files are still
     /// available locally. This is an edit, never an automatic resend.
     var recoverableRequest: ChatMessage? {
+        if let last = messages.last, let delivery = last.delivery, delivery != .sending { return last }
         guard messages.last?.failure != nil, let user = messages.dropLast().last,
               user.role == .user, user.attachments.count == user.files.count,
               !user.text.isEmpty || !user.files.isEmpty else { return nil }
         return user
     }
 
+    mutating func recoverRequest() -> ChatMessage? {
+        guard let user = recoverableRequest else { return nil }
+        // An unconfirmed request might already be in history. Only remove
+        // one we know never ran.
+        if user.delivery?.canRetry == true { messages.removeLast() }
+        return user
+    }
+
     /// Usage events and hidden tool markup can create an assistant message
     /// even when the connection ends without a visible answer.
     mutating func finishReply() {
-        guard let last = messages.last else { return }
+        guard let last = messages.last, last.delivery == nil else { return }
         if last.role == .assistant {
             guard last.failure == nil, !last.stopped, last.options.isEmpty, last.artifacts.isEmpty,
                   last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -141,7 +229,13 @@ struct Transcript {
 
     /// A cancelled generation may not have emitted any text yet. Leave a
     /// visible end to the turn, without presenting a network error.
-    mutating func markStopped() {
+    mutating func markStopped(beforeRequest: Bool = false) {
+        if messages.last?.delivery == .sending {
+            messages[messages.count - 1].delivery = beforeRequest
+                ? .failed("送信を中止しました。")
+                : .unconfirmed("送信を中止しました。すでに届いている可能性があります。")
+            return
+        }
         let index = replyIndex()
         messages[index].stopped = true
         messages[index].options = []
@@ -280,7 +374,7 @@ final class ChatModel: ObservableObject {
 
     /// Picks the project for the chat that has not been sent yet.
     func setNewChatProject(_ id: String?) {
-        guard sessionID == nil else { return }
+        guard sessionID == nil, !isRunning else { return }
         newChatProjectID = id
     }
 
@@ -336,18 +430,26 @@ final class ChatModel: ObservableObject {
 
     var messages: [ChatMessage] { transcript.messages }
 
+    var sending: Bool { messages.last?.delivery == .sending }
+
     var conversationTitle: String {
-        guard let sessionID, let session = sessions.first(where: { $0.id == sessionID }) else {
-            return "Tachyon AI"
+        if let sessionID, let session = sessions.first(where: { $0.id == sessionID }) {
+            return session.displayTitle
         }
-        return session.displayTitle
+        return firstMessageTitle ?? "Tachyon AI"
+    }
+
+    /// Use a short local title while the server creates and names a chat.
+    var firstMessageTitle: String? {
+        guard let first = messages.first, first.role == .user else { return nil }
+        return first.text.prefix(60).split(whereSeparator: \.isNewline).first.map(String.init)
     }
 
     private let api: TachyonAPI
     @Published private(set) var bots: BotLibrary
     /// The configured default chat model, known once the model list has loaded.
     private var defaultModel: String?
-    private var turn: Task<Void, Never>?
+    private(set) var turn: Task<Void, Never>?
     /// Client tool calls (page reads, workspace tools) the agent is waiting on; they end
     /// with the turn that asked for them.
     private var pageReads: [Task<Void, Never>] = []
@@ -407,9 +509,15 @@ final class ChatModel: ObservableObject {
     }
 
     func restoreRequest() {
-        guard canRestoreRequest, let user = transcript.recoverableRequest else { return }
+        guard canRestoreRequest, let user = transcript.recoverRequest() else { return }
         drafts.current = ChatDrafts.Draft(text: user.text, files: user.files)
         attachmentError = nil
+    }
+
+    func retrySend(_ id: UUID) {
+        guard !isRunning, !isLoadingHistory, historyError == nil,
+              let user = transcript.retry(id) else { return }
+        run(user)
     }
 
     /// Sends the draft and its attachments, or a suggested answer on its own.
@@ -423,14 +531,17 @@ final class ChatModel: ObservableObject {
         }
         guard !task.isEmpty, !isRunning, !isLoadingHistory, historyError == nil else { return }
         if text == nil {
-            // What the user wrote themselves spells their product and proper names right.
-            Vocabulary.shared.learn(fromTyped: task)
             drafts.current = ChatDrafts.Draft()
             attachmentError = nil
         }
-        transcript.appendUser(task, files: files)
+        let user = transcript.beginSend(task, files: files)
+        run(user)
+        if text == nil { Vocabulary.shared.learn(fromTyped: task) }
+    }
+
+    private func run(_ user: ChatMessage) {
         isRunning = true
-        activity = "接続中…"
+        activity = nil
         let project = currentProject
         var tools = clientTools
         if project?.folderBookmark != nil {
@@ -453,14 +564,19 @@ final class ChatModel: ObservableObject {
                 } else {
                     sessionID = try await api.createSession(projectID: project?.id)
                     guard generation == self.generation else { return }
+                    sessions.removeAll { $0.id == sessionID }
                     sessions.insert(
-                        SessionSummary(id: sessionID, name: nil, updatedAt: Date(), projectID: project?.id), at: 0)
+                        SessionSummary(id: sessionID, name: firstMessageTitle, updatedAt: Date(), projectID: project?.id), at: 0)
                     self.sessionID = sessionID
                 }
                 let events = api.execute(
-                    sessionID: sessionID, task: task, model: selectedModel, effort: effort,
-                    attachments: files, clientTools: tools, instructions: project?.agentInstructions,
-                    maximumOutputTokens: offersArtifacts ? ArtifactTools.maximumOutputTokens : nil)
+                    sessionID: sessionID, task: user.text, model: selectedModel, effort: effort,
+                    attachments: user.files, clientTools: tools, instructions: project?.agentInstructions,
+                    maximumOutputTokens: offersArtifacts ? ArtifactTools.maximumOutputTokens : nil
+                ) { [self] in
+                    guard generation == self.generation else { return }
+                    transcript.accept(user.id)
+                }
                 for try await event in events {
                     guard generation == self.generation else { return }
                     if case .usage(let usage) = event {
@@ -487,13 +603,14 @@ final class ChatModel: ObservableObject {
                         transcript.apply(event)
                     }
                 }
-            } catch is CancellationError {
-                // Stopped by the user; keep what arrived.
-            } catch let error as URLError where error.code == .cancelled {
-                // Same: the connection was closed on purpose.
             } catch {
-                guard generation == self.generation else { return }
-                transcript.apply(.failure(ChatErrorMessage.describe(error)))
+                // stop() and changing conversations both invalidate this turn.
+                guard generation == self.generation, !Task.isCancelled else { return }
+                if sending {
+                    transcript.failSend(user.id, error: error, beforeRequest: sessionID == nil)
+                } else {
+                    transcript.apply(.failure(ChatErrorMessage.describe(error)))
+                }
             }
             guard generation == self.generation else { return }
             transcript.finishReply()
@@ -502,8 +619,13 @@ final class ChatModel: ObservableObject {
             // The run is over (finished, failed or ended by the server): a prompt still
             // open would answer a run that is gone.
             cancelPageReads()
+            if let sessionID, case .unconfirmed = messages.last?.delivery {
+                let history = try? await api.history(sessionID: sessionID)
+                guard generation == self.generation, !Task.isCancelled else { return }
+                if let history { transcript.reconcileSend(user.id, with: history) }
+            }
             // The server names a conversation after its first turn.
-            await refreshSessions()
+            if sessionID != nil { await refreshSessions() }
         }
     }
 
@@ -625,7 +747,7 @@ final class ChatModel: ObservableObject {
         turn?.cancel()
         turn = nil
         cancelPageReads()
-        transcript.markStopped()
+        transcript.markStopped(beforeRequest: sessionID == nil)
         isRunning = false
         activity = nil
     }
@@ -842,6 +964,11 @@ final class ChatModel: ObservableObject {
 
     private func resetConversation() {
         stop()
+        // Moving away before a new session exists, or after a refusal,
+        // must not discard the request or replace a later draft.
+        if let user = messages.last, user.delivery?.canRetry == true {
+            drafts.keepUnsent(user, projectID: currentProject?.id)
+        }
         generation += 1
         turn = nil
         transcript = Transcript()

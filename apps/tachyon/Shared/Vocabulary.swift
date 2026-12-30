@@ -156,24 +156,33 @@ final class Vocabulary: ObservableObject {
         recentDictations = Array((recentDictations + [text.lowercased()]).suffix(5))
     }
 
-    /// Picks up the names in text the user typed.
+    /// Extract names off the chat's send path. A long pasted message can
+    /// contain hundreds of terms. Publish and persist them in one batch.
     func learn(fromTyped text: String) {
         guard Preferences.autoLearnTerms else { return }
-        for term in TermLearning.terms(in: text) {
-            // A word that a dictation just wrote may be in this text because it was
-            // dictated: that spelling is the model's, and not known to be right.
-            let lowered = term.lowercased()
-            guard !recentDictations.contains(where: { $0.contains(lowered) }) else { continue }
-            record(heard: "", written: term)
+        let recent = recentDictations
+        Task(priority: .utility) {
+            let terms = await Task.detached(priority: .utility) {
+                TermLearning.terms(in: text).filter { term in
+                    let lowered = term.lowercased()
+                    return !recent.contains(where: { $0.contains(lowered) })
+                }
+            }.value
+            guard Preferences.autoLearnTerms, !terms.isEmpty else { return }
+            var items = learned
+            for term in terms { record(heard: "", written: term, in: &items) }
+            if items != learned { learned = items }
         }
     }
 
     /// Picks up a word the user rewrote after a dictation was pasted.
     func learn(_ corrections: [TermLearning.Correction]) {
         guard Preferences.autoLearnTerms else { return }
+        var items = learned
         for correction in corrections {
-            record(heard: correction.heard, written: correction.written)
+            record(heard: correction.heard, written: correction.written, in: &items)
         }
+        if items != learned { learned = items }
     }
 
     /// Deletes a learned word for good.
@@ -186,13 +195,12 @@ final class Vocabulary: ObservableObject {
         UserDefaults.standard.set(Array(dismissed), forKey: Self.dismissedKey)
     }
 
-    private func record(heard: String, written: String) {
+    private func record(heard: String, written: String, in items: inout [Learned]) {
         let key = written.lowercased()
         guard !dismissed.contains(key),
               !entries.contains(where: { $0.written.trimmingCharacters(in: .whitespaces).lowercased() == key })
         else { return }
 
-        var items = learned
         var item = Learned(heard: heard, written: written, fixes: heard.isEmpty ? 0 : 1, lastSeen: Date())
         if let index = items.firstIndex(where: { $0.written.lowercased() == key }) {
             let known = items.remove(at: index)
@@ -205,6 +213,6 @@ final class Vocabulary: ObservableObject {
             }
         }
         items.insert(item, at: 0)
-        learned = Array(items.prefix(Self.maximumLearned))
+        if items.count > Self.maximumLearned { items.removeLast(items.count - Self.maximumLearned) }
     }
 }

@@ -561,7 +561,7 @@ private struct ProjectControl: View {
     var body: some View {
         if model.projects.isEmpty {
             EmptyView()
-        } else if model.sessionID == nil {
+        } else if model.sessionID == nil && !model.isRunning {
             Menu {
                 Picker("プロジェクト", selection: Binding(
                     get: { model.newChatProjectID },

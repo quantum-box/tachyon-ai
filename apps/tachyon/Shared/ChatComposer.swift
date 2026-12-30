@@ -65,7 +65,10 @@ struct SendButton: View {
     var didSend: () -> Void = {}
 
     private var enabled: Bool { model.isRunning || (model.canSend && inputReady) }
-    private var title: String { model.isRunning ? "生成を停止" : "送信" }
+    private var title: String {
+        if model.sending { return "送信を中止" }
+        return model.isRunning ? "生成を停止" : "送信"
+    }
 
     var body: some View {
         Button {

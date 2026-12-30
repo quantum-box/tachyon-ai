@@ -31,6 +31,15 @@ struct ChatDrafts {
 
     func hasDraft(for id: String) -> Bool { saved[id] != nil }
 
+    mutating func keepUnsent(_ message: ChatMessage, projectID: String?) {
+        let request = Draft(text: message.text, files: message.files)
+        if current.isEmpty {
+            current = request
+        } else {
+            unsent.insert(Unsent(draft: request, projectID: projectID), at: 0)
+        }
+    }
+
     /// Returning from a Bot must not make a second copy of the active draft.
     func visibleUnsent(includeCurrent: Bool, projectID: String?) -> [Unsent] {
         guard includeCurrent, !current.isEmpty else { return unsent }

@@ -154,7 +154,7 @@ struct BotChatView: View {
                         if !chat.needsRefresh && chat.log.lines.isEmpty {
                             ProgressView("会話を読み込み中…").frame(maxWidth: .infinity).padding(.top, 50)
                         }
-                    } else if chat.log.lines.isEmpty {
+                    } else if chat.log.lines.isEmpty && chat.failedSends.isEmpty {
                         welcome
                     }
                     if chat.before != nil {
@@ -172,10 +172,21 @@ struct BotChatView: View {
                     rows(chat.earlier, history: true)
                     rows(chat.log.lines, history: false)
                         .disabled(!chat.loaded)
-                    if chat.sending || chat.answering {
+                    if chat.loaded {
+                        ForEach(chat.failedSends) { item in
+                            MessageRow(message: item.user, isStreaming: false, onOption: nil,
+                                       onRestore: chat.canWrite && chat.draft.isEmpty ? {
+                                           chat.restoreSend(item.id)
+                                           focused = true
+                                       } : nil,
+                                       onRetry: chat.canWrite ? { chat.retrySend(item.id) } : nil)
+                        }
+                    }
+                    if !chat.submitting && (chat.sending || chat.answering) {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
-                            Text("返答中です。画面を閉じても続きます。").zoomedFont(.callout)
+                            Text(chat.sending ? "返答中です。画面を閉じても続きます。" : "最新の会話を確認中…")
+                                .zoomedFont(.callout)
                         }
                         .foregroundStyle(.secondary)
                     }
@@ -189,6 +200,9 @@ struct BotChatView: View {
             .defaultScrollAnchor(.top, for: .alignment)
             .onScrollGeometryChange(for: Bool.self, of: Self.isAtBottom) { _, shown in atBottom = shown }
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: chat.sending) {
+                if chat.sending { proxy.scrollTo("bot-bottom", anchor: .bottom) }
+            }
             .onChange(of: chat.log.lines.last?.message.text) { previous, _ in
                 // Revalidating an unchanged preview must not move someone
                 // who has already started scrolling through the conversation.
@@ -238,7 +252,7 @@ struct BotChatView: View {
     }
 
     private func rating(_ notice: BotNotice, value: String, icon: String, label: String) -> some View {
-        let chosen = notice.rating == value
+        let chosen = chat.displayedRating(notice) == value
         return Button {
             Task { await chat.rate(notice, value) }
         } label: {

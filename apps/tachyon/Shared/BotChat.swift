@@ -1,6 +1,52 @@
 import Foundation
 import Observation
 
+/// Keep only the local message and an anchor, never a second copy of the
+/// transcript. Older servers omit message_id, so fall back to the user count.
+struct BotSubmission: Identifiable {
+    private(set) var user: ChatMessage
+    private let previousID: String?
+    private let priorUsers: Int
+    var id: UUID { user.id }
+
+    init(user: ChatMessage, after log: BotLog) {
+        self.user = user
+        self.user.delivery = nil
+        let previous = log.lines.lazy.filter { $0.message.role == .user }
+        previousID = previous.last?.serverMessageID
+        priorUsers = previous.count
+    }
+
+    func interrupted(_ delivery: MessageDelivery = .unconfirmed("すでに届いている可能性があります。履歴を確認してください。")) -> Self {
+        var copy = self
+        copy.user.delivery = delivery
+        return copy
+    }
+
+    /// Claim at most one new row. A 4xx refusal is final, so a similar
+    /// question sent later must not be mistaken for this one.
+    func reconcile(in log: inout BotLog, claimed: inout Set<Int>) -> Bool {
+        guard user.delivery?.canRetry != true else { return false }
+        let users = log.lines.indices.filter { log.lines[$0].message.role == .user }
+        let first: Int
+        if let previousID {
+            guard let anchor = users.firstIndex(where: { log.lines[$0].serverMessageID == previousID }) else {
+                return false
+            }
+            first = anchor + 1
+        } else {
+            first = priorUsers
+        }
+        guard let i = users.dropFirst(first).first(where: {
+            !claimed.contains($0) && log.lines[$0].message.text == user.text
+        }) else { return false }
+        claimed.insert(i)
+        log.lines[i].message = user
+        log.lines[i].message.delivery = nil
+        return true
+    }
+}
+
 /// One person's chat with one Bot. Each selection gets a fresh instance.
 /// Only the server owns the turn; cancelling the reader cannot stop the Bot.
 @MainActor
@@ -31,24 +77,33 @@ final class BotChat {
     private(set) var loadingEarlier = false
     private(set) var sending = false
     private(set) var answering = false
+    private(set) var failedSends: [BotSubmission]
+    /// The stream can end before a new row is visible to the history reader.
+    /// Only a *new* user row can confirm this send, even for repeated text.
+    private var awaitingHistory: BotSubmission?
     private(set) var needsRefresh = false
     private(set) var changing = false
     private(set) var rating: String?
+    private var proposedRating: String?
+    private var ratingRevision = 0
     private(set) var before: String?
     private var start: String?
     private var readingNotice = false
     private var historyRevision = 0
+    private var sendRevision = 0
     private var triggerRevision = 0
     private var left = false
     @ObservationIgnored private(set) var stream: Task<Void, Never>?
     @ObservationIgnored private var previewExpiry: ContinuousClock.Instant?
 
-    init(bot: BotInfo, library: BotLibrary, draft: String = "", preview: BotHistoryPreview? = nil) {
+    init(bot: BotInfo, library: BotLibrary, draft: String = "", preview: BotHistoryPreview? = nil,
+         failedSends: [BotSubmission] = []) {
         self.bot = bot
         self.library = library
         self.api = library.api
         self.friends = BotFriends(bot: bot, api: library.api)
         self.draft = draft
+        self.failedSends = failedSends
         if let preview, bot.isPrivateOwner, preview.id == bot.id {
             log = preview.log
             previewExpiry = preview.expires
@@ -57,11 +112,16 @@ final class BotChat {
 
     var historyPreview: BotHistoryPreview? {
         guard let expiry = previewExpiry, let library, expiry > library.now(),
-              bot.isPrivateOwner, !left, !sending, !answering, !needsRefresh,
+              bot.isPrivateOwner, !left, !sending, !answering, !needsRefresh, awaitingHistory == nil,
               api.canPreviewHistory() else { return nil }
         return BotHistoryPreview(id: bot.id, expires: expiry, log: log)
     }
 
+    var submitting: Bool { log.lines.last?.message.delivery == .sending }
+    var unresolvedSends: [BotSubmission] {
+        guard let pending = awaitingHistory, submitting || !sending else { return failedSends }
+        return failedSends + [pending.interrupted()]
+    }
     var canWrite: Bool { loaded && !answering && !sending && !needsRefresh && !left }
     var canSend: Bool {
         canWrite && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !tooLong
@@ -90,6 +150,7 @@ final class BotChat {
         guard !left, !sending else { return }
         historyRevision += 1
         let revision = historyRevision
+        let ratings = ratingRevision
         let allowPreview = bot.isPrivateOwner && api.canPreviewHistory()
         do {
             let page = try await api.history(bot.id, from: start)
@@ -98,10 +159,40 @@ final class BotChat {
                 start = cursor
                 before = page.hasEarlier ? cursor : nil
             }
-            let next = BotLog(page.messages)
+            var next = BotLog(page.messages)
+            if ratings != ratingRevision {
+                // An older GET can finish after the rating PUT. Keep the
+                // confirmed local rating until the next fresh read.
+                for i in next.lines.indices {
+                    if let id = next.lines[i].notice?.id,
+                       let saved = log.lines.first(where: { $0.notice?.id == id })?.notice {
+                        next.lines[i].notice?.rating = saved.rating
+                    }
+                }
+            }
+            var claimed = Set<Int>()
+            if let pending = awaitingHistory {
+                if pending.reconcile(in: &next, claimed: &claimed) {
+                    library?.didTalk(bot.id)
+                } else if page.answering {
+                    // A disconnected stream may still be writing the turn.
+                    // Do not roll it back, enable resend, or cache the partial log.
+                    answering = true
+                    needsRefresh = false
+                    error = nil
+                    return
+                } else {
+                    failedSends.append(pending.interrupted())
+                }
+                awaitingHistory = nil
+            }
+            if !failedSends.isEmpty {
+                failedSends.removeAll { $0.reconcile(in: &next, claimed: &claimed) }
+            }
             // Preserve row identities across periodic reads and over the handover
             // from a stream to the persisted reply.
             if !next.lines.elementsEqual(log.lines, by: BotLine.sameContent) {
+                next.preservePrefix(of: log)
                 log = next
             }
             answering = page.answering
@@ -123,6 +214,8 @@ final class BotChat {
         historyRevision += 1
         previewExpiry = nil
         stream?.cancel()
+        awaitingHistory = nil
+        if BotLibrary.accessLost(error) { failedSends = [] }
         sending = false
         answering = false
         earlier = []
@@ -153,39 +246,70 @@ final class BotChat {
     func send(_ choice: String? = nil) {
         let text = (choice ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard canWrite, !text.isEmpty, text.utf8.count <= 64 * 1024 else { return }
-        historyRevision += 1
-        previewExpiry = nil
-        let oldCount = log.lines.count
         if choice == nil { draft = "" }
+        startSend(ChatMessage(role: .user, text: text), restoreDraft: choice == nil)
+    }
+
+    func retrySend(_ id: UUID) {
+        guard canWrite, let i = failedSends.firstIndex(where: { $0.id == id }),
+              failedSends[i].user.delivery?.canRetry == true else { return }
+        startSend(failedSends.remove(at: i).user, restoreDraft: false)
+    }
+
+    func restoreSend(_ id: UUID) {
+        guard canWrite, draft.isEmpty, let i = failedSends.firstIndex(where: { $0.id == id }) else { return }
+        draft = failedSends.remove(at: i).user.text
+    }
+
+    private func startSend(_ user: ChatMessage, restoreDraft: Bool) {
+        historyRevision += 1
+        sendRevision += 1
+        let revision = sendRevision
+        previewExpiry = nil
+        let submission = BotSubmission(user: user, after: log)
+        awaitingHistory = submission
         error = nil
         sending = true
-        log.append(.user(text))
+        log.beginSend(user)
         stream = Task {
-            defer { stream = nil }
-            var failure: Error?
+            defer { if sendRevision == revision { stream = nil } }
+            guard !left, !Task.isCancelled else { return }
+            var failure: MessageDelivery?
             do {
-                try await api.send(text, to: bot.id) { chunk in
-                    guard !Task.isCancelled else { return }
+                try await api.send(user.text, to: bot.id, accepted: {
+                    guard !left, !Task.isCancelled else { return }
+                    log.accept(user.id)
+                    library?.didTalk(bot.id)
+                }) { chunk in
+                    guard !left, !Task.isCancelled else { return }
                     if case .user = chunk { return } // Already shown above.
                     log.append(chunk)
                 }
             } catch {
-                failure = error
+                guard !left, !Task.isCancelled else { return }
+                if BotLibrary.accessLost(error) {
+                    if restoreDraft && draft.isEmpty { draft = user.text }
+                    return discardHistory(error)
+                }
+                if submitting { failure = .failure(error, detail: BotLibrary.message(error)) }
             }
             guard !left, !Task.isCancelled else { return }
             sending = false
             // Keep submission disabled until the server says the lease was released.
             answering = true
-            if failure == nil { library?.didTalk(bot.id) }
+            if case .failed(let reason) = failure {
+                log.lines.removeLast()
+                awaitingHistory = nil
+                if restoreDraft && draft.isEmpty {
+                    draft = user.text
+                    error = reason
+                } else {
+                    failedSends.append(submission.interrupted(.failed(reason)))
+                }
+            } else if let failure, let i = log.lines.indices.last {
+                log.lines[i].message.delivery = failure
+            }
             await refresh()
-            guard !left, let failure else { return }
-            let reached = !needsRefresh && log.lines.dropFirst(oldCount).contains {
-                $0.message.role == .user && $0.message.text == text
-            }
-            if !reached {
-                if choice == nil, draft.isEmpty { draft = text }
-                error = BotLibrary.message(failure)
-            }
         }
     }
 
@@ -230,19 +354,29 @@ final class BotChat {
         }
     }
 
+    /// A pending vote is presentation-only. A failed PUT reveals the most
+    /// recent server value and a pending vote never enters the history preview.
+    func displayedRating(_ notice: BotNotice) -> String? {
+        rating == notice.id ? proposedRating : notice.rating
+    }
+
     func rate(_ notice: BotNotice, _ choice: String) async {
         guard loaded, !left, notice.rateable, rating == nil else { return }
         let value = choice == notice.rating ? nil : choice
         rating = notice.id
-        defer { rating = nil }
+        proposedRating = value
+        defer { rating = nil; proposedRating = nil }
         do {
             try await api.rate(bot.id, notice: notice.id, rating: value)
+            guard loaded, !left else { return }
+            ratingRevision += 1
             if let i = log.lines.firstIndex(where: { $0.notice?.id == notice.id }) {
                 log.lines[i].notice?.rating = value
             } else if let i = earlier.firstIndex(where: { $0.notice?.id == notice.id }) {
                 earlier[i].notice?.rating = value
             }
         } catch {
+            guard loaded, !left else { return }
             self.error = BotLibrary.message(error)
         }
     }
