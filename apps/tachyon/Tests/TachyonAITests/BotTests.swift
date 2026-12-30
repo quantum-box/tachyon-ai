@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import TachyonAI
 
@@ -318,6 +319,20 @@ final class BotTests: XCTestCase {
         XCTAssertNil(library.chat)
         XCTAssertTrue(library.unread.isEmpty)
         XCTAssertNotNil(library.error)
+    }
+
+    func testBotBottomUsesViewportEvenWhenLastRowIsNoLongerMounted() {
+        func atBottom(_ y: CGFloat, height: CGFloat = 2400) -> Bool {
+            BotChatView.isAtBottom(ScrollGeometry(
+                contentOffset: CGPoint(x: 0, y: y), contentSize: CGSize(width: 390, height: height),
+                contentInsets: EdgeInsets(top: 0, leading: 0, bottom: 80, trailing: 0),
+                containerSize: CGSize(width: 390, height: 800)))
+        }
+        XCTAssertTrue(atBottom(0, height: 300))
+        XCTAssertTrue(atBottom(1680))
+        XCTAssertTrue(atBottom(1650))
+        XCTAssertFalse(atBottom(1600)) // The composer would cover the end.
+        XCTAssertFalse(atBottom(80)) // Jumped two viewports in a single event.
     }
 
     func testReopenShowsPrivateHistoryBeforeRefreshButCannotActOnIt() async throws {

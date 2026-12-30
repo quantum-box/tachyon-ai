@@ -137,6 +137,13 @@ struct BotChatView: View {
         .padding(.vertical, 8)
     }
 
+    // A fast scroll can remove the last lazy row before it reports becoming
+    // invisible. Use the viewport for both read receipts and the return button.
+    static func isAtBottom(_ geometry: ScrollGeometry) -> Bool {
+        let bottom = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
+        return bottom - geometry.contentOffset.y <= 32 // bottom padding, spacer and marker
+    }
+
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -171,7 +178,6 @@ struct BotChatView: View {
                         .foregroundStyle(.secondary)
                     }
                     Color.clear.frame(height: 2).id("bot-bottom")
-                        .onScrollVisibilityChange(threshold: 0.1) { shown in atBottom = shown }
                 }
                 .frame(maxWidth: 780)
                 .padding(16)
@@ -179,6 +185,7 @@ struct BotChatView: View {
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
+            .onScrollGeometryChange(for: Bool.self, of: Self.isAtBottom) { _, shown in atBottom = shown }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: chat.log.lines.last?.message.text) { previous, _ in
                 // Revalidating an unchanged preview must not move someone
