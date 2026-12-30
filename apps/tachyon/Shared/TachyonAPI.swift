@@ -495,7 +495,13 @@ final class TachyonAPI {
         let console = BotConsole(endpoint: settings.apiURL, tenant: tenant)
         let scope = BotMacScope(endpoint: settings.apiURL, tenant: tenant,
                                 accessToken: settings.apiKey == nil ? auth.credentials?.accessToken : nil)
-        return BotAPI(session: session, console: console, macScope: scope) { [self] method, path, query, body in
+        // A config file change can switch the server or credentials without a sign-out.
+        let canPreview = { [auth, endpoint = settings.apiURL] in
+            let current = Settings.load()
+            return auth.contextID == context && auth.isLoggedIn && current.apiKey == nil
+                && current.apiURL == endpoint && (current.operatorID ?? auth.credentials?.operatorID) == tenant
+        }
+        return BotAPI(session: session, console: console, macScope: scope, canPreviewHistory: canPreview) { [self] method, path, query, body in
             guard auth.contextID == context else { throw CancellationError() }
             let config = try await auth.config()
             try Task.checkCancellation()

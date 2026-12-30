@@ -12,15 +12,17 @@ import UIKit
 struct MarkdownView: View, Equatable {
     let source: String
     let inertLinks: Bool
+    let groupLists: Bool
 
     /// `inertLinks` shows only the text of a link, with nothing to open.
-    init(_ source: String, inertLinks: Bool = false) {
+    init(_ source: String, inertLinks: Bool = false, groupLists: Bool = false) {
         self.source = source
         self.inertLinks = inertLinks
+        self.groupLists = groupLists
     }
 
     var body: some View {
-        let blocks = MarkdownBlock.parse(source)
+        let blocks = MarkdownBlock.parse(source, groupLists: groupLists)
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 MarkdownBlockView(block: block, inertLinks: inertLinks).equatable()
@@ -47,12 +49,16 @@ private struct MarkdownBlockView: View, Equatable {
                 .accessibilityAddTraits(.isHeader)
                 #endif
                 .padding(.top, level <= 2 ? 4 : 0)
-        case .listItem(let indent, let marker, let text):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(marker)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-                Text(inline(text)).textSelection(.enabled)
+        case .list(let indent, let items):
+            Group {
+                if items.count == 1, let item = items.first {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(item.marker).foregroundStyle(.secondary).monospacedDigit()
+                        Text(inline(item.text)).textSelection(.enabled)
+                    }
+                } else {
+                    Text(MarkdownInline.list(items, inertLinks: inertLinks)).textSelection(.enabled)
+                }
             }
             .padding(.leading, CGFloat(min(indent, 5)) * 16)
             // List items sit closer together than paragraphs.
@@ -124,6 +130,20 @@ private struct MarkdownBlockView: View, Equatable {
 }
 
 enum MarkdownInline {
+    /// Parse each item separately so an unmatched delimiter or link in one
+    /// item cannot change the styling or destination of the following item.
+    static func list(_ items: [MarkdownListItem], inertLinks: Bool) -> AttributedString {
+        var result = AttributedString()
+        for item in items {
+            if !result.characters.isEmpty { result += AttributedString("\n") }
+            var marker = AttributedString(item.marker + " ")
+            marker.foregroundColor = .secondary
+            result += marker
+            result += parse(item.text, inertLinks: inertLinks)
+        }
+        return result
+    }
+
     /// Bold, italics, inline code, links.
     static func parse(_ text: String, inertLinks: Bool = false) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -136,24 +156,35 @@ enum MarkdownInline {
     }
 }
 
+struct MarkdownListItem: Equatable {
+    let marker: String
+    let text: String
+}
+
 enum MarkdownBlock: Equatable {
     case paragraph(String)
     case heading(level: Int, text: String)
-    case listItem(indent: Int, marker: String, text: String)
+    case list(indent: Int, items: [MarkdownListItem])
     case code(language: String, text: String)
     case quote(String)
     case rule
     case table([[String]])
 
-    static func parse(_ source: String) -> [MarkdownBlock] {
+    static func parse(_ source: String, groupLists: Bool = false) -> [MarkdownBlock] {
         var blocks: [MarkdownBlock] = []
         var paragraph: [String] = []
         var quote: [String] = []
         var table: [[String]] = []
         var code: [String]?
         var language = ""
+        var list: [MarkdownListItem] = []
+        var listIndent = 0
 
         func flush() {
+            if !list.isEmpty {
+                blocks.append(.list(indent: listIndent, items: list))
+                list = []
+            }
             if !paragraph.isEmpty {
                 blocks.append(.paragraph(paragraph.joined(separator: "\n")))
                 paragraph = []
@@ -195,9 +226,12 @@ enum MarkdownBlock: Equatable {
             } else if trimmed.count >= 3, Set(trimmed).isSubset(of: ["-", "*", "_"]), Set(trimmed).count == 1 {
                 flush()
                 blocks.append(.rule)
-            } else if let item = listItem(line) {
-                flush()
-                blocks.append(item)
+            } else if let (indent, item) = listItem(line) {
+                // One selectable Text per small run keeps a long Bot reply
+                // cheap to lay out and bounds reparsing while it streams.
+                if !groupLists || list.isEmpty || listIndent != indent || list.count == 16 { flush() }
+                listIndent = indent
+                list.append(item)
             } else if trimmed.hasPrefix(">") {
                 if quote.isEmpty { flush() }
                 quote.append(trimmed.dropFirst().trimmingCharacters(in: .whitespaces))
@@ -209,7 +243,7 @@ enum MarkdownBlock: Equatable {
                 let isSeparator = cells.allSatisfy { !$0.isEmpty && Set($0).isSubset(of: ["-", ":"]) }
                 if !isSeparator { table.append(cells) }
             } else {
-                if !quote.isEmpty || !table.isEmpty { flush() }
+                if !quote.isEmpty || !table.isEmpty || !list.isEmpty { flush() }
                 paragraph.append(trimmed)
             }
         }
@@ -227,18 +261,18 @@ enum MarkdownBlock: Equatable {
         return .heading(level: hashes, text: line.dropFirst(hashes).trimmingCharacters(in: .whitespaces))
     }
 
-    private static func listItem(_ line: String) -> MarkdownBlock? {
+    private static func listItem(_ line: String) -> (Int, MarkdownListItem)? {
         let leading = line.prefix { $0 == " " || $0 == "\t" }
         let indent = leading.reduce(0) { $0 + ($1 == "\t" ? 2 : 1) } / 2
         let body = line.dropFirst(leading.count)
 
         for bullet in ["- ", "* ", "+ "] where body.hasPrefix(bullet) {
-            return .listItem(indent: indent, marker: "•", text: String(body.dropFirst(2)))
+            return (indent, MarkdownListItem(marker: "•", text: String(body.dropFirst(2))))
         }
         let digits = body.prefix { $0.isNumber }
         let rest = body.dropFirst(digits.count)
         if !digits.isEmpty, digits.count <= 3, rest.hasPrefix(". ") || rest.hasPrefix(") ") {
-            return .listItem(indent: indent, marker: "\(digits).", text: String(rest.dropFirst(2)))
+            return (indent, MarkdownListItem(marker: "\(digits).", text: String(rest.dropFirst(2))))
         }
         return nil
     }

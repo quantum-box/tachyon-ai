@@ -8,6 +8,10 @@ import Observation
 final class BotChat {
     var bot: BotInfo {
         didSet {
+            if !bot.isPrivateOwner {
+                previewExpiry = nil
+                if !loaded { log = BotLog() }
+            }
             if bot.canHaveFriends != oldValue.canHaveFriends {
                 friends.invalidate()
                 friends = BotFriends(bot: bot, api: api)
@@ -37,13 +41,25 @@ final class BotChat {
     private var triggerRevision = 0
     private var left = false
     @ObservationIgnored private(set) var stream: Task<Void, Never>?
+    @ObservationIgnored private var previewExpiry: ContinuousClock.Instant?
 
-    init(bot: BotInfo, library: BotLibrary, draft: String = "") {
+    init(bot: BotInfo, library: BotLibrary, draft: String = "", preview: BotHistoryPreview? = nil) {
         self.bot = bot
         self.library = library
         self.api = library.api
         self.friends = BotFriends(bot: bot, api: library.api)
         self.draft = draft
+        if let preview, bot.isPrivateOwner, preview.id == bot.id {
+            log = preview.log
+            previewExpiry = preview.expires
+        }
+    }
+
+    var historyPreview: BotHistoryPreview? {
+        guard let expiry = previewExpiry, let library, expiry > library.now(),
+              bot.isPrivateOwner, !left, !sending, !answering, !needsRefresh,
+              api.canPreviewHistory() else { return nil }
+        return BotHistoryPreview(id: bot.id, expires: expiry, log: log)
     }
 
     var canWrite: Bool { loaded && !answering && !sending && !needsRefresh && !left }
@@ -52,7 +68,8 @@ final class BotChat {
     }
     var tooLong: Bool { draft.utf8.count > 64 * 1024 }
     var lastUnread: String? {
-        (log.lines.last { $0.notice?.read == false } ?? earlier.last { $0.notice?.read == false })?.notice?.id
+        guard loaded else { return nil }
+        return (log.lines.last { $0.notice?.read == false } ?? earlier.last { $0.notice?.read == false })?.notice?.id
     }
 
     func leave() {
@@ -73,6 +90,7 @@ final class BotChat {
         guard !left, !sending else { return }
         historyRevision += 1
         let revision = historyRevision
+        let allowPreview = bot.isPrivateOwner && api.canPreviewHistory()
         do {
             let page = try await api.history(bot.id, from: start)
             guard !left, revision == historyRevision else { return }
@@ -87,21 +105,33 @@ final class BotChat {
                 log = next
             }
             answering = page.answering
+            previewExpiry = allowPreview && bot.isPrivateOwner && api.canPreviewHistory()
+                ? library?.now().advanced(by: .seconds(60)) : nil
             loaded = true
             if needsRefresh { error = nil }
             needsRefresh = false
         } catch {
             guard !left, revision == historyRevision, !Task.isCancelled else { return }
-            if case TachyonAPI.APIError.http(let code, _, _) = error, [401, 403, 404].contains(code) {
-                earlier = []
-                log = BotLog()
-                start = nil
-                before = nil
-                loaded = false
-            }
+            if !loaded || BotLibrary.accessLost(error) { return discardHistory(error) }
             needsRefresh = true
             self.error = BotLibrary.message(error)
         }
+    }
+
+    func discardHistory(_ error: Error) {
+        if BotLibrary.accessLost(error) { library?.forgetPreviews() }
+        historyRevision += 1
+        previewExpiry = nil
+        stream?.cancel()
+        sending = false
+        answering = false
+        earlier = []
+        log = BotLog()
+        start = nil
+        before = nil
+        loaded = false
+        needsRefresh = true
+        self.error = BotLibrary.message(error)
     }
 
     func readEarlier() async {
@@ -114,6 +144,8 @@ final class BotChat {
             earlier.insert(contentsOf: BotLog(page.messages).lines, at: 0)
             before = page.hasEarlier && page.start != cursor ? page.start : nil
         } catch {
+            guard !left, before == cursor, !Task.isCancelled else { return }
+            if BotLibrary.accessLost(error) { return discardHistory(error) }
             self.error = BotLibrary.message(error)
         }
     }
@@ -122,6 +154,7 @@ final class BotChat {
         let text = (choice ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard canWrite, !text.isEmpty, text.utf8.count <= 64 * 1024 else { return }
         historyRevision += 1
+        previewExpiry = nil
         let oldCount = log.lines.count
         if choice == nil { draft = "" }
         error = nil
@@ -132,13 +165,14 @@ final class BotChat {
             var failure: Error?
             do {
                 try await api.send(text, to: bot.id) { chunk in
+                    guard !Task.isCancelled else { return }
                     if case .user = chunk { return } // Already shown above.
                     log.append(chunk)
                 }
             } catch {
                 failure = error
             }
-            guard !left else { return }
+            guard !left, !Task.isCancelled else { return }
             sending = false
             // Keep submission disabled until the server says the lease was released.
             answering = true
@@ -197,7 +231,7 @@ final class BotChat {
     }
 
     func rate(_ notice: BotNotice, _ choice: String) async {
-        guard !left, notice.rateable, rating == nil else { return }
+        guard loaded, !left, notice.rateable, rating == nil else { return }
         let value = choice == notice.rating ? nil : choice
         rating = notice.id
         defer { rating = nil }

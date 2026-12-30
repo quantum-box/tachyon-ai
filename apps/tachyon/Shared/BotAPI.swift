@@ -187,6 +187,7 @@ struct BotAPI {
     let session: URLSession
     var console: BotConsole? = nil
     var macScope: BotMacScope? = nil
+    var canPreviewHistory: () -> Bool = { false }
     let request: (String, String, [String: String], [String: Any]?) async throws -> URLRequest
 
     private static let root = "v1/ai/bots"
@@ -208,7 +209,9 @@ struct BotAPI {
     @discardableResult
     private func call(_ method: String, _ parts: [String] = [], query: [String: String] = [:],
                       body: [String: Any]? = nil) async throws -> Data {
-        let req = try await request(method, Self.path(parts), query, body)
+        var req = try await request(method, Self.path(parts), query, body)
+        // Only a fresh history response can enable actions on a preview.
+        if parts.last == "messages" { req.cachePolicy = .reloadIgnoringLocalCacheData }
         let (data, response) = try await session.data(for: req)
         try Task.checkCancellation()
         try TachyonAPI.check(response, data)
