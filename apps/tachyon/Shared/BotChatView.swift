@@ -140,8 +140,10 @@ struct BotChatView: View {
     // A fast scroll can remove the last lazy row before it reports becoming
     // invisible. Use the viewport for both read receipts and the return button.
     static func isAtBottom(_ geometry: ScrollGeometry) -> Bool {
-        let bottom = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
-        return bottom - geometry.contentOffset.y <= 32 // bottom padding, spacer and marker
+        // On Mac, containerSize already excludes the composer. visibleRect
+        // also includes the area behind it, so subtract its inset exactly once.
+        let visibleEnd = geometry.visibleRect.maxY - geometry.contentInsets.bottom
+        return geometry.contentSize.height - visibleEnd <= 32 // bottom padding, spacer and marker
     }
 
     private var transcript: some View {
