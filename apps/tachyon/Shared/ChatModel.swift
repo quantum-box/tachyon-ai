@@ -111,9 +111,18 @@ struct Transcript {
     }
 
     mutating func retry(_ id: UUID) -> ChatMessage? {
-        guard let last = messages.last, last.id == id, last.delivery?.canRetry == true else { return nil }
-        messages[messages.count - 1].delivery = .sending
-        return messages[messages.count - 1]
+        guard var user = takeRejected(id) else { return nil }
+        // A later turn may already have succeeded. Append in actual send order.
+        user.delivery = .sending
+        messages.append(user)
+        lastSource = nil
+        return user
+    }
+
+    private mutating func takeRejected(_ id: UUID) -> ChatMessage? {
+        guard let i = messages.lastIndex(where: { $0.id == id }),
+              messages[i].delivery?.canRetry == true else { return nil }
+        return messages.remove(at: i)
     }
 
     mutating func accept(_ id: UUID) {
@@ -208,12 +217,11 @@ struct Transcript {
         return user
     }
 
-    mutating func recoverRequest() -> ChatMessage? {
-        guard let user = recoverableRequest else { return nil }
-        // An unconfirmed request might already be in history. Only remove
-        // one we know never ran.
-        if user.delivery?.canRetry == true { messages.removeLast() }
-        return user
+    mutating func recoverRequest(from row: UUID?) -> ChatMessage? {
+        if let id = row ?? messages.last?.id, let rejected = takeRejected(id) { return rejected }
+        // Only the last row can offer a copy of a possibly accepted request.
+        guard row == nil || row == messages.last?.id else { return nil }
+        return recoverableRequest
     }
 
     /// Usage events and hidden tool markup can create an assistant message
@@ -508,8 +516,13 @@ final class ChatModel: ObservableObject {
         !isRunning && drafts.current.isEmpty && transcript.recoverableRequest != nil
     }
 
-    func restoreRequest() {
-        guard canRestoreRequest, let user = transcript.recoverRequest() else { return }
+    func canRestoreRequest(from message: ChatMessage) -> Bool {
+        if message.id == messages.last?.id { return canRestoreRequest }
+        return message.delivery?.canRetry == true && !isRunning && drafts.current.isEmpty
+    }
+
+    func restoreRequest(from row: UUID? = nil) {
+        guard !isRunning, drafts.current.isEmpty, let user = transcript.recoverRequest(from: row) else { return }
         drafts.current = ChatDrafts.Draft(text: user.text, files: user.files)
         attachmentError = nil
     }
@@ -966,7 +979,7 @@ final class ChatModel: ObservableObject {
         stop()
         // Moving away before a new session exists, or after a refusal,
         // must not discard the request or replace a later draft.
-        if let user = messages.last, user.delivery?.canRetry == true {
+        for user in messages.reversed() where user.delivery?.canRetry == true {
             drafts.keepUnsent(user, projectID: currentProject?.id)
         }
         generation += 1

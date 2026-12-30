@@ -54,11 +54,11 @@ struct ChatTranscript: View {
                         message: message,
                         isStreaming: last && model.isRunning,
                         onOption: last && !model.isRunning && canChoose ? { model.send($0) } : nil,
-                        onRestore: last && canChoose && model.canRestoreRequest ? {
-                            model.restoreRequest()
+                        onRestore: canChoose && model.canRestoreRequest(from: message) ? {
+                            model.restoreRequest(from: message.id)
                             focusInput()
                         } : nil,
-                        onRetry: last && canChoose && !model.isRunning && message.delivery?.canRetry == true ? {
+                        onRetry: canChoose && !model.isRunning && message.delivery?.canRetry == true ? {
                             model.retrySend(message.id)
                         } : nil,
                         onOpenFile: onOpenFile,

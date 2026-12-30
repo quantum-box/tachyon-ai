@@ -149,6 +149,58 @@ final class ChatSendTests: XCTestCase {
         XCTAssertEqual(chat.draft, "消さない")
     }
 
+    func testOlderRejectedRowsRemainEditableAndRetryInActualSendOrder() async throws {
+        let previous = Preferences.lastSessionID
+        defer { Preferences.lastSessionID = previous }
+        let fixture = SendFixture()
+        fixture.scenario = "rejected"
+        let chat = ChatModel(api: fixture.api)
+        chat.send("最初")
+        await chat.turn?.value
+        chat.send("二番目")
+        await chat.turn?.value
+        let rejected = chat.messages
+        XCTAssertEqual(rejected.count, 2)
+        fixture.scenario = "success"
+        chat.send("質問")
+        await chat.turn?.value
+        let first = try XCTUnwrap(rejected.first)
+        let second = try XCTUnwrap(rejected.last)
+        XCTAssertTrue(chat.canRestoreRequest(from: first))
+        chat.restoreRequest(from: first.id)
+        XCTAssertEqual(chat.draft, "最初")
+        XCTAssertFalse(chat.canRestoreRequest(from: second))
+        chat.restoreRequest(from: second.id)
+        chat.retrySend(first.id)
+        XCTAssertFalse(chat.isRunning)
+        chat.retrySend(second.id)
+        chat.retrySend(second.id)
+        XCTAssertEqual(chat.messages.map(\.text), ["質問", "答え", "二番目"])
+        await chat.turn?.value
+        XCTAssertEqual(chat.messages.map(\.text), ["質問", "答え", "二番目", "答え"])
+        XCTAssertEqual(chat.messages[2].id, second.id)
+        XCTAssertEqual(chat.draft, "最初")
+        XCTAssertEqual(fixture.requests, 9)
+    }
+
+    func testSeveralRejectedMessagesSurviveSwitchAlongsideCurrentDraft() async {
+        let previous = Preferences.lastSessionID
+        defer { Preferences.lastSessionID = previous }
+        let fixture = SendFixture()
+        fixture.scenario = "rejected"
+        let chat = ChatModel(api: fixture.api)
+        for text in ["最初", "二番目"] {
+            chat.send(text)
+            await chat.turn?.value
+        }
+        chat.draft = "次の下書き"
+        chat.startNewChat()
+        XCTAssertTrue(chat.hasDraft(for: "one"))
+        XCTAssertEqual(chat.unsentChats.map(\.title), ["最初", "二番目"])
+        XCTAssertTrue(chat.draft.isEmpty)
+        XCTAssertEqual(fixture.requests, 5)
+    }
+
     func testFailureBeforeCreatingSessionCanMoveBackToComposer() async throws {
         let fixture = SendFixture()
         fixture.scenario = "creation"
