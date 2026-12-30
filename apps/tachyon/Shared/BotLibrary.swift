@@ -34,9 +34,14 @@ final class BotLibrary {
     var sheet: BotSheet?
     private var drafts: [String: String] = [:]
     private var revision = 0
+    // This library belongs to one sign-in and tenant. Keep only the last few
+    // private conversations in memory, never a live chat, lease or paging cursor.
+    @ObservationIgnored private var previews: [BotHistoryPreview] = []
+    let now: () -> ContinuousClock.Instant
 
-    init(api: BotAPI) {
+    init(api: BotAPI, now: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.api = api
+        self.now = now
         #if os(macOS) && SWIFT_PACKAGE
         macHost = BotMacHost.start(api: api)
         #endif
@@ -62,22 +67,41 @@ final class BotLibrary {
                     error = "この Bot は削除されたか、共有が終了しました。"
                 }
             }
+            previews.removeAll { preview in
+                preview.expires <= now() || !items.contains { $0.id == preview.id && $0.isPrivateOwner }
+            }
         } catch {
             guard current == revision, !Task.isCancelled else { return }
+            if Self.accessLost(error) {
+                forgetPreviews()
+                chat?.discardHistory(error)
+            }
             self.error = Self.message(error)
         }
         loaded = true
     }
 
+    func forgetPreviews() {
+        previews.removeAll()
+    }
+
     func open(_ id: String) {
         guard id != chat?.bot.id, let bot = items.first(where: { $0.id == id }) else { return }
         close()
-        chat = BotChat(bot: bot, library: self, draft: drafts.removeValue(forKey: id) ?? "")
+        previews.removeAll { $0.expires <= now() }
+        if !previews.isEmpty && !api.canPreviewHistory() { forgetPreviews() }
+        let preview = previews.first { $0.id == id }
+        previews.removeAll { $0.id == id }
+        chat = BotChat(bot: bot, library: self, draft: drafts.removeValue(forKey: id) ?? "", preview: preview)
     }
 
     func close() {
         guard let chat else { return }
         if !chat.draft.isEmpty { drafts[chat.bot.id] = chat.draft }
+        if let preview = chat.historyPreview {
+            previews.append(preview)
+            if previews.count > 3 { previews.removeFirst() }
+        }
         chat.leave()
         self.chat = nil
     }
@@ -87,6 +111,7 @@ final class BotLibrary {
         revision += 1
         items.removeAll { $0.id == saved.id }
         items.insert(saved, at: 0)
+        previews.removeAll { $0.id == saved.id }
         loaded = true
         error = nil
         sheet = nil
@@ -104,6 +129,7 @@ final class BotLibrary {
         #endif
         revision += 1
         if chat?.bot.id == id { close() }
+        previews.removeAll { $0.id == id }
         items.removeAll { $0.id == id }
         unread.remove(id)
         drafts[id] = nil
@@ -122,6 +148,11 @@ final class BotLibrary {
         items.insert(bot, at: 0)
     }
 
+    static func accessLost(_ error: Error) -> Bool {
+        if case TachyonAPI.APIError.http(let code, _, _) = error { return [401, 403, 404].contains(code) }
+        return false
+    }
+
     static func message(_ error: Error) -> String {
         if case TachyonAPI.APIError.http(let code, _, _) = error {
             switch code {
@@ -136,6 +167,29 @@ final class BotLibrary {
             }
         }
         return error.localizedDescription
+    }
+}
+
+struct BotHistoryPreview {
+    let id: String
+    let expires: ContinuousClock.Instant
+    let log: BotLog
+
+    init?(id: String, expires: ContinuousClock.Instant, log: BotLog) {
+        guard !log.lines.isEmpty else { return nil }
+        var recent = BotLog()
+        var bytes = 0
+        for var line in log.lines.suffix(60) {
+            // Keep the visible reply only, excluding raw tool markup.
+            line.message.raw = ""
+            bytes += line.message.text.utf8.count + (line.message.failure?.utf8.count ?? 0)
+            for option in line.message.options { bytes += option.utf8.count }
+            guard bytes <= 512 * 1024 else { return nil }
+            recent.lines.append(line)
+        }
+        self.id = id
+        self.expires = expires
+        self.log = recent
     }
 }
 

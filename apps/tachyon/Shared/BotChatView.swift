@@ -103,6 +103,9 @@ struct BotChatView: View {
             .accessibilityValue(chat.triggers?.summary ?? "")
             .help("予定、Gmail、外部接続と Marketplace、一時停止を管理")
             Spacer(minLength: 0)
+            if !chat.loaded && !chat.log.lines.isEmpty {
+                ProgressView().controlSize(.small).accessibilityLabel("最新の会話を確認中")
+            }
             if chat.bot.isPrivateOwner {
                 Button { showingMac = true } label: {
                     Label("Mac に実装を依頼", systemImage: "laptopcomputer")
@@ -134,12 +137,21 @@ struct BotChatView: View {
         .padding(.vertical, 8)
     }
 
+    // A fast scroll can remove the last lazy row before it reports becoming
+    // invisible. Use the viewport for both read receipts and the return button.
+    static func isAtBottom(_ geometry: ScrollGeometry) -> Bool {
+        // On Mac, containerSize already excludes the composer. visibleRect
+        // also includes the area behind it, so subtract its inset exactly once.
+        let visibleEnd = geometry.visibleRect.maxY - geometry.contentInsets.bottom
+        return geometry.contentSize.height - visibleEnd <= 32 // bottom padding, spacer and marker
+    }
+
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     if !chat.loaded {
-                        if !chat.needsRefresh {
+                        if !chat.needsRefresh && chat.log.lines.isEmpty {
                             ProgressView("会話を読み込み中…").frame(maxWidth: .infinity).padding(.top, 50)
                         }
                     } else if chat.log.lines.isEmpty {
@@ -159,6 +171,7 @@ struct BotChatView: View {
                     }
                     rows(chat.earlier, history: true)
                     rows(chat.log.lines, history: false)
+                        .disabled(!chat.loaded)
                     if chat.sending || chat.answering {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
@@ -167,7 +180,6 @@ struct BotChatView: View {
                         .foregroundStyle(.secondary)
                     }
                     Color.clear.frame(height: 2).id("bot-bottom")
-                        .onScrollVisibilityChange(threshold: 0.1) { shown in atBottom = shown }
                 }
                 .frame(maxWidth: 780)
                 .padding(16)
@@ -175,14 +187,14 @@ struct BotChatView: View {
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
+            .onScrollGeometryChange(for: Bool.self, of: Self.isAtBottom) { _, shown in atBottom = shown }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: chat.log.lines.last?.message.text) {
-                if atBottom || chat.sending || chat.answering {
+            .onChange(of: chat.log.lines.last?.message.text) { previous, _ in
+                // Revalidating an unchanged preview must not move someone
+                // who has already started scrolling through the conversation.
+                if previous == nil || atBottom || chat.sending || chat.answering {
                     proxy.scrollTo("bot-bottom", anchor: .bottom)
                 }
-            }
-            .onChange(of: chat.loaded) {
-                if chat.loaded { proxy.scrollTo("bot-bottom", anchor: .bottom) }
             }
             .overlay(alignment: .bottom) {
                 if !atBottom && chat.loaded {
@@ -203,7 +215,8 @@ struct BotChatView: View {
             let latest = !history && index == lines.count - 1
             let previous = index > 0 ? lines[index - 1] : (history ? nil : chat.earlier.last)
             let row = MessageRow(message: line.message, isStreaming: latest && chat.sending,
-                                 onOption: latest && chat.canWrite ? { chat.send($0) } : nil)
+                                 onOption: latest && chat.canWrite ? { chat.send($0) } : nil,
+                                 groupLists: true)
             if line.message.role == .user {
                 row
             } else if !line.message.text.isEmpty || line.message.failure != nil || !line.message.options.isEmpty {
@@ -215,7 +228,7 @@ struct BotChatView: View {
                             rating(notice, value: "good", icon: "hand.thumbsup", label: "役に立った")
                             rating(notice, value: "bad", icon: "hand.thumbsdown", label: "知らせなくてよかった")
                         }
-                        .disabled(chat.rating != nil)
+                        .disabled(!chat.loaded || chat.rating != nil)
                         .padding(.leading, 42)
                     }
                 }

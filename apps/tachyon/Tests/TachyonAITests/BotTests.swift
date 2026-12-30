@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import TachyonAI
 
@@ -61,6 +62,7 @@ private final class Fixture {
     var calls: [Call] = []
     var history = empty
     var list = Fixture.list
+    var canPreview = true
     var stream = """
         : heartbeat
 
@@ -86,7 +88,7 @@ private final class Fixture {
     }
 
     func makeAPI() -> BotAPI {
-        BotAPI(session: session) { [self] method, path, query, body in
+        BotAPI(session: session, canPreviewHistory: { [self] in canPreview }) { [self] method, path, query, body in
             let call = Call(method: method, path: path, query: query, body: body ?? [:])
             calls.append(call)
             let (code, payload): (Int, String)
@@ -238,6 +240,34 @@ final class BotTests: XCTestCase {
         XCTAssertTrue(inert.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized })
     }
 
+    func testBotListsPreserveMarkupIndentBoundariesAndFieldLinkPolicy() throws {
+        let source = """
+            1. **残高** [詳細](https://example.com/)
+            2) ![図](https://example.com/graph.png)
+              - 子
+            - 親
+
+            - 別のリスト
+            本文
+            """
+        let blocks = MarkdownBlock.parse(source, groupLists: true)
+        XCTAssertEqual(blocks.count, 5)
+        guard case .list(0, let items) = blocks.first else { return XCTFail("Expected numbered list") }
+        XCTAssertEqual(items.map(\.marker), ["1.", "2."])
+        XCTAssertEqual(blocks[1], .list(indent: 1, items: [.init(marker: "•", text: "子")]))
+        XCTAssertEqual(blocks[4], .paragraph("本文"))
+        let live = MarkdownInline.list(items, inertLinks: false)
+        let inert = MarkdownInline.list(items, inertLinks: true)
+        XCTAssertTrue(live.runs.contains { $0.link != nil })
+        XCTAssertFalse(inert.runs.contains { $0.link != nil || $0.imageURL != nil })
+        XCTAssertTrue(inert.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized })
+        XCTAssertEqual(String(inert.characters), String(live.characters))
+        XCTAssertTrue(String(inert.characters).contains("\n2."))
+        let long = String(repeating: "- 項目\n", count: 70)
+        XCTAssertEqual(MarkdownBlock.parse(long, groupLists: true).count, 5)
+        XCTAssertEqual(MarkdownBlock.parse(long).count, 70)
+    }
+
     func testConsecutiveReplyBubblesShareAnAvatarButNotAcrossNoticesOrQuestions() throws {
         let json = """
             [{"type":"user","text":"明日教えて"},
@@ -289,6 +319,177 @@ final class BotTests: XCTestCase {
         XCTAssertNil(library.chat)
         XCTAssertTrue(library.unread.isEmpty)
         XCTAssertNotNil(library.error)
+    }
+
+    func testBotBottomUsesViewportEvenWhenLastRowIsNoLongerMounted() {
+        func atBottom(_ y: CGFloat, height: CGFloat = 2400) -> Bool {
+            BotChatView.isAtBottom(ScrollGeometry(
+                contentOffset: CGPoint(x: 0, y: y), contentSize: CGSize(width: 390, height: height),
+                contentInsets: EdgeInsets(top: 0, leading: 0, bottom: 80, trailing: 0),
+                containerSize: CGSize(width: 390, height: 800)))
+        }
+        XCTAssertTrue(atBottom(0, height: 300))
+        XCTAssertTrue(atBottom(1680))
+        XCTAssertTrue(atBottom(1650))
+        XCTAssertFalse(atBottom(1600)) // The composer would cover the end.
+        XCTAssertFalse(atBottom(80)) // Jumped two viewports in a single event.
+    }
+
+    func testReopenShowsPrivateHistoryBeforeRefreshButCannotActOnIt() async throws {
+        let fixture = Fixture()
+        fixture.history = """
+            {"messages":[{"type":"say","text":"新着","field_read":true,
+             "notice":{"id":"n_1","read":false,"rateable":true}}],
+             "start":"c-old","has_earlier":true,"answering":false}
+            """
+        let (library, first) = try await fixture.open()
+        let row = try XCTUnwrap(first.log.lines.last)
+        first.draft = "下書き"
+        library.open("b_2")
+        library.open("b_1")
+        let chat = try XCTUnwrap(library.chat)
+        XCTAssertFalse(chat === first)
+        XCTAssertEqual(chat.log.lines.last?.id, row.id)
+        XCTAssertEqual(chat.log.lines.last?.message.raw, "")
+        XCTAssertEqual(chat.log.lines.last?.message.inertLinks, true)
+        XCTAssertFalse(chat.loaded)
+        XCTAssertNil(chat.before)
+        XCTAssertNil(chat.lastUnread)
+        XCTAssertFalse(chat.canSend)
+        let count = fixture.calls.count
+        chat.send()
+        await chat.rate(try XCTUnwrap(row.notice), "good")
+        await chat.markRead(through: "n_1")
+        await chat.readEarlier()
+        XCTAssertEqual(fixture.calls.count, count)
+        await chat.refresh()
+        XCTAssertEqual(fixture.calls.last { $0.path.hasSuffix("/messages") }?.query, ["limit": "30"])
+        XCTAssertEqual(chat.log.lines.last?.id, row.id)
+        XCTAssertEqual(chat.before, "c-old")
+        XCTAssertEqual(chat.lastUnread, "n_1")
+        XCTAssertTrue(chat.canSend)
+        library.close()
+        fixture.history = Fixture.reply
+        library.open("b_1")
+        let changed = try XCTUnwrap(library.chat)
+        await changed.refresh()
+        XCTAssertEqual(changed.log.lines.map(\.message.text), ["質問", "答え"])
+        XCTAssertNil(changed.before)
+        await changed.refresh()
+        XCTAssertEqual(fixture.calls.last { $0.path.hasSuffix("/messages") }?.query, ["from": "c-1"])
+    }
+
+    func testPreviewLifetimeStartsAtSuccessfulReadAndDoesNotCrossContexts() async throws {
+        let fixture = Fixture()
+        fixture.history = Fixture.reply
+        var now = ContinuousClock.now
+        let library = BotLibrary(api: fixture.makeAPI(), now: { now })
+        await library.refresh()
+        library.open("b_1")
+        await library.chat?.refresh()
+        now += .seconds(59)
+        library.close()
+        library.open("b_1")
+        XCTAssertEqual(library.chat?.log.lines.count, 2)
+        library.close()
+        now += .seconds(1)
+        library.open("b_1")
+        XCTAssertEqual(library.chat?.log.lines.count, 0)
+        await library.chat?.refresh()
+        library.close()
+        let otherAccount = BotLibrary(api: fixture.makeAPI())
+        await otherAccount.refresh()
+        otherAccount.open("b_1")
+        XCTAssertEqual(otherAccount.chat?.log.lines.count, 0)
+        fixture.canPreview = false
+        library.open("b_1")
+        XCTAssertEqual(library.chat?.log.lines.count, 0)
+        await library.chat?.refresh()
+        fixture.canPreview = true
+        library.close()
+        library.open("b_1")
+        XCTAssertEqual(library.chat?.log.lines.count, 0)
+    }
+
+    func testPreviewErasedOnAccessLossDeletionOrRevalidationFailure() async throws {
+        for code in [401, 403, 404, 503] {
+            let fixture = Fixture()
+            fixture.history = Fixture.reply
+            let (library, _) = try await fixture.open()
+            library.close()
+            library.open("b_1")
+            let chat = try XCTUnwrap(library.chat)
+            XCTAssertFalse(chat.log.lines.isEmpty)
+            fixture.onCall = { _ in (code, "{}") }
+            await chat.refresh()
+            XCTAssertTrue(chat.log.lines.isEmpty)
+            XCTAssertTrue(chat.needsRefresh)
+            library.close()
+            library.open("b_1")
+            XCTAssertEqual(library.chat?.log.lines.count, 0)
+        }
+        let fixture = Fixture()
+        fixture.history = Fixture.reply
+        let (library, _) = try await fixture.open()
+        try await library.delete("b_1")
+        await library.refresh()
+        library.open("b_1")
+        XCTAssertEqual(library.chat?.log.lines.count, 0)
+    }
+
+    func testAccessLossOnListOrOlderPageInvalidatesHistory() async throws {
+        for list in [true, false] {
+            let fixture = Fixture()
+            fixture.history = Fixture.reply.replacingOccurrences(of: #""has_earlier":false"#, with: #""has_earlier":true"#)
+            let (library, chat) = try await fixture.open()
+            fixture.onCall = { _ in (403, "{}") }
+            if list { await library.refresh() } else { await chat.readEarlier() }
+            XCTAssertTrue(chat.log.lines.isEmpty)
+            XCTAssertNil(chat.before)
+            XCTAssertFalse(chat.canWrite)
+            library.close()
+            library.open("b_1")
+            XCTAssertEqual(library.chat?.log.lines.count, 0)
+        }
+    }
+
+    func testPreviewBoundsExcludeOldRowsAndOversizedReplies() throws {
+        let log = BotLog((1...65).map { .user("行\($0)") })
+        let preview = try XCTUnwrap(BotHistoryPreview(id: "test", expires: .now, log: log))
+        XCTAssertEqual(preview.log.lines.count, 60)
+        XCTAssertEqual(preview.log.lines.first?.message.text, "行6")
+        XCTAssertEqual(preview.log.lines.last?.id, log.lines.last?.id)
+        let large = BotLog([.user(String(repeating: "あ", count: 180_000))])
+        XCTAssertNil(BotHistoryPreview(id: "test", expires: .now, log: large))
+    }
+
+    func testSharedMissingAndUnfinishedChatsNeverProvideAPreview() async throws {
+        let fixture = Fixture()
+        fixture.history = Fixture.reply
+        let (library, _) = try await fixture.open()
+        library.close()
+        fixture.list = Fixture.list.replacingOccurrences(of: "private", with: "tenant")
+        await library.refresh()
+        library.open("b_1")
+        XCTAssertEqual(library.chat?.log.lines.count, 0)
+        await library.chat?.refresh()
+        library.close()
+        fixture.list = Fixture.list
+        await library.refresh()
+        library.open("b_1")
+        XCTAssertEqual(library.chat?.log.lines.count, 0)
+        await library.chat?.refresh()
+        fixture.list = #"{"bots":[]}"#
+        await library.refresh()
+        fixture.list = Fixture.list
+        await library.refresh()
+        library.open("b_1")
+        XCTAssertEqual(library.chat?.log.lines.count, 0)
+        fixture.history = Fixture.reply.replacingOccurrences(of: #""answering":false"#, with: #""answering":true"#)
+        await library.chat?.refresh()
+        library.close()
+        library.open("b_1")
+        XCTAssertEqual(library.chat?.log.lines.count, 0)
     }
 
     func testCreationOpensChatAndDeletionDropsDraft() async throws {
