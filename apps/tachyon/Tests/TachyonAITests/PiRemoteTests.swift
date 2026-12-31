@@ -247,6 +247,68 @@ final class PiRemoteFormatTests: XCTestCase {
     }
 }
 
+final class PiRemoteToolGroupTests: XCTestCase {
+    private struct NotOneGroup: Error {}
+
+    private func tool(_ id: String, _ name: String, _ title: String = "x",
+                      _ status: PiRemoteItem.Tool.Status = .done) -> PiRemoteItem {
+        PiRemoteItem(id: id, content: .tool(.init(name: name, title: title, status: status, output: "", diff: nil)))
+    }
+
+    private func group(_ items: [PiRemoteItem]) throws -> PiRemoteToolGroup {
+        let rows = PiRemoteToolGroup.rows(items)
+        guard rows.count == 1, case .tools(let group) = rows[0] else { throw NotOneGroup() }
+        return group
+    }
+
+    func testOnlyWhatIsVisibleSeparatesTools() {
+        let items = [
+            PiRemoteItem(id: "u", content: .user("hi")),
+            tool("1", "bash"),
+            PiRemoteItem(id: "e", content: .assistant("", done: true)),
+            PiRemoteItem(id: "n", content: .unknown),
+            tool("2", "bash"),
+            PiRemoteItem(id: "a", content: .assistant("text", done: true)),
+            tool("3", "read"),
+            PiRemoteItem(id: "w", content: .notice("oops", error: true)),
+            tool("4", "bash"),
+        ]
+        let rows = PiRemoteToolGroup.rows(items)
+        XCTAssertEqual(rows.map(\.id), ["u", "1", "a", "3", "w", "4"])
+        guard case .tools(let first) = rows[1] else { return XCTFail("not a group") }
+        XCTAssertEqual(first.steps.map(\.id), ["1", "2"])
+    }
+
+    func testSummaryCountsWhatWasDone() throws {
+        let mixed = try group([tool("1", "grep"), tool("2", "bash"), tool("3", "edit", "a.rs"), tool("4", "edit", "a.rs"),
+                               tool("5", "find"), tool("6", "mcp_call")])
+        XCTAssertEqual(mixed.summary, "2件を検索 · 1件のコマンドを実行 · 1件のファイルを変更 · ツールを1件呼び出し")
+        XCTAssertNil(mixed.problems)
+        XCTAssertFalse(mixed.running)
+
+        let troubled = try group([tool("1", "bash", "a", .failed), tool("2", "bash", "b", .denied),
+                                  tool("3", "edit", "a.rs", .failed), tool("4", "bash", "c", .running)])
+        XCTAssertEqual(troubled.summary, "2件のコマンドを実行")
+        XCTAssertEqual(troubled.problems, "2件失敗 · 1件拒否")
+        XCTAssertTrue(troubled.running)
+
+        XCTAssertEqual(try group([tool("1", "bash", "a", .denied), tool("2", "bash", "b", .denied)]).summary, "")
+    }
+
+    func testTitleLeavesOutOnlyTheSessionsFolder() {
+        func title(_ text: String, _ name: String = "bash") -> String {
+            PiRemoteToolGroup.title(.init(name: name, title: text, status: .done, output: "", diff: nil), folder: "/Users/me/git/pi-rs")
+        }
+        XCTAssertEqual(title("cd /Users/me/git/pi-rs && grep -n x"), "grep -n x")
+        XCTAssertEqual(title("cd '/Users/me/git/pi-rs'\n&& grep -n x"), "grep -n x")
+        for kept in ["cd /Users/me/git/pi-rs-old && rm x", "cd /Users/me/git/pi-rs/a && rm x", "cd /Users/me/git/pi-rs; ls", "cd /Users/me/git/pi-rs"] {
+            XCTAssertEqual(title(kept), kept)
+        }
+        XCTAssertEqual(title("cd /Users/me/git/pi-rs && x", "other"), "cd /Users/me/git/pi-rs && x")
+        XCTAssertEqual(title("", "read"), "read")
+    }
+}
+
 final class PiRemoteApprovalTests: XCTestCase {
     func testEveryCombinationOfTheRules() {
         for bits in 0..<64 {
