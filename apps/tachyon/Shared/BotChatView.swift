@@ -55,7 +55,8 @@ struct BotChatView: View {
             }
         }
         .onChange(of: library.unread.contains(chat.bot.id)) {
-            if active && library.unread.contains(chat.bot.id) { Task { await chat.refresh() } }
+            // The first read already brings the notice. Another one would discard its answer.
+            if active && chat.loaded && library.unread.contains(chat.bot.id) { Task { await chat.refresh() } }
         }
         .task(id: visible && atBottom ? chat.lastUnread : nil) {
             if visible, atBottom, let notice = chat.lastUnread {

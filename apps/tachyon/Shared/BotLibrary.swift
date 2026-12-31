@@ -173,6 +173,9 @@ final class BotLibrary {
             default: break
             }
         }
+        if (error as? URLError)?.code == .timedOut {
+            return "サーバーから応答がありません。もう一度お試しください。"
+        }
         return error.localizedDescription
     }
 }

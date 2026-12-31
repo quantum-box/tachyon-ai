@@ -207,10 +207,31 @@ struct BotAPI {
         catch { throw TachyonAPI.APIError.badResponse }
     }
 
+    /// How long one attempt of a read may stay silent. A read normally takes under a
+    /// second; the session's own limit is sized for a quiet agent turn and is far longer.
+    static let readTimeouts: [TimeInterval] = [8, 15]
+
+    /// A read whose connection stalls or drops is tried once more. A write never is.
     @discardableResult
     private func call(_ method: String, _ parts: [String] = [], query: [String: String] = [:],
                       body: [String: Any]? = nil) async throws -> Data {
+        guard method == "GET" else {
+            return try await attempt(method, parts, query: query, body: body, timeout: nil)
+        }
+        for timeout in Self.readTimeouts.dropLast() {
+            do {
+                return try await attempt(method, parts, query: query, body: body, timeout: timeout)
+            } catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) {
+                try Task.checkCancellation()
+            }
+        }
+        return try await attempt(method, parts, query: query, body: body, timeout: Self.readTimeouts.last)
+    }
+
+    private func attempt(_ method: String, _ parts: [String], query: [String: String],
+                         body: [String: Any]?, timeout: TimeInterval?) async throws -> Data {
         var req = try await request(method, Self.path(parts), query, body)
+        if let timeout { req.timeoutInterval = timeout }
         // Only a fresh history response can enable actions on a preview.
         if parts.last == "messages" { req.cachePolicy = .reloadIgnoringLocalCacheData }
         let (data, response) = try await session.data(for: req)
