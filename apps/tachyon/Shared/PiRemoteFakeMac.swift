@@ -88,7 +88,8 @@ final class PiRemoteFakeMac {
     /// By session. Nil for a Mac that does not know modes.
     var modes: [String: String]? = [:]
     var supportsAIReview = true
-    var supportsCreateOptions = true
+    var supportsModelChoice = true
+    var supportsModeChoice = true
     /// Where the phones take notices, by key.
     private(set) var tokens: [String: String] = [:]
     var models: [[String: Any]] = [["provider": "anthropic", "id": "claude-opus-5-6", "name": "Claude Opus 5.6"]]
@@ -270,7 +271,8 @@ final class PiRemoteFakeMac {
         case "hello":
             var hello: [String: Any] = ["protocol": 1, "instance": instance, "label": label, "version": "1", "folders": folders]
             if supportsAIReview, modes != nil { hello["aiReview"] = true }
-            if supportsCreateOptions { hello["createOptions"] = true }
+            if supportsModelChoice { hello["model_selection"] = true }
+            if supportsModeChoice { hello["mode_selection"] = true }
             return hello
         case "sessions.list": return ["sessions": sessions]
         case "session.open":
@@ -284,17 +286,20 @@ final class PiRemoteFakeMac {
                     "events": resumes ? log.filter { ($0["seq"] as! Int64) > known! } : [],
                     "approvals": approvals[id] ?? [], "model": chosen[id] ?? Self.usual,
                     "mode": mode.map { $0 == "ai" ? "confirm" : $0 } ?? NSNull(), "aiReview": mode == "ai"]
-        case "session.create":
-            if supportsCreateOptions, request.params["mode"] as? String == "auto",
+        case "session.create", "session.createWithModel":
+            if supportsModeChoice, request.params["mode"] as? String == "auto",
                request.params["verified"] as? Bool != true { throw Refusal(code: "invalid") }
             if let createFailure { throw Refusal(code: "failed", message: createFailure) }
             let new = "s\(sessions.count + 1)"
             let folder = request.params["folder"] as? String ?? ""
             sessions.insert(Self.session(new, request.params["text"] as? String ?? "", folder: folder), at: 0)
-            if supportsCreateOptions {
-                chosen[new] = request.params["model"] as? [String: Any]
-                modes?[new] = request.params["mode"] as? String
+            if request.method == "session.createWithModel" {
+                guard supportsModelChoice, let model = models.first(where: {
+                    $0["provider"] as? String == request.params["provider"] as? String && $0["id"] as? String == request.params["id"] as? String
+                }) else { throw Refusal(code: "model_unavailable") }
+                chosen[new] = model
             }
+            if supportsModeChoice { modes?[new] = request.params["mode"] as? String }
             items[new] = [["id": "u1", "kind": "user", "text": request.params["text"] as? String ?? ""]]
             return ["session": new]
         case "session.prompt": return ["queued": false]
@@ -308,6 +313,9 @@ final class PiRemoteFakeMac {
             emit(["type": "mode", "mode": mode == "ai" ? "confirm" : mode, "aiReview": mode == "ai"], in: id)
             return [:]
         case "models.list": return ["models": models, "current": Self.usual]
+        case "models.forFolder":
+            guard supportsModelChoice else { throw Refusal(code: "invalid") }
+            return supportsModeChoice ? ["models": models, "current": Self.usual] : ["models": models, "signed_in": NSNull()]
         case "approval.answer":
             let approval = request.params["approval"] as? String
             guard approvals[id]?.contains(where: { $0["id"] as? String == approval }) == true else {

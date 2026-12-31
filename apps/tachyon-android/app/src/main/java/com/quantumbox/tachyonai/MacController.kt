@@ -9,6 +9,9 @@ internal data class MacPower(val percent: Int, val plugged: Boolean) {
     val description get() = "電池 ${percent}%" + if (plugged) "・電源接続中" else ""
 }
 
+/** What a new session in a folder could use. Not every Mac tells the default. */
+internal class FolderModels(val rows: List<JSONObject>, val usual: MacModel?)
+
 /** The key of the draft for a session that has not started. No session has it. */
 internal const val NEW_DRAFT = "new"
 
@@ -25,7 +28,10 @@ internal class MacController(
     var online by mutableStateOf(false)
     var supportsAiReview by mutableStateOf(false)
         private set
-    var supportsCreateOptions by mutableStateOf(false)
+    /** What can be chosen before a session starts. */
+    var supportsModelChoice by mutableStateOf(false)
+        private set
+    var supportsModeChoice by mutableStateOf(false)
         private set
     /** The empty chat of a session that starts with its first message. */
     var creating by mutableStateOf(false)
@@ -124,7 +130,8 @@ internal class MacController(
         peer = null
         online = false
         supportsAiReview = false
-        supportsCreateOptions = false
+        supportsModelChoice = false
+        supportsModeChoice = false
         starting = null
         power = null
         session = null
@@ -183,7 +190,7 @@ internal class MacController(
                             if (message.has("id")) {
                                 val answer = waiting[message.getString("id")] ?: continue
                                 if (!message.isNull("error")) {
-                                    answer.completeExceptionally(ApiError("Mac が操作を受け付けませんでした。状態を更新してください。"))
+                                    answer.completeExceptionally(ApiError(refusal(message.optJSONObject("error"))))
                                 } else answer.complete(message.getJSONObject("result"))
                             } else if (message.has("event")) {
                                 val event = message.getJSONObject("event")
@@ -208,7 +215,8 @@ internal class MacController(
                     val hello = call("hello", JSONObject().put("protocol", 1))
                     require(hello.getInt("protocol") == 1)
                     supportsAiReview = hello.opt("aiReview") == true
-                    supportsCreateOptions = hello.opt("createOptions") == true
+                    supportsModelChoice = hello.opt("model_selection") == true
+                    supportsModeChoice = hello.opt("mode_selection") == true
                     folders = hello.objects("folders")
                     update.trySend(Unit)
                     for (signal in update) {
@@ -225,6 +233,12 @@ internal class MacController(
                 if (connection == coroutineContext.job || isActive) clearConnection()
             }
         }
+    }
+
+    private fun refusal(error: JSONObject?) = when (error?.optString("code")) {
+        "chatgpt_login" -> "Mac で ChatGPT のログインを確かめられませんでした。Mac でログインし直すか、別のモデルを選んでください。"
+        "model_unavailable" -> "このモデルは使えませんでした。別のモデルを選んでください。"
+        else -> "Mac が操作を受け付けませんでした。状態を更新してください。"
     }
 
     fun refreshSessions() = perform { sessions = call("sessions.list").objects("sessions") }
@@ -254,17 +268,16 @@ internal class MacController(
             if (!supportsAiReview) throw ApiError("新規作成には Mac の pi-remote を更新してください。")
             require(folders.any { it.getString("path") == folder } && text.isNotBlank())
             val params = turn(text).put("folder", folder)
-            if (supportsCreateOptions) {
-                if (mode == MacMode.Auto && !verified) return@perform
-                model?.let { params.put("model", JSONObject().put("provider", it.provider).put("id", it.id)) }
-                params.put("mode", mode.value).put("verified", verified)
-            } else if (model != null || mode != MacMode.AiReview) {
-                // An older Mac would ignore the choice.
-                throw ApiError("始める前にモデルとモードを選ぶには、Mac の pi-remote を更新してください。")
+            // An older Mac would ignore the choice.
+            if ((model != null && !supportsModelChoice) || (mode != MacMode.AiReview && !supportsModeChoice)) {
+                throw ApiError("始める前に選ぶには、Mac の pi-remote を更新してください。")
             }
+            if (mode == MacMode.Auto && !verified) return@perform
+            if (supportsModeChoice) params.put("mode", mode.value).put("verified", verified)
+            model?.let { params.put("provider", it.provider).put("id", it.id) }
             starting = text.trim()
             try {
-                val result = call("session.create", params)
+                val result = call(if (model == null) "session.create" else "session.createWithModel", params)
                 val id = result.optJSONObject("session")?.getString("id") ?: result.getString("session")
                 drafts.remove(NEW_DRAFT)
                 load(id)
@@ -276,16 +289,22 @@ internal class MacController(
     }
 
     fun listModels(folder: String) = perform {
-        models = call("models.list", JSONObject().put("folder", folder)).objects("models")
+        val result = call("models.forFolder", JSONObject().put("folder", folder))
+        val found = result.objects("models")
+        if (found.isEmpty()) throw ApiError("Mac でモデルの一覧を取得できませんでした。もう一度お試しください。")
+        models = found
     }
 
-    /** The model a new session in this folder starts with. Only for its name, so a failure stays silent. */
-    suspend fun defaultModel(folder: String): MacModel? {
-        if (!supportsCreateOptions) return null
+    /** Asked ahead, because it takes the Mac a while. A failure shows once the person asks for the list. */
+    suspend fun folderModels(folder: String): FolderModels? {
+        if (!supportsModelChoice) return null
         return try {
-            val result = call("models.list", JSONObject().put("folder", folder))
+            val result = call("models.forFolder", JSONObject().put("folder", folder))
+            // A list with gaps may be whole the next time.
+            val rows = result.objects("models").takeIf { it.isNotEmpty() && result.opt("other_unavailable") != true }
+                ?: return null
             val current = result.optJSONObject("current")?.let(MacModel::from)
-            result.objects("models").map(MacModel::from).firstOrNull { current?.matches(it) == true } ?: current
+            FolderModels(rows, rows.map(MacModel::from).firstOrNull { current?.matches(it) == true } ?: current)
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             null

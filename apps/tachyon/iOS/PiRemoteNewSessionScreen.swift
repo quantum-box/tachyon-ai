@@ -9,7 +9,9 @@ struct PiRemoteNewSessionScreen: View {
     /// Nil for the default of the folder.
     @State private var model: PiRemoteModel?
     @State private var mode = PiRemoteMode.ai
-    /// The default model by folder, as the Mac told it.
+    /// Asking takes the Mac a while, so each folder is asked once.
+    @State private var asked: [String: Task<PiRemoteModels, Error>] = [:]
+    /// The default model by folder, if the Mac told it.
     @State private var defaults: [String: PiRemoteModel] = [:]
     @State private var sheet: Sheet?
     @State private var sending: String?
@@ -27,7 +29,7 @@ struct PiRemoteNewSessionScreen: View {
         let ready: Bool
     }
 
-    private static let updateNeeded = "始める前にモデルとモードを選ぶには、Mac の pi-remote を更新して再接続してください。始めたあとは、いまのままでも変更できます。"
+    private static let updateNeeded = "始める前に選ぶには、Mac の pi-remote を更新して再接続してください。始めたあとは、いまのままでも変更できます。"
 
     private var draft: Binding<String> {
         Binding(get: { connection.drafts[PiRemoteConnection.newDraft] ?? "" },
@@ -73,16 +75,24 @@ struct PiRemoteNewSessionScreen: View {
                     }
                 }
             }
-            .task(id: Place(folder: folder?.path, ready: connection.online && connection.supportsCreateOptions)) {
-                // Only for the name in the field. The picker tells what went wrong.
-                guard connection.online, connection.supportsCreateOptions, let folder, defaults[folder.path] == nil else { return }
+            .task(id: Place(folder: folder?.path, ready: connection.online && connection.supportsModelChoice)) {
+                // So that the picker opens at once. It tells what went wrong.
+                guard connection.online, connection.supportsModelChoice, let folder else { return }
                 _ = try? await models(in: folder)
             }
             .onAppear { focused = true }
     }
 
     private func models(in folder: PiRemoteFolder) async throws -> PiRemoteModels {
-        let models = try await connection.models(folder: folder.path)
+        let task = asked[folder.path] ?? Task { try await connection.models(folder: folder.path) }
+        asked[folder.path] = task
+        let models: PiRemoteModels
+        do { models = try await task.value } catch {
+            if asked[folder.path] == task { asked[folder.path] = nil }
+            throw error
+        }
+        // A list with gaps may be whole the next time.
+        if models.otherUnavailable == true { asked[folder.path] = nil }
         if let current = models.current {
             defaults[folder.path] = models.models.first { $0.same(as: current) } ?? current
         }
@@ -165,7 +175,7 @@ struct PiRemoteNewSessionScreen: View {
                 .padding(.horizontal, 6)
                 .padding(.top, 4)
             HStack(spacing: 8) {
-                if connection.supportsCreateOptions {
+                if connection.supportsModeChoice {
                     PiRemoteModeMenu(mode: mode, modes: connection.modes, choose: select)
                 } else {
                     Button { notice = Self.updateNeeded } label: { PiRemoteChip(symbol: mode.symbol, title: mode.title) }
@@ -173,7 +183,7 @@ struct PiRemoteNewSessionScreen: View {
                         .accessibilityLabel("モード: \(mode.title)")
                 }
                 Button {
-                    if connection.supportsCreateOptions { sheet = .models } else { notice = Self.updateNeeded }
+                    if connection.supportsModelChoice { sheet = .models } else { notice = Self.updateNeeded }
                 } label: {
                     PiRemoteChip(symbol: "cpu", title: shownModel.map { $0.name ?? $0.id } ?? "モデル", fixed: false)
                 }

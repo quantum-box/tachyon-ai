@@ -472,10 +472,11 @@ private fun ColumnScope.NewMacChat(chat: Chat, mac: MacController, access: MacAc
             mac.folders.firstOrNull { it.optString("path") == last.optString("folder") }
         } ?: mac.folders.firstOrNull()
     val path = folder?.optString("path")
-    val usual by produceState<MacModel?>(null, path, mac.supportsCreateOptions) {
+    val known by produceState<FolderModels?>(null, path, mac.supportsModelChoice) {
         value = null
-        value = path?.let { mac.defaultModel(it) }
+        value = path?.let { mac.folderModels(it) }
     }
+    val usual = known?.usual
     val name = folder?.let { row -> visible(row.optString("name").ifBlank { row.optString("path") }) }
 
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -502,7 +503,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, mac: MacController, access: MacAc
         }
     }
     if (outdated) {
-        Text("始める前にモデルとモードを選ぶには、Mac の pi-remote を更新して再接続してください。始めたあとは、いまのままでも変更できます。",
+        Text("始める前に選ぶには、Mac の pi-remote を更新して再接続してください。始めたあとは、いまのままでも変更できます。",
             Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
     Picker(Modifier, R.drawable.ic_history, name ?: "作業フォルダがありません", "作業フォルダ",
@@ -519,9 +520,14 @@ private fun ColumnScope.NewMacChat(chat: Chat, mac: MacController, access: MacAc
                 .filter(String::isNotBlank).joinToString("\n") },
             voiceEnabled = !mac.busy) {
             MacInputControls(model ?: usual, mode, !mac.busy && path != null, mac.supportsAiReview,
-                onModel = { if (mac.supportsCreateOptions) mac.listModels(requireNotNull(path)) else outdated = true }) { target ->
+                onModel = {
+                    when {
+                        !mac.supportsModelChoice -> outdated = true
+                        else -> known?.let { mac.models = it.rows } ?: mac.listModels(requireNotNull(path))
+                    }
+                }) { target ->
                 when {
-                    !mac.supportsCreateOptions -> outdated = true
+                    !mac.supportsModeChoice -> outdated = true
                     target == MacMode.Auto -> warning = true
                     // Every session starts with AI review unless something else is chosen.
                     else -> mode = target

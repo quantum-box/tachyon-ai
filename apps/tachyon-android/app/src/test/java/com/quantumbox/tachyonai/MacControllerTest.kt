@@ -19,7 +19,8 @@ class MacControllerTest {
         val calls = mutableListOf<String>()
         var failOnPrompt = false
         var aiReview = false
-        var createOptions = false
+        var modelChoice = false
+        var modeChoice = false
         val creates = mutableListOf<JSONObject>()
         val modes = mutableListOf<JSONObject>()
 
@@ -44,20 +45,22 @@ class MacControllerTest {
         override suspend fun send(message: JSONObject) {
             val method = message.getString("method")
             calls.add(method)
-            if (method == "session.create" || method == "session.prompt") {
+            if (method.startsWith("session.create") || method == "session.prompt") {
                 assertEquals(method, true, message.getJSONObject("params").opt("aiReview"))
             }
             val result = when (method) {
                 "hello" -> JSONObject("""{"protocol":1,"folders":[{"path":"project"}]}""").apply {
                     if (aiReview) put("aiReview", true)
-                    if (createOptions) put("createOptions", true)
+                    if (modelChoice) put("model_selection", true)
+                    if (modeChoice) put("mode_selection", true)
                 }
-                "session.create" -> {
+                "session.create", "session.createWithModel" -> {
                     creates.add(message.getJSONObject("params"))
                     JSONObject("""{"session":"s"}""")
                 }
-                "models.list" -> JSONObject("""{"models":[{"provider":"p","id":"m","name":"M"}],
-                    "current":{"provider":"p","id":"m"}}""")
+                "models.forFolder" -> JSONObject("""{"models":[{"provider":"p","id":"m","name":"M"}]}""").apply {
+                    if (modeChoice) put("current", JSONObject("""{"provider":"p","id":"m"}"""))
+                }
                 "session.mode" -> {
                     val params = message.getJSONObject("params")
                     modes.add(params)
@@ -231,12 +234,12 @@ class MacControllerTest {
     }
 
     @Test fun aNewSessionStartsWithTheChosenModelAndMode() = runTest {
-        val host = Host().apply { aiReview = true; createOptions = true }
+        val host = Host().apply { aiReview = true; modelChoice = true; modeChoice = true }
         val mac = MacController(host, backgroundScope) { fail() }
         mac.enter()
         runCurrent()
         mac.creating = true
-        val model = mac.defaultModel("project")!!
+        val model = mac.folderModels("project")!!.usual!!
         assertEquals("M", model.name)
         mac.create("project", "作業", model, MacMode.Auto)
         runCurrent()
@@ -244,7 +247,9 @@ class MacControllerTest {
         mac.create("project", "作業", model, MacMode.Confirm)
         runCurrent()
         val sent = host.creates.single()
-        assertEquals("m", sent.getJSONObject("model").getString("id"))
+        assertEquals("session.createWithModel", host.calls.last { it.startsWith("session.create") })
+        assertEquals("p", sent.getString("provider"))
+        assertEquals("m", sent.getString("id"))
         assertEquals("confirm", sent.getString("mode"))
         assertFalse(sent.getBoolean("verified"))
         assertNotNull(mac.session)
@@ -253,12 +258,32 @@ class MacControllerTest {
         mac.close()
     }
 
+    /** pi-remote 0.6.1 takes a model but no mode, and does not tell the default. */
+    @Test fun aMacThatTakesOnlyAModel() = runTest {
+        val host = Host().apply { aiReview = true; modelChoice = true }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        val known = mac.folderModels("project")!!
+        assertNull(known.usual)
+        val model = MacModel.from(known.rows.single())
+        mac.create("project", "作業", model, MacMode.Confirm)
+        runCurrent()
+        assertNotNull(mac.problem)
+        assertTrue(host.creates.isEmpty())
+        mac.create("project", "作業", model)
+        runCurrent()
+        assertEquals("m", host.creates.single().getString("id"))
+        assertFalse(host.creates.single().has("mode"))
+        mac.close()
+    }
+
     @Test fun anOlderMacIsNeverSentAChoiceItWouldIgnore() = runTest {
         val host = Host().apply { aiReview = true }
         val mac = MacController(host, backgroundScope) { fail() }
         mac.enter()
         runCurrent()
-        assertNull(mac.defaultModel("project"))
+        assertNull(mac.folderModels("project"))
         mac.create("project", "作業", mode = MacMode.Confirm)
         runCurrent()
         assertNotNull(mac.problem)

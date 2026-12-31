@@ -1148,14 +1148,16 @@ final class PiRemoteConnectionTests: XCTestCase {
         let connection = try await open()
         let folder = "/Users/me/git/pi-rs"
         let model = try await connection.models(folder: folder).models[0]
-        XCTAssertEqual(mac.requests.last { $0.method == "models.list" }?.params["folder"] as? String, folder)
+        XCTAssertEqual(mac.requests.last { $0.method == "models.forFolder" }?.params["folder"] as? String, folder)
         do {
             _ = try await connection.create(folder: folder, text: "はじめ", mode: .auto)
             XCTFail("full auto needs the owner")
         } catch {}
         let id = try await connection.create(folder: folder, text: "はじめ", model: model, mode: .confirm)
-        let sent = mac.requests.last { $0.method == "session.create" }?.params
-        XCTAssertEqual(sent?["model"] as? [String: String], ["provider": model.provider, "id": model.id])
+        let sent = mac.requests.last { $0.method == "session.createWithModel" }?.params
+        XCTAssertEqual(sent?["provider"] as? String, model.provider)
+        XCTAssertEqual(sent?["id"] as? String, model.id)
+        XCTAssertEqual(sent?["aiReview"] as? Bool, true)
         XCTAssertEqual(sent?["verified"] as? Bool, false)
         library.path = [.mac(mac.hostID), .new]
         library.follow()
@@ -1166,8 +1168,27 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertEqual(connection.transcript?.model?.same(as: model), true)
     }
 
+    /// pi-remote 0.6.1 takes a model but no mode, and does not tell the default.
+    func testAMacThatTakesOnlyAModel() async throws {
+        mac.supportsModeChoice = false
+        let connection = try await open()
+        let folder = "/Users/me/git/pi-rs"
+        let models = try await connection.models(folder: folder)
+        XCTAssertNil(models.current)
+        do {
+            _ = try await connection.create(folder: folder, text: "はじめ", model: models.models[0], mode: .confirm)
+            XCTFail("the first turn would run in another mode")
+        } catch { XCTAssertEqual(error as? PiRemoteFailure, .version) }
+        XCTAssertEqual(count("session.createWithModel"), 0)
+        _ = try await connection.create(folder: folder, text: "はじめ", model: models.models[0])
+        XCTAssertEqual(count("session.createWithModel"), 1)
+        XCTAssertEqual(count("session.create"), 0)
+        XCTAssertNil(mac.requests.last { $0.method == "session.createWithModel" }?.params["mode"])
+    }
+
     func testAnOlderMacIsNeverSentAChoiceItWouldIgnore() async throws {
-        mac.supportsCreateOptions = false
+        mac.supportsModelChoice = false
+        mac.supportsModeChoice = false
         let connection = try await open()
         let folder = "/Users/me/git/pi-rs"
         do {
