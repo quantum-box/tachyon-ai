@@ -3,6 +3,7 @@ package com.quantumbox.tachyonai
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -92,6 +93,42 @@ class BotLibraryTest {
         assertTrue(runCatching { library.send(bot, "質問", log) }.exceptionOrNull() is ApiError)
         assertEquals("途中", log.rows.last().text)
         assertEquals(1, server.requestCount)
+    }
+
+    @Test fun stalledReadIsTriedOnceMoreAndThenReported() = runBlocking {
+        val api = TenantApi("tn_a", { "test-access" }, server.url("/"))
+        fun stall() = server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        stall()
+        server.enqueue(MockResponse().setBody("""{"answer":1}"""))
+        assertEquals(1, api.read("v1/ai/bots", listOf(200, 5_000)).getInt("answer"))
+        assertEquals(2, server.requestCount)
+        stall()
+        stall()
+        val error = runCatching { api.read("v1/ai/bots", listOf(200, 200)) }.exceptionOrNull()
+        assertEquals("サーバーから応答がありません。もう一度お試しください。", error?.message)
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test fun droppedHistoryIsReadAgainButDroppedWriteIsNot() = runBlocking {
+        fun drop() = server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        drop()
+        server.enqueue(MockResponse().setBody("""{"messages":[],"has_earlier":false,"answering":false}"""))
+        assertTrue(library.history(bot).log.rows.isEmpty())
+        assertEquals(2, server.requestCount)
+        drop()
+        assertTrue(runCatching { library.delete(bot) }.exceptionOrNull() is ApiError)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun refusedReadIsNotRepeated() = runBlocking {
+        for (body in listOf("", "<html>", """{"message":"データベースが一時的に使えません。"}""")) {
+            server.enqueue(MockResponse().setResponseCode(503).setBody(body))
+        }
+        fun message() = runBlocking { runCatching { library.list() }.exceptionOrNull()?.message }
+        assertEquals("サーバーに接続できません。しばらくしてからもう一度お試しください。", message())
+        assertEquals("サーバーに接続できません。しばらくしてからもう一度お試しください。", message())
+        assertEquals("データベースが一時的に使えません。", message())
+        assertEquals(3, server.requestCount)
     }
 
     @Test fun macProposalsAreLimitedToSingleRelativeSourceFiles() {

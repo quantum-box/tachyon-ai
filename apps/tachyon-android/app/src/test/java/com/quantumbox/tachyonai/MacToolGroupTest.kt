@@ -1,0 +1,51 @@
+package com.quantumbox.tachyonai
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class MacToolGroupTest {
+    private fun tool(id: String, name: String, title: String = "x", status: String = "done") =
+        MacItem(id, "tool", "", title, status = status, name = name)
+
+    private fun group(vararg tools: MacItem) = MacRow.of(tools.toList()).single() as MacRow.Tools
+
+    @Test fun onlyWhatIsVisibleSeparatesTools() {
+        val rows = MacRow.of(listOf(
+            MacItem("u", "user", "hi"), tool("1", "bash"), MacItem("e", "assistant", ""), MacItem("n", "newer", "?"),
+            tool("2", "bash"), MacItem("a", "assistant", "text"), tool("3", "read"),
+            MacItem("w", "notice", "oops"), tool("4", "bash"),
+        ))
+        assertEquals(listOf("u", "1+2", "a", "3", "w", "4"), rows.map { row ->
+            when (row) {
+                is MacRow.Item -> row.item.id
+                is MacRow.Tools -> row.steps.joinToString("+") { it.id }
+            }
+        })
+    }
+
+    @Test fun summaryCountsWhatWasDone() {
+        val mixed = group(tool("1", "grep"), tool("2", "bash"), tool("3", "edit", "a.rs"), tool("4", "edit", "a.rs"),
+            tool("5", "find"), tool("6", "mcp_call"))
+        assertEquals("検索2件 · コマンド1件 · 変更1件 · その他1件", mixed.summary)
+        assertNull(mixed.problems)
+        assertFalse(mixed.running)
+
+        val troubled = group(tool("1", "bash", "a", "failed"), tool("2", "bash", "b", "denied"),
+            tool("3", "edit", "a.rs", "failed"), tool("4", "bash", "c", "running"))
+        assertEquals("2件のコマンドを実行", troubled.summary)
+        assertEquals("2件失敗 · 1件拒否", troubled.problems)
+        assertTrue(troubled.running)
+
+        assertEquals("", group(tool("1", "bash", "a", "denied"), tool("2", "bash", "b", "denied")).summary)
+    }
+
+    @Test fun titleLeavesOutOnlyTheSessionsFolder() {
+        fun title(text: String, name: String = "bash") = toolTitle(tool("1", name, text), "/Users/me/git/pi-rs")
+        assertEquals("grep -n x", title("cd /Users/me/git/pi-rs && grep -n x"))
+        assertEquals("grep -n x", title("cd '/Users/me/git/pi-rs'\n&& grep -n x"))
+        for (kept in listOf("cd /Users/me/git/pi-rs-old && rm x", "cd /Users/me/git/pi-rs/a && rm x",
+            "cd /Users/me/git/pi-rs; ls", "cd /Users/me/git/pi-rs")) assertEquals(kept, title(kept))
+        assertEquals("cd /Users/me/git/pi-rs && x", title("cd /Users/me/git/pi-rs && x", "other"))
+        assertEquals("read", title("", "read"))
+    }
+}

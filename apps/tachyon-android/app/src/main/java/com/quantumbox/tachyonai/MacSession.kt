@@ -50,14 +50,17 @@ internal class Approval(row: JSONObject) {
 
 internal data class MacItem(
     val id: String, val kind: String, val text: String,
-    val title: String = "", val diff: String = "", val status: String = "",
+    val title: String = "", val diff: String = "", val status: String = "", val name: String = "",
 ) {
+    val output get() = text
+
     companion object {
         fun read(row: JSONObject): MacItem {
             val kind = row.getString("kind")
             return MacItem(row.getString("id"), kind,
                 row.opt(if (kind == "tool") "output" else "text") as? String ?: "",
-                row.optString("title"), row.opt("diff") as? String ?: "", row.optString("status"))
+                row.optString("title"), row.opt("diff") as? String ?: "", row.optString("status"),
+                row.optString("name"))
         }
     }
 }
@@ -84,6 +87,7 @@ internal class MacSession(val id: String, data: JSONObject) {
     }
 
     val title = details.optString("title").ifBlank { details.optString("folder_name") }
+    val folder: String = details.optString("folder")
     var state by mutableStateOf(details.getString("state"))
     var mode by mutableStateOf(MacMode.read(data))
         private set
