@@ -24,7 +24,10 @@ sealed interface Event {
     data class Activity(val text: String) : Event
 }
 
-class ApiError(message: String) : Exception(message)
+open class ApiError(message: String) : Exception(message)
+
+/** The connection stalled or dropped before an answer arrived. */
+class ConnectionLost(message: String) : ApiError(message)
 
 interface ChatApi {
     suspend fun sessions(): List<Session>

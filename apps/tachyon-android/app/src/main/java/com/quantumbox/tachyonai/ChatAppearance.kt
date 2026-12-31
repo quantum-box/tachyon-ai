@@ -30,8 +30,9 @@ import androidx.compose.ui.unit.*
 private val palette @Composable get() = MaterialTheme.colorScheme
 
 @Composable
-internal fun Glyph(@DrawableRes id: Int, label: String? = null, size: Dp = 22.dp, tint: Color = LocalContentColor.current) {
-    Icon(painterResource(id), label, Modifier.size(size), tint)
+internal fun Glyph(@DrawableRes id: Int, label: String? = null, size: Dp = 22.dp, tint: Color = LocalContentColor.current,
+    modifier: Modifier = Modifier) {
+    Icon(painterResource(id), label, modifier.size(size), tint)
 }
 
 @Composable

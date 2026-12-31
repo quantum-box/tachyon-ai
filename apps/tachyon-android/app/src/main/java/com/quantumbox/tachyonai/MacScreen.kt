@@ -396,8 +396,9 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
     MacChatHeader(mac, session, back)
     val list = rememberLazyListState()
     val atEnd = !list.canScrollForward
+    val rows by remember(session) { derivedStateOf { MacRow.of(session.items) } }
     LaunchedEffect(session.items.size, session.items.lastOrNull()?.text?.length) {
-        if (session.items.isNotEmpty() && atEnd) list.scrollToItem(session.items.lastIndex)
+        if (rows.isNotEmpty() && atEnd) list.scrollToItem(rows.lastIndex)
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth().pointerInput(focus) {
         awaitEachGesture {
@@ -406,18 +407,10 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
         }
     }, state = list, verticalArrangement = Arrangement.spacedBy(20.dp),
         contentPadding = PaddingValues(vertical = 22.dp)) {
-        items(session.items) { item ->
-            when (item.kind) {
-                "tool" -> {
-                    var expanded by remember(item.id) { mutableStateOf(false) }
-                    OutlinedCard(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(visible(item.title) + " · " + item.status, fontWeight = FontWeight.SemiBold)
-                            if (expanded) Code(item.text + "\n" + item.diff)
-                        }
-                    }
-                }
-                "assistant", "notice", "user" -> {
+        items(rows) { row ->
+            when (row) {
+                is MacRow.Tools -> ToolRows(row, session.folder)
+                is MacRow.Item -> row.item.let { item ->
                     Message(visible(item.text), item.kind == "user", if (item.kind == "assistant") "pi" else "お知らせ")
                 }
             }
@@ -518,7 +511,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
 }
 
 @Composable
-private fun Code(value: String) {
+internal fun Code(value: String) {
     SelectionContainer {
         Text(visible(value), fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 21.sp,
             style = MaterialTheme.typography.bodyMedium.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
