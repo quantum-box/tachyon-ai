@@ -56,27 +56,29 @@ private val MacMode.icon get() = when (this) {
 }
 
 @Composable
-internal fun MacInputControls(mac: MacController, session: MacSession, onSelect: (MacMode) -> Unit) {
-    val model = session.model?.name?.takeIf { it.isNotBlank() }?.let(::visible) ?: "モデル"
+internal fun MacInputControls(
+    model: MacModel?, mode: MacMode?, enabled: Boolean, aiReview: Boolean, onModel: () -> Unit, onMode: (MacMode) -> Unit
+) {
+    val name = model?.name?.takeIf { it.isNotBlank() }?.let(::visible) ?: "モデル"
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val icons = maxWidth >= 238.dp && LocalDensity.current.fontScale <= 1.2f
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Picker(Modifier.weight(1f, fill = false), R.drawable.ic_layers, model, "モデルを選択",
-                !mac.busy, icons, mac::listModels)
-            session.mode?.let { current ->
+            Picker(Modifier.weight(1f, fill = false), R.drawable.ic_layers, name, "モデルを選択",
+                enabled, icons, onModel)
+            mode?.let { current ->
                 var expanded by remember(current) { mutableStateOf(false) }
                 Box {
-                    Picker(Modifier, current.icon, current.label, "実行モード", !mac.busy, icons) { expanded = true }
+                    Picker(Modifier, current.icon, current.label, "実行モード", enabled, icons) { expanded = true }
                     DropdownMenu(expanded, { expanded = false }, shape = RoundedCornerShape(18.dp),
                         containerColor = MaterialTheme.colorScheme.surface) {
                         for (option in MacMode.entries) {
-                            if (option == MacMode.AiReview && !mac.supportsAiReview) continue
+                            if (option == MacMode.AiReview && !aiReview) continue
                             DropdownMenuItem(text = { Text(option.label) },
                                 leadingIcon = { Glyph(option.icon) },
                                 trailingIcon = { if (current == option) Icon(Icons.Default.Check, "選択中") },
                                 onClick = {
                                     expanded = false
-                                    if (current != option) onSelect(option)
+                                    if (current != option) onMode(option)
                                 })
                         }
                     }
@@ -102,7 +104,7 @@ internal fun AutoModeStatus(mac: MacController, session: MacSession) {
 }
 
 @Composable
-private fun Picker(
+internal fun Picker(
     modifier: Modifier, @DrawableRes icon: Int, title: String, label: String,
     enabled: Boolean, showIcon: Boolean, click: () -> Unit
 ) {

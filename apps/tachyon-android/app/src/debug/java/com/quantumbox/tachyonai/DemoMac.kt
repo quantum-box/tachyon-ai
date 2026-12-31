@@ -127,7 +127,7 @@ private class DemoMac : Macs {
             val result = JSONObject()
             when (method) {
                 "hello" -> {
-                    result.put("protocol", 1).put("aiReview", true).put("folders", JSONArray(listOf(PROJECT, PI).map {
+                    result.put("protocol", 1).put("aiReview", true).put("createOptions", true).put("folders", JSONArray(listOf(PROJECT, PI).map {
                         obj("path" to it, "name" to it.substringAfterLast('/'))
                     }))
                     update(obj("type" to "power", "power" to obj("percent" to 78, "plugged" to false)))
@@ -136,17 +136,19 @@ private class DemoMac : Macs {
                 "session.create" -> {
                     val text = params.getString("text")
                     val session = DemoSession((sessions.size + 1).toString(), params.getString("folder"), text.take(32))
+                    session.mode = params.optString("mode", "ai")
+                    params.optJSONObject("model")?.let { session.model = it.getString("id") }
                     sessions.add(0, session)
                     session.prompt(text)
                     result.put("session", session.id)
                 }
+                "models.list" -> result.put("models", JSONArray(models)).put("current", models.first())
                 else -> with(sessions.first { it.id == params.getString("session") }) {
                     when (method) {
                         "session.open" -> withMode(result).put("session", summary()).put("reset", true)
                             .put("epoch", "demo").put("seq", seq)
                             .put("model", models.first { it.getString("id") == model })
                             .put("approvals", JSONArray(listOfNotNull(approval))).put("items", JSONArray(items))
-                        "models.list" -> result.put("models", JSONArray(models))
                         "session.model" -> {
                             model = params.getString("id")
                             val selected = models.first { it.getString("id") == model }

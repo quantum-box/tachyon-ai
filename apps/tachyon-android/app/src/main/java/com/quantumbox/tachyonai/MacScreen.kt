@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -142,6 +144,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
     val exit = {
         when {
             mac.session != null && !mac.busy -> mac.leave()
+            mac.creating && mac.online -> if (!mac.busy) { mac.models = null; mac.creating = false }
             mac.active != null -> { mac.close(); mac.refresh() }
             else -> back()
         }
@@ -150,7 +153,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
     val opened = mac.session
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()
         .wrapContentWidth().widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
-        if (opened == null) {
+        if (opened == null && !(mac.creating && mac.online)) {
             Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = exit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
                 Column(Modifier.weight(1f)) {
@@ -196,6 +199,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
                 }
                 TextButton(onClick = exit, modifier = Modifier.padding(top = 8.dp)) { Text("Mac 一覧に戻る") }
             }
+            opened == null && mac.creating -> NewMacChat(chat, mac, access, exit)
             opened == null -> Sessions(mac)
             else -> key(opened) { MacChat(chat, mac, opened, access, exit) }
         }
@@ -297,14 +301,10 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, s
 @Composable
 private fun Sessions(mac: MacController) {
     var search by remember { mutableStateOf("") }
-    var creating by remember { mutableStateOf(false) }
-    var folder by remember { mutableStateOf<String?>(null) }
-    var draft by remember { mutableStateOf("") }
-    if (creating) BackHandler { creating = false }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(if (creating) "新しいセッション" else "セッション", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-        TextButton(onClick = { creating = !creating; search = "" }, enabled = !mac.busy && mac.supportsAiReview) {
-            Text(if (creating) "キャンセル" else "新規作成")
+        Text("セッション", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+        TextButton(onClick = { mac.creating = true }, enabled = !mac.busy && mac.supportsAiReview) {
+            Text("新規作成")
         }
     }
     if (!mac.supportsAiReview) {
@@ -312,52 +312,29 @@ private fun Sessions(mac: MacController) {
             Modifier.padding(bottom = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall)
     }
-    SearchField(search, if (creating) "作業フォルダを検索" else "セッションを検索") { search = it }
+    SearchField(search, "セッションを検索") { search = it }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (creating) {
-            item {
-                OutlinedTextField(draft, { draft = it }, Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    placeholder = { Text("Mac に依頼する内容") }, maxLines = 6)
-                folder?.let { path ->
-                    Text(visible(path))
-                    Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Glyph(R.drawable.ic_sparkles, size = 18.dp, tint = MaterialTheme.colorScheme.primary)
-                        Text("AI確認で開始します。必要な操作だけ承認を求めます。",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Button(onClick = { mac.create(path, draft) }, enabled = draft.isNotBlank() && !mac.busy) { Text("作業を開始") }
-                }
-                if (mac.folders.isEmpty()) Text("Mac で作業フォルダを設定してください。")
-            }
-            items(mac.folders.filter { it.optString("path").contains(search, true) }) { row ->
-                ListItem(headlineContent = { Text(visible(row.optString("name"))) },
-                    supportingContent = { Text(visible(row.optString("path"))) },
-                    modifier = Modifier.clickable { folder = row.getString("path") })
-            }
-        } else {
-            val matches = mac.sessions.filter { it.optString("title").contains(search, true) }
-            if (matches.isEmpty()) item {
-                Text(when {
-                    search.isNotBlank() -> "一致するセッションはありません"
-                    mac.supportsAiReview -> "新規作成から作業を始められます。"
-                    else -> "セッションはありません。"
-                },
-                    Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            items(matches) { row ->
-                Surface(onClick = { mac.open(row.getString("id")) }, enabled = !mac.busy,
-                    shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(visible(row.optString("title")), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            fontWeight = FontWeight.SemiBold)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(visible(row.optString("folder_name")), Modifier.weight(1f).padding(end = 8.dp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            SessionState(row.optString("state"))
-                        }
+        val matches = mac.sessions.filter { it.optString("title").contains(search, true) }
+        if (matches.isEmpty()) item {
+            Text(when {
+                search.isNotBlank() -> "一致するセッションはありません"
+                mac.supportsAiReview -> "新規作成から作業を始められます。"
+                else -> "セッションはありません。"
+            },
+                Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        items(matches) { row ->
+            Surface(onClick = { mac.open(row.getString("id")) }, enabled = !mac.busy,
+                shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(visible(row.optString("title")), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(visible(row.optString("folder_name")), Modifier.weight(1f).padding(end = 8.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        SessionState(row.optString("state"))
                     }
                 }
             }
@@ -457,7 +434,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
             dictate = { text -> mac.drafts[session.id] = listOf(mac.drafts[session.id].orEmpty(), text)
                 .filter(String::isNotBlank).joinToString("\n") },
             stop = stop, voiceEnabled = !mac.busy, controlsOnFocus = true) {
-            MacInputControls(mac, session) { target ->
+            MacInputControls(session.model, session.mode, !mac.busy, mac.supportsAiReview, mac::listModels) { target ->
                 if (target == MacMode.Confirm) mac.mode(session, target, verified = false)
                 else switching = target
             }
@@ -465,54 +442,174 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
     }
     switching?.let { target ->
         val previous = session.mode
-        AlertDialog(
-            onDismissRequest = { switching = null },
-            title = { Text("${target.label}に変更しますか？") },
-            text = {
-                Text(if (target == MacMode.AiReview)
-                    "Mac 上の AI が操作を審査します。許可された操作はそのまま実行し、判断できない場合は承認を求めます。"
-                else "このセッションでは AI の審査や操作ごとの承認なしで、コマンドの実行やファイル変更を行います。")
-            },
-            confirmButton = { TextButton(onClick = {
-                switching = null
-                access.verify(fresh = true) {
-                    if (session.mode == previous) mac.mode(session, target, verified = true)
-                }
-            }) { Text("${target.label}に変更") } },
-            dismissButton = { TextButton(onClick = { switching = null }) { Text("キャンセル") } }
-        )
+        ModeWarning(target, { switching = null }) {
+            access.verify(fresh = true) {
+                if (session.mode == previous) mac.mode(session, target, verified = true)
+            }
+        }
     }
     mac.diff?.let { diff ->
         AlertDialog(onDismissRequest = { mac.diff = null }, title = { Text("変更内容") },
             text = { Column(Modifier.verticalScroll(rememberScrollState())) { Code(diff) } },
             confirmButton = { TextButton(onClick = { mac.diff = null }) { Text("閉じる") } })
     }
+    mac.models?.let { ModelDialog(it, session.model, { mac.models = null }, mac::selectModel) }
+    reviewing?.let { approval ->
+        if (approval in session.approvals) key(approval) {
+            Review(mac, session, approval, access) { reviewing = null }
+        }
+    }
+}
+
+/** The chat before its first message. Folder, model and mode are chosen around the message bar. */
+@Composable
+private fun ColumnScope.NewMacChat(chat: Chat, mac: MacController, access: MacAccess, back: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val focus = LocalFocusManager.current
+    val draft = mac.drafts[NEW_DRAFT].orEmpty()
+    var chosen by remember { mutableStateOf<String?>(null) }
+    var model by remember { mutableStateOf<MacModel?>(null) }
+    var mode by remember { mutableStateOf(MacMode.AiReview) }
+    var choosing by remember { mutableStateOf(false) }
+    var warning by remember { mutableStateOf(false) }
+    var outdated by remember { mutableStateOf(false) }
+    // The one used last, until another is chosen.
+    val folder = mac.folders.firstOrNull { it.optString("path") == chosen }
+        ?: mac.sessions.firstOrNull()?.let { last ->
+            mac.folders.firstOrNull { it.optString("path") == last.optString("folder") }
+        } ?: mac.folders.firstOrNull()
+    val path = folder?.optString("path")
+    val usual by produceState<MacModel?>(null, path, mac.supportsCreateOptions) {
+        value = null
+        value = path?.let { mac.defaultModel(it) }
+    }
+    val name = folder?.let { row -> visible(row.optString("name").ifBlank { row.optString("path") }) }
+
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = back, enabled = !mac.busy) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
+        Column(Modifier.weight(1f)) {
+            Text("新しいセッション", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(listOfNotNull(visible(mac.active?.name ?: "Mac"), mac.power?.description).joinToString("  ·  "),
+                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    HorizontalDivider(color = colors.outlineVariant)
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 22.dp),
+        verticalArrangement = if (mac.starting == null) Arrangement.Center else Arrangement.Top,
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        val starting = mac.starting
+        if (starting != null) {
+            Message(visible(starting), true, "")
+            Text("Mac で始めています…", Modifier.align(Alignment.End).padding(top = 6.dp),
+                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        } else {
+            Emblem(R.drawable.ic_mac, size = 56.dp)
+            Text("何を頼みますか？", Modifier.padding(top = 14.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+    if (outdated) {
+        Text("始める前にモデルとモードを選ぶには、Mac の pi-remote を更新して再接続してください。始めたあとは、いまのままでも変更できます。",
+            Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    }
+    Picker(Modifier, R.drawable.ic_history, name ?: "作業フォルダがありません", "作業フォルダ",
+        !mac.busy && mac.folders.size > 1, false) { choosing = true }
+    Box(Modifier.padding(top = 4.dp, bottom = 10.dp)) {
+        MessageBar(chat, draft, { mac.drafts[NEW_DRAFT] = it }, "Mac に依頼", actionLabel = "Mac に送信",
+            enabled = !mac.busy && path != null && draft.isNotBlank() && mac.supportsAiReview,
+            action = {
+                focus.clearFocus()
+                val start = { verified: Boolean -> mac.create(requireNotNull(path), draft, model, mode, verified) }
+                if (mode == MacMode.Auto) access.verify { start(true) } else start(false)
+            },
+            dictate = { text -> mac.drafts[NEW_DRAFT] = listOf(mac.drafts[NEW_DRAFT].orEmpty(), text)
+                .filter(String::isNotBlank).joinToString("\n") },
+            voiceEnabled = !mac.busy) {
+            MacInputControls(model ?: usual, mode, !mac.busy && path != null, mac.supportsAiReview,
+                onModel = { if (mac.supportsCreateOptions) mac.listModels(requireNotNull(path)) else outdated = true }) { target ->
+                when {
+                    !mac.supportsCreateOptions -> outdated = true
+                    target == MacMode.Auto -> warning = true
+                    // Every session starts with AI review unless something else is chosen.
+                    else -> mode = target
+                }
+            }
+        }
+    }
+    if (warning) ModeWarning(MacMode.Auto, { warning = false }) {
+        access.verify(fresh = true) { mode = MacMode.Auto }
+    }
     mac.models?.let { models ->
-        AlertDialog(onDismissRequest = { mac.models = null }, title = { Text("モデルを選択") },
+        ModelDialog(models, model ?: usual, { mac.models = null }) {
+            model = MacModel.from(it)
+            mac.models = null
+        }
+    }
+    if (choosing) {
+        var search by remember { mutableStateOf("") }
+        AlertDialog(onDismissRequest = { choosing = false }, title = { Text("作業フォルダ") },
             text = {
-                LazyColumn {
-                    items(models) { row ->
-                        val model = MacModel.from(row)
-                        val selected = session.model?.matches(model) == true
-                        val colors = MaterialTheme.colorScheme
-                        Surface(onClick = { mac.selectModel(row) }, shape = RoundedCornerShape(14.dp),
-                            color = if (selected) colors.secondaryContainer else Color.Transparent) {
-                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(visible(model.name), fontWeight = FontWeight.SemiBold, color = colors.onSurface)
-                                    if (model.provider.isNotBlank()) Text(visible(model.provider),
-                                        color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                                }
-                                if (selected) Icon(Icons.Default.Check, "選択中", tint = colors.primary)
+                Column {
+                    SearchField(search, "作業フォルダを検索") { search = it }
+                    LazyColumn {
+                        items(mac.folders.filter { it.optString("path").contains(search, true) }) { row ->
+                            val own = row.getString("path")
+                            Choice(row.optString("name").ifBlank { own }, own, own == path) {
+                                // Each folder has its own models and default.
+                                if (own != path) model = null
+                                chosen = own
+                                choosing = false
                             }
                         }
                     }
                 }
-            }, confirmButton = { TextButton(onClick = { mac.models = null }) { Text("閉じる") } })
+            }, confirmButton = { TextButton(onClick = { choosing = false }) { Text("閉じる") } })
     }
-    reviewing?.let { approval ->
-        if (approval in session.approvals) key(approval) {
-            Review(mac, session, approval, access) { reviewing = null }
+}
+
+@Composable
+private fun ModeWarning(target: MacMode, close: () -> Unit, accept: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("${target.label}に変更しますか？") },
+        text = {
+            Text(if (target == MacMode.AiReview)
+                "Mac 上の AI が操作を審査します。許可された操作はそのまま実行し、判断できない場合は承認を求めます。"
+            else "このセッションでは AI の審査や操作ごとの承認なしで、コマンドの実行やファイル変更を行います。")
+        },
+        confirmButton = { TextButton(onClick = {
+            close()
+            accept()
+        }) { Text("${target.label}に変更") } },
+        dismissButton = { TextButton(onClick = close) { Text("キャンセル") } }
+    )
+}
+
+@Composable
+private fun ModelDialog(models: List<JSONObject>, current: MacModel?, close: () -> Unit, select: (JSONObject) -> Unit) {
+    AlertDialog(onDismissRequest = close, title = { Text("モデルを選択") },
+        text = {
+            LazyColumn {
+                items(models) { row ->
+                    val model = MacModel.from(row)
+                    Choice(model.name, model.provider, current?.matches(model) == true) { select(row) }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = close) { Text("閉じる") } })
+}
+
+@Composable
+private fun Choice(title: String, detail: String, selected: Boolean, choose: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = choose, shape = RoundedCornerShape(14.dp),
+        color = if (selected) colors.secondaryContainer else Color.Transparent) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(visible(title), fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+                if (detail.isNotBlank()) Text(visible(detail), color = colors.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            if (selected) Icon(Icons.Default.Check, "選択中", tint = colors.primary)
         }
     }
 }

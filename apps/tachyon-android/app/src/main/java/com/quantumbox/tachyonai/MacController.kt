@@ -9,6 +9,9 @@ internal data class MacPower(val percent: Int, val plugged: Boolean) {
     val description get() = "電池 ${percent}%" + if (plugged) "・電源接続中" else ""
 }
 
+/** The key of the draft for a session that has not started. No session has it. */
+internal const val NEW_DRAFT = "new"
+
 internal class MacController(
     private val macs: Macs,
     private val scope: CoroutineScope,
@@ -21,6 +24,13 @@ internal class MacController(
     var active by mutableStateOf<MacHost?>(null)
     var online by mutableStateOf(false)
     var supportsAiReview by mutableStateOf(false)
+        private set
+    var supportsCreateOptions by mutableStateOf(false)
+        private set
+    /** The empty chat of a session that starts with its first message. */
+    var creating by mutableStateOf(false)
+    /** The first message while the Mac starts its session. */
+    var starting by mutableStateOf<String?>(null)
         private set
     var power by mutableStateOf<MacPower?>(null)
     var folders by mutableStateOf(emptyList<JSONObject>())
@@ -114,6 +124,8 @@ internal class MacController(
         peer = null
         online = false
         supportsAiReview = false
+        supportsCreateOptions = false
+        starting = null
         power = null
         session = null
         models = null
@@ -131,6 +143,7 @@ internal class MacController(
         active = null
         hosts = null
         enabled = false
+        creating = false
         sessions = emptyList()
         folders = emptyList()
         drafts.clear()
@@ -195,6 +208,7 @@ internal class MacController(
                     val hello = call("hello", JSONObject().put("protocol", 1))
                     require(hello.getInt("protocol") == 1)
                     supportsAiReview = hello.opt("aiReview") == true
+                    supportsCreateOptions = hello.opt("createOptions") == true
                     folders = hello.objects("folders")
                     update.trySend(Unit)
                     for (signal in update) {
@@ -232,12 +246,50 @@ internal class MacController(
     // Tell the Mac that this phone distinguishes AI review from manual approval.
     private fun turn(text: String) = JSONObject().put("text", text.trim()).put("aiReview", true)
 
-    fun create(folder: String, text: String) = perform {
-        if (!supportsAiReview) throw ApiError("新規作成には Mac の pi-remote を更新してください。")
-        require(folders.any { it.getString("path") == folder } && text.isNotBlank())
-        val result = call("session.create", turn(text).put("folder", folder))
-        val id = result.optJSONObject("session")?.getString("id") ?: result.getString("session")
-        load(id)
+    /** The first turn may run at once, so its model and mode go with it. */
+    fun create(folder: String, text: String, model: MacModel? = null, mode: MacMode = MacMode.AiReview,
+               verified: Boolean = false) {
+        if (busy) return
+        perform {
+            if (!supportsAiReview) throw ApiError("新規作成には Mac の pi-remote を更新してください。")
+            require(folders.any { it.getString("path") == folder } && text.isNotBlank())
+            val params = turn(text).put("folder", folder)
+            if (supportsCreateOptions) {
+                if (mode == MacMode.Auto && !verified) return@perform
+                model?.let { params.put("model", JSONObject().put("provider", it.provider).put("id", it.id)) }
+                params.put("mode", mode.value).put("verified", verified)
+            } else if (model != null || mode != MacMode.AiReview) {
+                // An older Mac would ignore the choice.
+                throw ApiError("始める前にモデルとモードを選ぶには、Mac の pi-remote を更新してください。")
+            }
+            starting = text.trim()
+            try {
+                val result = call("session.create", params)
+                val id = result.optJSONObject("session")?.getString("id") ?: result.getString("session")
+                drafts.remove(NEW_DRAFT)
+                load(id)
+                creating = false
+            } finally {
+                starting = null
+            }
+        }
+    }
+
+    fun listModels(folder: String) = perform {
+        models = call("models.list", JSONObject().put("folder", folder)).objects("models")
+    }
+
+    /** The model a new session in this folder starts with. Only for its name, so a failure stays silent. */
+    suspend fun defaultModel(folder: String): MacModel? {
+        if (!supportsCreateOptions) return null
+        return try {
+            val result = call("models.list", JSONObject().put("folder", folder))
+            val current = result.optJSONObject("current")?.let(MacModel::from)
+            result.objects("models").map(MacModel::from).firstOrNull { current?.matches(it) == true } ?: current
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
     }
 
     private fun act(method: String, params: JSONObject = JSONObject(), after: (JSONObject) -> Unit = {}) {

@@ -19,6 +19,8 @@ class MacControllerTest {
         val calls = mutableListOf<String>()
         var failOnPrompt = false
         var aiReview = false
+        var createOptions = false
+        val creates = mutableListOf<JSONObject>()
         val modes = mutableListOf<JSONObject>()
 
         override suspend fun hosts() = devices
@@ -48,8 +50,14 @@ class MacControllerTest {
             val result = when (method) {
                 "hello" -> JSONObject("""{"protocol":1,"folders":[{"path":"project"}]}""").apply {
                     if (aiReview) put("aiReview", true)
+                    if (createOptions) put("createOptions", true)
                 }
-                "session.create" -> JSONObject("""{"session":"s"}""")
+                "session.create" -> {
+                    creates.add(message.getJSONObject("params"))
+                    JSONObject("""{"session":"s"}""")
+                }
+                "models.list" -> JSONObject("""{"models":[{"provider":"p","id":"m","name":"M"}],
+                    "current":{"provider":"p","id":"m"}}""")
                 "session.mode" -> {
                     val params = message.getJSONObject("params")
                     modes.add(params)
@@ -220,6 +228,45 @@ class MacControllerTest {
         assertEquals(listOf(false, true, true), host.modes.map { it.getBoolean("verified") })
         mac.close()
         assertFalse(mac.supportsAiReview)
+    }
+
+    @Test fun aNewSessionStartsWithTheChosenModelAndMode() = runTest {
+        val host = Host().apply { aiReview = true; createOptions = true }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        mac.creating = true
+        val model = mac.defaultModel("project")!!
+        assertEquals("M", model.name)
+        mac.create("project", "作業", model, MacMode.Auto)
+        runCurrent()
+        assertTrue("full auto needs the owner", host.creates.isEmpty())
+        mac.create("project", "作業", model, MacMode.Confirm)
+        runCurrent()
+        val sent = host.creates.single()
+        assertEquals("m", sent.getJSONObject("model").getString("id"))
+        assertEquals("confirm", sent.getString("mode"))
+        assertFalse(sent.getBoolean("verified"))
+        assertNotNull(mac.session)
+        assertFalse(mac.creating)
+        assertNull(mac.starting)
+        mac.close()
+    }
+
+    @Test fun anOlderMacIsNeverSentAChoiceItWouldIgnore() = runTest {
+        val host = Host().apply { aiReview = true }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        assertNull(mac.defaultModel("project"))
+        mac.create("project", "作業", mode = MacMode.Confirm)
+        runCurrent()
+        assertNotNull(mac.problem)
+        assertTrue(host.creates.isEmpty())
+        mac.create("project", "作業")
+        runCurrent()
+        assertFalse(host.creates.single().has("mode"))
+        mac.close()
     }
 
     @Test fun legacyMacSupportsExistingSessionsButCannotStartAnUncheckedTurn() = runTest {
