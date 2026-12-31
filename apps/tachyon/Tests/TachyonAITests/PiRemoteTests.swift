@@ -1143,6 +1143,45 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertEqual(connection.transcript?.mode, .ai)
         XCTAssertEqual(count("session.mode"), 0, "the Mac chooses AI review before the first prompt")
     }
+
+    func testANewSessionStartsWithTheChosenModelAndMode() async throws {
+        let connection = try await open()
+        let folder = "/Users/me/git/pi-rs"
+        let model = try await connection.models(folder: folder).models[0]
+        XCTAssertEqual(mac.requests.last { $0.method == "models.list" }?.params["folder"] as? String, folder)
+        do {
+            _ = try await connection.create(folder: folder, text: "はじめ", mode: .auto)
+            XCTFail("full auto needs the owner")
+        } catch {}
+        let id = try await connection.create(folder: folder, text: "はじめ", model: model, mode: .confirm)
+        let sent = mac.requests.last { $0.method == "session.create" }?.params
+        XCTAssertEqual(sent?["model"] as? [String: String], ["provider": model.provider, "id": model.id])
+        XCTAssertEqual(sent?["verified"] as? Bool, false)
+        library.path = [.mac(mac.hostID), .new]
+        library.follow()
+        XCTAssertNil(connection.openID)
+        library.path = [.mac(mac.hostID), .session(id)]
+        library.follow()
+        await eventually("new") { connection.transcript?.mode == .confirm }
+        XCTAssertEqual(connection.transcript?.model?.same(as: model), true)
+    }
+
+    func testAnOlderMacIsNeverSentAChoiceItWouldIgnore() async throws {
+        mac.supportsCreateOptions = false
+        let connection = try await open()
+        let folder = "/Users/me/git/pi-rs"
+        do {
+            _ = try await connection.models(folder: folder)
+            XCTFail("an older Mac needs a session")
+        } catch { XCTAssertEqual(error as? PiRemoteFailure, .version) }
+        do {
+            _ = try await connection.create(folder: folder, text: "はじめ", mode: .confirm)
+            XCTFail("the first turn would run in another mode")
+        } catch { XCTAssertEqual(error as? PiRemoteFailure, .version) }
+        XCTAssertEqual(count("session.create"), 0)
+        _ = try await connection.create(folder: folder, text: "はじめ")
+        XCTAssertNil(mac.requests.last { $0.method == "session.create" }?.params["mode"])
+    }
 }
 
 /// The real socket against a small server on this machine: the ticket's place,

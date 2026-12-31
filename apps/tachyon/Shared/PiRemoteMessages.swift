@@ -55,6 +55,8 @@ struct PiRemoteHello: Decodable, Sendable {
     let instance: PiRemoteToken
     let folders: [PiRemoteFolder]
     let aiReview: Bool?
+    /// The model and the mode can be chosen before a session starts.
+    let createOptions: Bool?
 }
 
 struct PiRemotePower: Decodable, Equatable, Sendable {

@@ -127,6 +127,7 @@ final class PiRemoteConnection {
     private(set) var status = Status.paused
     private(set) var folders: [PiRemoteFolder] = []
     private(set) var supportsAIReview = false
+    private(set) var supportsCreateOptions = false
     var modes: [PiRemoteMode] { supportsAIReview ? PiRemoteMode.allCases : [.confirm, .auto] }
     /// As of now, so only while connected. Nil for an older Mac, or one without a battery.
     var power: PiRemotePower? { online ? lastPower : nil }
@@ -141,6 +142,8 @@ final class PiRemoteConnection {
     /// Something the person has to know or check.
     var notice: String?
     var drafts: [String: String] = [:]
+    /// The key of the draft for a session that has not started. No session has it.
+    static let newDraft = "new"
     /// Text that the Mac has not confirmed yet, by session.
     private(set) var sending: [String: String] = [:]
     private(set) var answering: String?
@@ -296,6 +299,7 @@ final class PiRemoteConnection {
         instance = hello.instance
         folders = hello.folders
         supportsAIReview = hello.aiReview == true
+        supportsCreateOptions = hello.createOptions == true
         gaps = 0
         status = .online
         let now = ContinuousClock.now
@@ -533,7 +537,8 @@ final class PiRemoteConnection {
     }
 
     /// The Mac may name the new session by its id or describe it.
-    func create(folder: String, text: String) async throws -> String {
+    func create(folder: String, text: String, model: PiRemoteModel? = nil, mode: PiRemoteMode = .ai,
+                verifiedUntil: ContinuousClock.Instant? = nil) async throws -> String {
         struct Created: Decodable, Sendable {
             let session: String
             private enum Key: String, CodingKey { case session, id }
@@ -545,13 +550,28 @@ final class PiRemoteConnection {
         }
         // The first prompt starts running before the phone can choose a mode.
         guard supportsAIReview else { throw PiRemoteFailure.version }
-        let created: Created = try await call(.create, ["folder": folder, "text": text, "aiReview": true])
+        var params: [String: Any] = ["folder": folder, "text": text, "aiReview": true]
+        if supportsCreateOptions {
+            if let model { params["model"] = ["provider": model.provider, "id": model.id] }
+            params["mode"] = mode.rawValue
+            params["verified"] = verifiedUntil != nil
+        } else if model != nil || mode != .ai {
+            // An older Mac would ignore the choice.
+            throw PiRemoteFailure.version
+        }
+        let created: Created = try await call(.create, params, verifiedUntil: verifiedUntil)
         return created.session
     }
 
     func models() async throws -> PiRemoteModels {
         guard let id = openID else { throw PiRemoteFailure.ended }
         return try await call(.models, ["session": id])
+    }
+
+    /// What a new session in this folder could use. `current` is its default.
+    func models(folder: String) async throws -> PiRemoteModels {
+        guard supportsCreateOptions else { throw PiRemoteFailure.version }
+        return try await call(.models, ["folder": folder])
     }
 
     func select(_ model: PiRemoteModel) async throws {
