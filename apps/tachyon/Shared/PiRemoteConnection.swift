@@ -19,6 +19,9 @@ enum PiRemoteFailure: Error, Equatable {
         case .silent: return "Mac から返事がありません。もう一度お試しください。"
         case .tooLarge: return "文章が長すぎて送れません。"
         case .version: return "この iPhone と Mac の pi の版が合いません。両方を最新にしてください。"
+        case .refused("chatgpt_login", _):
+            return "Mac で ChatGPT のログインを確かめられませんでした。Mac でログインし直すか、別のモデルを選んでください。"
+        case .refused("model_unavailable", _): return "このモデルは使えませんでした。別のモデルを選んでください。"
         case .refused("busy", _): return "いまは受け付けられません。作業が終わってからもう一度お試しください。"
         case .refused("not_found", _): return "Mac で見つかりませんでした。一覧を更新してください。"
         case .refused(_, let message):
@@ -96,8 +99,8 @@ final class PiRemoteConnection {
 
     private enum Method: String {
         case hello, list = "sessions.list", open = "session.open", close = "session.close"
-        case create = "session.create", prompt = "session.prompt", abort = "session.abort"
-        case models = "models.list", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff"
+        case create = "session.create", createWithModel = "session.createWithModel", prompt = "session.prompt", abort = "session.abort"
+        case models = "models.list", folderModels = "models.forFolder", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff"
 
         enum Repeat { case fresh, read, act }
 
@@ -106,8 +109,8 @@ final class PiRemoteConnection {
         var policy: Repeat {
             switch self {
             case .hello, .list, .open, .close: .fresh
-            case .models, .diff: .read
-            case .create, .prompt, .abort, .model, .mode, .answer: .act
+            case .models, .folderModels, .diff: .read
+            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer: .act
             }
         }
     }
@@ -127,6 +130,9 @@ final class PiRemoteConnection {
     private(set) var status = Status.paused
     private(set) var folders: [PiRemoteFolder] = []
     private(set) var supportsAIReview = false
+    /// What can be chosen before a session starts.
+    private(set) var supportsModelChoice = false
+    private(set) var supportsModeChoice = false
     var modes: [PiRemoteMode] { supportsAIReview ? PiRemoteMode.allCases : [.confirm, .auto] }
     /// As of now, so only while connected. Nil for an older Mac, or one without a battery.
     var power: PiRemotePower? { online ? lastPower : nil }
@@ -141,6 +147,8 @@ final class PiRemoteConnection {
     /// Something the person has to know or check.
     var notice: String?
     var drafts: [String: String] = [:]
+    /// The key of the draft for a session that has not started. No session has it.
+    static let newDraft = "new"
     /// Text that the Mac has not confirmed yet, by session.
     private(set) var sending: [String: String] = [:]
     private(set) var answering: String?
@@ -296,12 +304,14 @@ final class PiRemoteConnection {
         instance = hello.instance
         folders = hello.folders
         supportsAIReview = hello.aiReview == true
+        supportsModelChoice = hello.modelSelection == true
+        supportsModeChoice = hello.modeSelection == true
         gaps = 0
         status = .online
         let now = ContinuousClock.now
         fail(.uncertain) {
             $0.method.policy == .act && ($0.instance != hello.instance || $0.verifiedUntil.map { $0 <= now } == true
-                || ($0.method == .create && !supportsAIReview))
+                || ([.create, .createWithModel].contains($0.method) && !supportsAIReview))
         }
         await sync(full: restarted)
         guard mine == generation, let wire else { return }
@@ -533,7 +543,8 @@ final class PiRemoteConnection {
     }
 
     /// The Mac may name the new session by its id or describe it.
-    func create(folder: String, text: String) async throws -> String {
+    func create(folder: String, text: String, model: PiRemoteModel? = nil, mode: PiRemoteMode = .ai,
+                verifiedUntil: ContinuousClock.Instant? = nil) async throws -> String {
         struct Created: Decodable, Sendable {
             let session: String
             private enum Key: String, CodingKey { case session, id }
@@ -545,13 +556,34 @@ final class PiRemoteConnection {
         }
         // The first prompt starts running before the phone can choose a mode.
         guard supportsAIReview else { throw PiRemoteFailure.version }
-        let created: Created = try await call(.create, ["folder": folder, "text": text, "aiReview": true])
+        var params: [String: Any] = ["folder": folder, "text": text, "aiReview": true]
+        // An older Mac would ignore the choice.
+        guard model == nil || supportsModelChoice, mode == .ai || supportsModeChoice else { throw PiRemoteFailure.version }
+        if supportsModeChoice {
+            params["mode"] = mode.rawValue
+            params["verified"] = verifiedUntil != nil
+        }
+        if let model {
+            params["provider"] = model.provider
+            params["id"] = model.id
+        }
+        let created: Created = try await call(model == nil ? .create : .createWithModel, params, verifiedUntil: verifiedUntil)
         return created.session
     }
 
     func models() async throws -> PiRemoteModels {
         guard let id = openID else { throw PiRemoteFailure.ended }
         return try await call(.models, ["session": id])
+    }
+
+    /// What a new session in this folder could use. `current` is its default, if the Mac tells it.
+    func models(folder: String) async throws -> PiRemoteModels {
+        guard supportsModelChoice else { throw PiRemoteFailure.version }
+        let models: PiRemoteModels = try await call(.folderModels, ["folder": folder])
+        if models.models.isEmpty, models.otherUnavailable == true {
+            throw PiRemoteFailure.refused(code: "failed", message: "モデルの一覧を取得できませんでした。")
+        }
+        return models
     }
 
     func select(_ model: PiRemoteModel) async throws {

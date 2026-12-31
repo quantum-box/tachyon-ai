@@ -50,7 +50,9 @@ struct PiRemoteSessionScreen: View {
                 switch sheet {
                 case .approval(let approval):
                     PiRemoteApprovalScreen(connection: connection, verifier: library.verifier, approval: approval)
-                case .models: PiRemoteModelPicker(connection: connection)
+                case .models:
+                    PiRemoteModelPicker(current: connection.transcript?.model, load: { try await connection.models() },
+                                        choose: { try await connection.select($0) })
                 case .diff: PiRemoteDiffScreen(connection: connection)
                 case .text(let title, let lines): PiRemoteTextScreen(title: title, lines: lines)
                 }
@@ -191,18 +193,23 @@ struct PiRemoteSessionScreen: View {
                 .padding(.horizontal, 6)
                 .padding(.top, 4)
             HStack(spacing: 8) {
-                if let mode = connection.transcript?.mode { modeMenu(mode) }
+                if let mode = connection.transcript?.mode {
+                    PiRemoteModeMenu(mode: mode, modes: connection.modes) { choice in
+                        Task { await connection.select(choice, verifier: library.verifier) }
+                    }
+                    .disabled(!connection.online)
+                }
                 if let model = connection.transcript?.model {
                     Text(model.name ?? model.id).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                         .accessibilityLabel("モデル: \(model.name ?? model.id)")
                 }
                 Spacer(minLength: 0)
                 if running {
-                    round("stop.fill", "作業を停止", .red, enabled: connection.online && !connection.aborting) {
+                    PiRemoteRoundButton(symbol: "stop.fill", title: "作業を停止", color: .red, enabled: connection.online && !connection.aborting) {
                         Task { await connection.abort() }
                     }
                 }
-                round("arrow.up", running ? "作業中の pi に送る" : "送信", ChatLayout.blue, enabled: connection.canSend(id)) {
+                PiRemoteRoundButton(symbol: "arrow.up", title: running ? "作業中の pi に送る" : "送信", enabled: connection.canSend(id)) {
                     focused = false
                     Task { await connection.send() }
                 }
@@ -210,53 +217,6 @@ struct PiRemoteSessionScreen: View {
             }
         }
         .modifier(ComposerPanel(focused: focused))
-    }
-
-    private func modeMenu(_ mode: PiRemoteMode) -> some View {
-        Menu {
-            // A picker would turn the second line into a choice of its own.
-            ForEach(connection.modes, id: \.self) { choice in
-                Toggle(isOn: Binding(get: { choice == mode }, set: { _ in
-                    Task { await connection.select(choice, verifier: library.verifier) }
-                })) {
-                    Text(choice.title)
-                    Text(choice.detail)
-                }
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: mode.symbol)
-                Text(mode.title)
-                Image(systemName: "chevron.up.chevron.down").font(.caption2)
-            }
-            .font(.footnote.weight(.medium))
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 10)
-            .frame(minHeight: 32)
-            .background(.primary.opacity(0.08), in: Capsule())
-            .frame(minHeight: ChatLayout.target)
-            .contentShape(Rectangle())
-        }
-        .tint(.primary)
-        .disabled(!connection.online)
-        .accessibilityLabel("モード: \(mode.title)")
-        .accessibilityHint(mode.detail)
-    }
-
-    private func round(_ symbol: String, _ title: String, _ color: Color, enabled: Bool,
-                       action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(enabled ? Color.white : .primary.opacity(0.68))
-                .frame(width: ChatLayout.target, height: ChatLayout.target)
-                .background(enabled ? color : Color.primary.opacity(0.1), in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel(title)
     }
 }
 
@@ -467,6 +427,74 @@ private struct PiRemoteTextScreen: View {
     }
 }
 
+// MARK: - Controls of the message field
+
+/// A choice beside the message field.
+struct PiRemoteChip: View {
+    let symbol: String
+    let title: String
+    var fixed = true
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+            Text(title).truncationMode(.middle)
+            Image(systemName: "chevron.up.chevron.down").font(.caption2)
+        }
+        .font(.footnote.weight(.medium))
+        .lineLimit(1)
+        .fixedSize(horizontal: fixed, vertical: true)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 32)
+        .background(.primary.opacity(0.08), in: Capsule())
+        .frame(minHeight: ChatLayout.target)
+        .contentShape(Rectangle())
+    }
+}
+
+struct PiRemoteModeMenu: View {
+    let mode: PiRemoteMode
+    let modes: [PiRemoteMode]
+    let choose: (PiRemoteMode) -> Void
+
+    var body: some View {
+        Menu {
+            // A picker would turn the second line into a choice of its own.
+            ForEach(modes, id: \.self) { choice in
+                Toggle(isOn: Binding(get: { choice == mode }, set: { _ in choose(choice) })) {
+                    Text(choice.title)
+                    Text(choice.detail)
+                }
+            }
+        } label: { PiRemoteChip(symbol: mode.symbol, title: mode.title) }
+        .tint(.primary)
+        .accessibilityLabel("モード: \(mode.title)")
+        .accessibilityHint(mode.detail)
+    }
+}
+
+struct PiRemoteRoundButton: View {
+    let symbol: String
+    let title: String
+    var color = ChatLayout.blue
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(enabled ? Color.white : .primary.opacity(0.68))
+                .frame(width: ChatLayout.target, height: ChatLayout.target)
+                .background(enabled ? color : Color.primary.opacity(0.1), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(title)
+    }
+}
+
 // MARK: - Changes and models
 
 private struct PiRemoteDiffScreen: View {
@@ -510,8 +538,10 @@ private struct PiRemoteDiffScreen: View {
     }
 }
 
-private struct PiRemoteModelPicker: View {
-    let connection: PiRemoteConnection
+struct PiRemoteModelPicker: View {
+    let current: PiRemoteModel?
+    let load: @MainActor () async throws -> PiRemoteModels
+    let choose: @MainActor (PiRemoteModel) async throws -> Void
     @State private var models: PiRemoteModels?
     @State private var busy = false
     @State private var error: String?
@@ -522,7 +552,7 @@ private struct PiRemoteModelPicker: View {
             List {
                 if let error { Label(error, systemImage: "exclamationmark.triangle") }
                 if let models {
-                    let current = connection.transcript?.model ?? models.current
+                    let current = current ?? models.current
                     ForEach(Dictionary(grouping: models.models, by: \.provider).sorted { $0.key < $1.key }, id: \.key) { provider, items in
                         Section(provider) {
                             ForEach(items, id: \.self) { model in
@@ -546,7 +576,7 @@ private struct PiRemoteModelPicker: View {
         }
         .piRemotePrivate()
         .task {
-            do { models = try await connection.models() } catch { self.error = PiRemoteFailure.text(error) }
+            do { models = try await load() } catch { self.error = PiRemoteFailure.text(error) }
         }
     }
 
@@ -556,7 +586,7 @@ private struct PiRemoteModelPicker: View {
         Task {
             defer { busy = false }
             do {
-                try await connection.select(model)
+                try await choose(model)
                 dismiss()
             } catch { self.error = PiRemoteFailure.text(error) }
         }

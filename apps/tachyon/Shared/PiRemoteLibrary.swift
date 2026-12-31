@@ -109,6 +109,8 @@ final class PiRemotePairing {
 final class PiRemoteLibrary {
     enum Route: Hashable {
         case mac(String)
+        /// A conversation that starts with its first message.
+        case new
         case session(String)
     }
 

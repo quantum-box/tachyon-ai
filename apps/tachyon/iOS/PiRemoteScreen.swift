@@ -29,6 +29,7 @@ struct PiRemoteScreen: View {
                     if let connection = library.connection {
                         switch route {
                         case .mac: PiRemoteSessionList(library: library, connection: connection)
+                        case .new: PiRemoteNewSessionScreen(library: library, connection: connection)
                         case .session: PiRemoteSessionScreen(library: library, connection: connection)
                         }
                     } else {
@@ -285,7 +286,6 @@ struct PiRemoteBattery: View {
 private struct PiRemoteSessionList: View {
     @Bindable var library: PiRemoteLibrary
     let connection: PiRemoteConnection
-    @State private var creating = false
 
     var body: some View {
         List {
@@ -328,17 +328,11 @@ private struct PiRemoteSessionList: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button { creating = true } label: { Label("新しい会話", systemImage: "square.and.pencil") }
+                Button { library.path = [.mac(connection.mac.id), .new] } label: { Label("新しい会話", systemImage: "square.and.pencil") }
                     .disabled(!connection.online || !connection.supportsAIReview)
             }
         }
         .refreshable { await connection.refreshSessions() }
-        .sheet(isPresented: $creating) {
-            PiRemoteNewSession(connection: connection) { id in
-                creating = false
-                library.path = [.mac(connection.mac.id), .session(id)]
-            }
-        }
     }
 }
 
@@ -384,141 +378,12 @@ private struct PiRemoteSessionRow: View {
     }
 }
 
-private struct PiRemoteUpdateNeeded: View {
+struct PiRemoteUpdateNeeded: View {
     var body: some View {
         Label("AI確認で会話を始めるには、Mac の pi-remote を更新して再接続してください。",
               systemImage: "arrow.down.circle")
             .font(.callout)
             .foregroundStyle(.secondary)
-    }
-}
-
-/// Asks for the work first. The folder is already chosen: the one used last.
-private struct PiRemoteNewSession: View {
-    let connection: PiRemoteConnection
-    let open: (String) -> Void
-    @State private var chosen: PiRemoteFolder?
-    @State private var choosing = false
-    @State private var text = ""
-    @State private var busy = false
-    @State private var error: String?
-    @FocusState private var focused: Bool
-    @Environment(\.dismiss) private var dismiss
-
-    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    private var folder: PiRemoteFolder? {
-        if let chosen, connection.folders.contains(chosen) { return chosen }
-        let last = connection.sessions?.max { $0.updatedAt < $1.updatedAt }?.folder
-        return connection.folders.first { $0.path == last } ?? connection.folders.first
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if !connection.online {
-                        PiRemoteStatus(connection: connection)
-                    } else if connection.supportsAIReview {
-                        Label("AI確認で開始します。必要な操作だけ承認を求めます。", systemImage: PiRemoteMode.ai.symbol)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        PiRemoteUpdateNeeded()
-                    }
-                    folderButton
-                    TextField("頼みたいこと（例: 落ちているテストを直して）", text: $text, axis: .vertical)
-                        .lineLimit(5...)
-                        .focused($focused)
-                        .padding(14)
-                        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 14))
-                        .contentShape(Rectangle())
-                        .onTapGesture { focused = true }
-                }
-                .padding()
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .disabled(busy)
-            .safeAreaInset(edge: .bottom) { bottom }
-            .navigationTitle("新しい会話")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() }.disabled(busy) }
-            }
-        }
-        // Pushed, it would leave the button under the keyboard after it returns.
-        .sheet(isPresented: $choosing, onDismiss: { focused = true }) {
-            PiRemoteFolderPicker(folders: connection.folders, selected: folder) { chosen = $0 }
-        }
-        .interactiveDismissDisabled(busy || !trimmed.isEmpty)
-        .piRemotePrivate()
-        .onAppear { focused = true }
-    }
-
-    private var folderButton: some View {
-        Button {
-            focused = false
-            choosing = true
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "folder.fill").foregroundStyle(.tint).accessibilityHidden(true)
-                if let folder { PiRemoteFolderLabel(folder: folder) }
-                else { Text("選べるフォルダがありません。").foregroundStyle(.secondary) }
-                Spacer(minLength: 0)
-                if connection.folders.count > 1 {
-                    Text("変更").font(.callout).foregroundStyle(.tint)
-                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.tertiary).accessibilityHidden(true)
-                }
-            }
-            .padding(14)
-            .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 14))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(connection.folders.count < 2)
-        .accessibilityHint("作業するフォルダを選びます")
-    }
-
-    private var bottom: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Button(action: create) {
-                Group {
-                    if busy { HStack(spacing: 8) { ProgressView(); Text("Mac で始めています…") } }
-                    else { Text(error == nil ? "始める" : "もう一度始める") }
-                }
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(busy || folder == nil || trimmed.isEmpty || !connection.online || !connection.supportsAIReview)
-        }
-        .padding()
-        .background(.bar)
-    }
-
-    private func create() {
-        guard let folder else { return }
-        chosen = folder
-        busy = true
-        error = nil
-        focused = false
-        Task {
-            defer { busy = false }
-            do {
-                open(try await connection.create(folder: folder.path, text: trimmed))
-            } catch PiRemoteFailure.uncertain {
-                error = "会話が始まったか確認できませんでした。いったん閉じて、一覧に増えていないか確かめてください。"
-            } catch {
-                self.error = PiRemoteFailure.text(error)
-            }
-        }
     }
 }
 
@@ -534,7 +399,7 @@ private struct PiRemoteFolderLabel: View {
     }
 }
 
-private struct PiRemoteFolderPicker: View {
+struct PiRemoteFolderPicker: View {
     let folders: [PiRemoteFolder]
     let selected: PiRemoteFolder?
     let choose: (PiRemoteFolder) -> Void
