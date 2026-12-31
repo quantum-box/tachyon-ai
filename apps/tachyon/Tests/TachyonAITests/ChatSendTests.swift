@@ -80,6 +80,13 @@ private final class SendFixture {
 
 @MainActor
 final class ChatSendTests: XCTestCase {
+    func testGatewayErrorWithoutABodySaysTheServerIsUnreachable() {
+        let down = TachyonAPI.APIError.http(status: 503, code: nil, message: "")
+        XCTAssertEqual(down.errorDescription, "サーバーに接続できません。しばらくしてからもう一度お試しください。")
+        let named = TachyonAPI.APIError.http(status: 503, code: "DATABASE_UNAVAILABLE", message: "データベースが一時的に使えません。")
+        XCTAssertEqual(named.errorDescription, "データベースが一時的に使えません。")
+    }
+
     func testSendBeforeSessionCreationAndEchoKeepsExactlyOneLocalRow() async throws {
         let previous = Preferences.lastSessionID
         defer { Preferences.lastSessionID = previous }

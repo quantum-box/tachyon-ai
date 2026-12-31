@@ -100,6 +100,9 @@ final class TachyonAPI {
             switch self {
             case .http(402, _, let message), .http(_, "PAYMENT_REQUIRED"?, let message):
                 return "課金設定が必要です: \(message)"
+            // A gateway answers these without a body when no server can take the request.
+            case .http(502...504, _, ""):
+                return "サーバーに接続できません。しばらくしてからもう一度お試しください。"
             case .http(let status, _, let message):
                 return message.isEmpty ? "HTTP \(status)" : message
             case .badResponse:
