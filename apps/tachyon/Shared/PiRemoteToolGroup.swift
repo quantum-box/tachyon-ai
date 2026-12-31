@@ -39,6 +39,17 @@ struct PiRemoteToolGroup: Equatable, Identifiable, Sendable {
             case .other: "ツールを\(count)件呼び出し"
             }
         }
+
+        /// Next to other kinds, where the whole sentence would not fit on a phone.
+        func short(_ count: Int) -> String {
+            switch self {
+            case .command: "コマンド\(count)件"
+            case .search: "検索\(count)件"
+            case .read: "確認\(count)件"
+            case .change: "変更\(count)件"
+            case .other: "その他\(count)件"
+            }
+        }
     }
 
     private(set) var steps: [Step]
@@ -61,7 +72,8 @@ struct PiRemoteToolGroup: Equatable, Identifiable, Sendable {
             if counts[kind] == nil { order.append(kind) }
             counts[kind, default: 0] += 1
         }
-        return order.map { $0.text(counts[$0] ?? 0) }.joined(separator: " · ")
+        if order.count == 1 { return order[0].text(counts[order[0]] ?? 0) }
+        return order.map { $0.short(counts[$0] ?? 0) }.joined(separator: " · ")
     }
 
     var problems: String? {

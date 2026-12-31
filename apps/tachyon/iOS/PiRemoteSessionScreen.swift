@@ -411,6 +411,8 @@ private struct PiRemoteToolRow: View {
     private func part(_ title: String, _ lines: [PiRemoteLine]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             PiRemoteLines(lines: Array(lines.prefix(Self.preview)), lineLimit: 6)
+                // The text lines up with the command above; only the colours reach further out.
+                .padding(.horizontal, -6)
             Button("\(title)をすべて見る（\(lines.count) 行）") { showAll(PiRemoteText.line(tool.title, limit: 60), lines) }
                 .font(.footnote.weight(.medium))
                 .frame(minHeight: 32)

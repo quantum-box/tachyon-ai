@@ -282,7 +282,7 @@ final class PiRemoteToolGroupTests: XCTestCase {
     func testSummaryCountsWhatWasDone() throws {
         let mixed = try group([tool("1", "grep"), tool("2", "bash"), tool("3", "edit", "a.rs"), tool("4", "edit", "a.rs"),
                                tool("5", "find"), tool("6", "mcp_call")])
-        XCTAssertEqual(mixed.summary, "2件を検索 · 1件のコマンドを実行 · 1件のファイルを変更 · ツールを1件呼び出し")
+        XCTAssertEqual(mixed.summary, "検索2件 · コマンド1件 · 変更1件 · その他1件")
         XCTAssertNil(mixed.problems)
         XCTAssertFalse(mixed.running)
 
