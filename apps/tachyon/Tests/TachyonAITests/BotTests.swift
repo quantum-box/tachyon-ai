@@ -17,6 +17,10 @@ private final class FixtureProtocol: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
+        if code < 0 {
+            client?.urlProtocol(self, didFailWithError: URLError(URLError.Code(rawValue: code)))
+            return
+        }
         let stream = request.httpMethod == "POST" && url.lastPathComponent == "messages"
         let mime = stream ? "text/event-stream" : "application/json"
         if stream && request.value(forHTTPHeaderField: "Accept") != mime {
@@ -435,6 +439,44 @@ final class BotTests: XCTestCase {
         await library.refresh()
         library.open("b_1")
         XCTAssertEqual(library.chat?.log.lines.count, 0)
+    }
+
+    func testStalledHistoryIsReadAgainOnceAndThenReported() async throws {
+        let stalled = URLError.Code.timedOut.rawValue
+        let fixture = Fixture()
+        fixture.history = Fixture.reply
+        let library = BotLibrary(api: fixture.makeAPI())
+        await library.refresh()
+        library.open("b_1")
+        let chat = try XCTUnwrap(library.chat)
+        let reads = { fixture.calls.filter { $0.key == "GET v1/ai/bots/b_1/messages" }.count }
+
+        fixture.onCall = { $0.path.hasSuffix("/messages") ? (stalled, "") : nil }
+        await chat.refresh()
+        XCTAssertEqual(reads(), 2)
+        XCTAssertFalse(chat.loaded)
+        XCTAssertTrue(chat.needsRefresh)
+        XCTAssertEqual(chat.error, "サーバーから応答がありません。もう一度お試しください。")
+
+        fixture.onCall = { call in
+            call.path.hasSuffix("/messages") && reads() == 3 ? (stalled, "") : nil
+        }
+        await chat.refresh()
+        XCTAssertEqual(reads(), 4)
+        XCTAssertTrue(chat.loaded)
+        XCTAssertNil(chat.error)
+        XCTAssertEqual(chat.log.lines.map(\.message.text), ["質問", "答え"])
+    }
+
+    func testStalledWriteIsNotRepeated() async throws {
+        let fixture = Fixture()
+        let (library, _) = try await fixture.open()
+        fixture.onCall = { $0.method == "DELETE" ? (URLError.Code.timedOut.rawValue, "") : nil }
+        do {
+            try await library.delete("b_1")
+            XCTFail("The failure was hidden")
+        } catch {}
+        XCTAssertEqual(fixture.calls.filter { $0.method == "DELETE" }.count, 1)
     }
 
     func testAccessLossOnListOrOlderPageInvalidatesHistory() async throws {

@@ -237,6 +237,8 @@ final class AuthService: NSObject, ASWebAuthenticationPresentationContextProvidi
     private func requestTokens(_ settings: Settings, _ fields: [String: String]) async throws -> TokenResponse {
         var request = URLRequest(url: settings.cognitoDomain.appendingPathComponent("oauth2/token"))
         request.httpMethod = "POST"
+        // Every other request waits for a token refresh.
+        request.timeoutInterval = 15
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         var form = fields
         form["client_id"] = settings.cognitoClientID
