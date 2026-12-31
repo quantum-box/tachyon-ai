@@ -93,8 +93,15 @@ struct PiRemoteSessionScreen: View {
         } else if let transcript = connection.transcript {
             TranscriptScrollView(sending: connection.sending[id] != nil) {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(transcript.items) { item in
-                        PiRemoteItemRow(item: item) { title, lines in sheet = .text(title, lines) }.equatable()
+                    ForEach(PiRemoteToolGroup.rows(transcript.items)) { row in
+                        switch row {
+                        case .item(let item): PiRemoteItemRow(item: item).equatable()
+                        case .tools(let group):
+                            PiRemoteToolGroupRow(group: group, folder: transcript.session.folder) { title, lines in
+                                sheet = .text(title, lines)
+                            }
+                            .equatable()
+                        }
                     }
                     if let text = connection.sending[id] {
                         VStack(alignment: .trailing, spacing: 4) {
@@ -257,9 +264,6 @@ struct PiRemoteSessionScreen: View {
 
 private struct PiRemoteItemRow: View, Equatable {
     let item: PiRemoteItem
-    let showAll: (String, [PiRemoteLine]) -> Void
-
-    static func == (a: Self, b: Self) -> Bool { a.item == b.item }
 
     var body: some View {
         switch item.content {
@@ -275,7 +279,6 @@ private struct PiRemoteItemRow: View, Equatable {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-        case .tool(let tool): PiRemoteToolRow(tool: tool, showAll: showAll)
         case .notice(let text, let error):
             Label {
                 Text(text).textSelection(.enabled)
@@ -285,53 +288,112 @@ private struct PiRemoteItemRow: View, Equatable {
             }
             .font(.callout)
             .foregroundStyle(.secondary)
-        case .unknown: EmptyView()
+        // Tools are shown by PiRemoteToolGroupRow.
+        case .tool, .unknown: EmptyView()
         }
+    }
+}
+
+/// Consecutive tools as one quiet line, which opens into the tools and then into each output.
+private struct PiRemoteToolGroupRow: View, Equatable {
+    let group: PiRemoteToolGroup
+    let folder: String
+    let showAll: (String, [PiRemoteLine]) -> Void
+    @State private var open = false
+
+    static func == (a: Self, b: Self) -> Bool { a.group == b.group && a.folder == b.folder }
+
+    var body: some View {
+        if group.steps.count == 1 {
+            PiRemoteToolRow(tool: group.steps[0].tool, folder: folder, showAll: showAll)
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                PiRemoteToolLine(symbol: group.symbol, title: group.summary, problem: group.problems,
+                                 running: group.running, open: $open)
+                if open {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(group.steps) { PiRemoteToolRow(tool: $0.tool, folder: folder, showAll: showAll) }
+                    }
+                    .padding(.leading, 14)
+                    .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 1) }
+                    .padding(.leading, 10)
+                }
+            }
+        }
+    }
+}
+
+/// The line that opens and closes a tool or a group of tools.
+private struct PiRemoteToolLine: View {
+    let symbol: String
+    let title: String
+    var monospaced = false
+    let problem: String?
+    let running: Bool
+    @Binding var open: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .foregroundStyle(running ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                    .frame(width: 22)
+                    .accessibilityHidden(true)
+                if !title.isEmpty {
+                    Text(title)
+                        .font(monospaced ? .footnote.monospaced() : .callout)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                }
+                if let problem { Text(problem).font(.footnote).foregroundStyle(.red).fixedSize() }
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .accessibilityHidden(true)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .frame(minHeight: 24)
+            // Easier to hit than it looks, without pushing the lines apart.
+            .contentShape(Rectangle().inset(by: -5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityValue((running ? "実行中、" : "") + (open ? "開いています" : "閉じています"))
     }
 }
 
 private struct PiRemoteToolRow: View {
     let tool: PiRemoteItem.Tool
+    let folder: String
     let showAll: (String, [PiRemoteLine]) -> Void
     @State private var open = false
 
     private static let preview = 24
 
-    private var status: (symbol: String, color: Color, text: String) {
+    private var problem: String? {
         switch tool.status {
-        case .running: ("circle.dotted", .accentColor, "実行中")
-        case .done: ("checkmark.circle", .green, "完了")
-        case .failed: ("xmark.circle", .red, "失敗")
-        case .denied: ("hand.raised", .orange, "拒否")
+        case .running, .done: nil
+        case .failed: "失敗"
+        case .denied: "拒否"
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { open.toggle() } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    // The checkmark symbol would make the row read as selected.
-                    Image(systemName: status.symbol).foregroundStyle(status.color).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(PiRemoteText.line(tool.title.isEmpty ? tool.name : tool.title))
-                            .font(.footnote.monospaced())
-                            .lineLimit(open ? nil : 2)
-                        Text("\(PiRemoteText.line(tool.name, limit: 40)) ・ \(status.text)").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(open ? 180 : 0))
-                }
-                .multilineTextAlignment(.leading)
-                .padding(12)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityValue(open ? "開いています" : "閉じています")
+        VStack(alignment: .leading, spacing: 8) {
+            PiRemoteToolLine(symbol: PiRemoteToolGroup.Kind(tool.name).symbol,
+                             title: PiRemoteToolGroup.title(tool, folder: folder), monospaced: true,
+                             problem: problem, running: tool.status == .running, open: $open)
             if open {
-                Divider()
                 VStack(alignment: .leading, spacing: 10) {
+                    // The line above is shortened; this is what really ran.
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(PiRemoteText.line(tool.name, limit: 40)).font(.caption).foregroundStyle(.secondary)
+                        if !tool.title.isEmpty {
+                            Text(PiRemoteText.visible(tool.title)).font(.footnote.monospaced()).textSelection(.enabled)
+                        }
+                    }
+                    Divider()
                     if let diff = tool.diff { part("変更", PiRemoteLine.diff(diff)) }
                     if !tool.output.isEmpty { part("出力", PiRemoteLine.plain(tool.output)) }
                     if tool.diff == nil && tool.output.isEmpty {
@@ -340,14 +402,17 @@ private struct PiRemoteToolRow: View {
                     }
                 }
                 .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 12))
             }
         }
-        .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 12))
     }
 
     private func part(_ title: String, _ lines: [PiRemoteLine]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             PiRemoteLines(lines: Array(lines.prefix(Self.preview)), lineLimit: 6)
+                // The text lines up with the command above; only the colours reach further out.
+                .padding(.horizontal, -6)
             Button("\(title)をすべて見る（\(lines.count) 行）") { showAll(PiRemoteText.line(tool.title, limit: 60), lines) }
                 .font(.footnote.weight(.medium))
                 .frame(minHeight: 32)
