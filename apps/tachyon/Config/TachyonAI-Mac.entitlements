@@ -11,6 +11,9 @@
     <!-- Tachyon API, OpenAI Realtime API. -->
     <key>com.apple.security.network.client</key>
     <true/>
+    <!-- Receiving the login redirect on 127.0.0.1 (LoopbackCallback). -->
+    <key>com.apple.security.network.server</key>
+    <true/>
     <!-- Attaching files the user picks in the chat window, and the project folders the
          agent reads and writes in. -->
     <key>com.apple.security.files.user-selected.read-write</key>
