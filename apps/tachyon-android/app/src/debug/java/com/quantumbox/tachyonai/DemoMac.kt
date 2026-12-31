@@ -34,6 +34,10 @@ private class DemoSession(val id: String, val folder: String, val title: String)
         return row
     }
 
+    fun tool(name: String, title: String, output: String, status: String = "done", diff: String = "") {
+        add("tool", "").put("name", name).put("title", title).put("output", output).put("status", status).put("diff", diff)
+    }
+
     fun summary() = obj(
         "id" to id, "title" to title, "state" to state, "folder" to folder,
         "folder_name" to folder.substringAfterLast('/'), "updated_at" to System.currentTimeMillis(),
@@ -61,8 +65,12 @@ private class DemoMac : Macs {
         },
         DemoSession("2", PI, "テストの結果を確認").apply {
             add("user", "テストの結果を教えてください。")
-            add("tool", "").put("title", "cargo test --offline").put("status", "done")
-                .put("output", "test result: ok. 12 passed; 0 failed")
+            tool("read", "crates/pi/src/session.rs", "pub struct Session { … }")
+            tool("bash", "cd $PI && rg -n 'fn approve' crates", "crates/pi/src/approval.rs:42:fn approve()")
+            tool("bash", "cd $PI && cargo test --offline", "error: could not find Cargo.lock", "failed")
+            tool("edit", "crates/pi/src/approval.rs", "", diff = "@@ -42 +42 @@\n-fn approve()\n+pub fn approve()")
+            add("assistant", "見つからなかった Cargo.lock を作り直して、もう一度テストします。")
+            tool("bash", "cd $PI && cargo test --offline", "test result: ok. 12 passed; 0 failed")
             add("assistant", "デモのテストはすべて成功しました。")
         }
     )

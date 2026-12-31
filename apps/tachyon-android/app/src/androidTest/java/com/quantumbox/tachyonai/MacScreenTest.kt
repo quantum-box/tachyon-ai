@@ -55,6 +55,19 @@ class MacScreenTest {
         ui.onNode(hasSetTextAction()).assertTextContains("残す下書き")
     }
 
+    @Test fun consecutiveToolsAreOneLineThatOpensStepByStep() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("テストの結果を確認").performClick()
+        ui.onNodeWithText("1件失敗").assertIsDisplayed()
+        ui.onNodeWithText("cargo test --offline").assertIsDisplayed()
+        ui.onNodeWithText("rg -n", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("確認1件 · コマンド2件 · 変更1件").performClick()
+        ui.onNodeWithText("rg -n", substring = true).assertIsDisplayed().performClick()
+        ui.onNodeWithText("approval.rs:42", substring = true).assertExists()
+        ui.onNodeWithText("cd /Users/demo/git/pi-rs", substring = true).assertExists()
+    }
+
     @Test fun demoMacReviewAndFollowUp() {
         openSession()
         ui.onNodeWithText("操作を確認する", substring = true).performClick()

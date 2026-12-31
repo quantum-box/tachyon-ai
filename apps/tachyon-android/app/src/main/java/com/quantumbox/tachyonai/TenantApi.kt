@@ -1,14 +1,18 @@
 package com.quantumbox.tachyonai
 
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -50,10 +54,33 @@ class TenantApi(
         path: String,
         body: JSONObject? = null,
         method: String = if (body == null) "GET" else "POST",
-    ): JSONObject = fetch(endpoint(path), body, method = method) {
+        client: OkHttpClient = this.client,
+    ): JSONObject = fetch(endpoint(path), body, method = method, client = client) {
         val json = it.string()
         if (json.isBlank()) JSONObject() else JSONObject(json)
     }
+
+    /**
+     * A read that gives up on a silent connection and tries once more. A read normally takes
+     * under a second; [client]'s own limit is sized for a quiet agent turn and is far longer.
+     */
+    suspend fun read(path: String, timeouts: List<Long> = READ_TIMEOUTS): JSONObject {
+        for (timeout in timeouts.dropLast(1)) {
+            try {
+                return request(path, client = impatient(timeout))
+            } catch (_: ConnectionLost) {
+                currentCoroutineContext().ensureActive()
+            }
+        }
+        return request(path, client = impatient(timeouts.last()))
+    }
+
+    // A stalled connection would be handed out again, so each attempt opens its own.
+    private fun impatient(millis: Long) = client.newBuilder()
+        .connectTimeout(millis, TimeUnit.MILLISECONDS)
+        .readTimeout(millis, TimeUnit.MILLISECONDS)
+        .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+        .build()
 
     fun stream(path: String, body: JSONObject): Flow<JSONObject> =
         stream(endpoint(path), body) { listOf(it) }
@@ -94,6 +121,7 @@ class TenantApi(
         body: JSONObject? = null,
         stream: Boolean = false,
         method: String = if (body == null) "GET" else "POST",
+        client: OkHttpClient = this.client,
         read: (ResponseBody) -> T,
     ): T {
         require(url.scheme == base.scheme && url.host == base.host && url.port == base.port)
@@ -107,7 +135,7 @@ class TenantApi(
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWithException(ApiError(NETWORK_ERROR))
+                    continuation.resumeWithException(lost(e))
                 }
 
                 override fun onResponse(call: Call, response: Response) {
@@ -116,13 +144,14 @@ class TenantApi(
                             when (it.code) {
                                 401 -> throw AuthExpired()
                                 402 -> throw ApiError(PAYMENT_REQUIRED)
+                                in 502..504 -> throw ApiError(it.body?.string()?.let(::reason) ?: UNREACHABLE)
                                 !in 200..299 -> throw ApiError("リクエストに失敗しました（HTTP ${it.code}）。")
                             }
                             read(it.body ?: throw ApiError(BAD_RESPONSE))
                         }
                     }.recoverCatching {
                         when (it) {
-                            is IOException -> throw ApiError(NETWORK_ERROR)
+                            is IOException -> throw lost(it)
                             is JSONException -> throw ApiError(BAD_RESPONSE)
                             else -> throw it
                         }
@@ -142,6 +171,20 @@ private class OneShotJson(json: JSONObject) : RequestBody() {
     override fun isOneShot() = true
 }
 
+private fun lost(error: IOException) =
+    ConnectionLost(if (error is SocketTimeoutException) NO_ANSWER else NETWORK_ERROR)
+
+/** Why the server cannot answer, in its own words. A gateway in front of it sends no JSON. */
+private fun reason(body: String): String? = try {
+    val json = JSONObject(body)
+    (json.stringOrNull("message") ?: json.optJSONObject("error")?.stringOrNull("message"))?.takeIf { it.isNotBlank() }
+} catch (_: JSONException) {
+    null
+}
+
+private val READ_TIMEOUTS = listOf(8_000L, 15_000L)
+private const val UNREACHABLE = "サーバーに接続できません。しばらくしてからもう一度お試しください。"
+private const val NO_ANSWER = "サーバーから応答がありません。もう一度お試しください。"
 internal const val BAD_RESPONSE = "サーバーの応答を読み取れませんでした。"
 private const val NETWORK_ERROR = "通信に失敗しました。接続を確認してください。"
 internal const val PAYMENT_REQUIRED = "課金設定が必要です。"

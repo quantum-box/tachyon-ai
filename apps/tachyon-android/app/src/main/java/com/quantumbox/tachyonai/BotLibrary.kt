@@ -109,7 +109,9 @@ internal interface BotTransport {
 
 internal class BotLibrary(tenant: TenantApi?) {
     private val transport = if (tenant == null) demoBots() else object : BotTransport {
-        override suspend fun request(path: String, body: JSONObject?, method: String) = tenant.request(path, body, method)
+        // Only a read may be repeated.
+        override suspend fun request(path: String, body: JSONObject?, method: String) =
+            if (method == "GET") tenant.read(path) else tenant.request(path, body, method)
         override fun stream(path: String, body: JSONObject) = tenant.stream(path, body)
     }
 
