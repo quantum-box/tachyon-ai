@@ -25,7 +25,7 @@ internal class Workspace(
     private val drafts: WorkDrafts,
     private val expire: () -> Unit,
 ) {
-    val directory = MacController(registry, scope, expire)
+    val directory = MacController(registry, scope, expire = expire)
     val computers = mutableStateMapOf<String, MacController>()
     var filter by mutableStateOf<Place?>(null)
     var management by mutableStateOf(false)
