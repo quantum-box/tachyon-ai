@@ -114,8 +114,8 @@ class MarkdownTest {
 
     @Test fun aLongReplyIsReadQuickly() {
         val start = System.nanoTime()
-        for (piece in listOf("**太字** と `code` と [a](https://a.jp)\n", "[", "*a ", "`a ", "**a ", "(https://a.jp/", "a", "*", "_", "`", "()", "- ")) {
-            blocks("[a](" + piece.repeat(40_000 / piece.length)).forEach { if (it is Paragraph) MarkdownInline.parse(it.text) }
+        for (piece in listOf("**太字** と `code` と [a](https://a.jp)\n", "[", "*a ", "`a ", "**a ", "(https://a.jp/", "a", "*", "_", "`", "()", "- ", "[x](", "[x](<", ")")) {
+            blocks("[a](https://a" + piece.repeat(40_000 / piece.length)).forEach { if (it is Paragraph) MarkdownInline.parse(it.text) }
         }
         assertEquals(listOf(Rule), blocks("- ".repeat(20_000)))
         assertTrue((System.nanoTime() - start) / 1e9 < 5)

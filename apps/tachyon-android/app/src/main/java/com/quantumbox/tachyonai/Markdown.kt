@@ -145,6 +145,8 @@ internal data class MarkdownSpan(val text: String, val styles: Set<MarkdownStyle
 
 /** Bold, italics, strikethrough, inline code and links inside one block. */
 internal object MarkdownInline {
+    /** Beyond any real label or address: what is not a link is read again for each bracket. */
+    private const val LONGEST = 2_000
     private const val PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
     private val scheme = Regex("https?://")
     // Only these: a number could bring in a character that [visible] has made visible. The ampersand is last,
@@ -323,6 +325,7 @@ internal object MarkdownInline {
         at = start
         var depth = 0
         while (at < text.length) {
+            if (at - start > LONGEST || depth > 8) return null
             val c = text[at]
             if (escaped(text, at)) { at += 2; continue }
             if (angled) {
@@ -361,8 +364,7 @@ internal object MarkdownInline {
             if (escaped(text, at)) { at += 2; continue }
             if (text[at] == '[') depth++ else if (text[at] == ']') depth--
             if (depth == 0) return at
-            // Deeper than any real label, and a bound on what is read again for each bracket.
-            if (depth > 8) return null
+            if (at - from > LONGEST || depth > 8) return null
             at++
         }
         return null
@@ -376,10 +378,11 @@ internal object MarkdownInline {
         // Ends where Japanese text goes on without a space.
         val url = text.substring(at).takeWhile { it in '!'..'~' && it !in "<>\"`|\\*" }
         var end = url.length
+        var unopened = url.count { it == ')' } - url.count { it == '(' }
         while (end > 0) {
             val last = url[end - 1]
-            val unopened = last == ')' && url.substring(0, end).let { part -> part.count { it == ')' } > part.count { it == '(' } }
-            if (last in ".,;:!?'_~]" || unopened) end-- else break
+            if (last == ')' && unopened > 0) unopened-- else if (last !in ".,;:!?'_~]") break
+            end--
         }
         return url.substring(0, end).takeIf { it.substringAfter("://", "").isNotEmpty() }
     }

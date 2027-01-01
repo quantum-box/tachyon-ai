@@ -158,6 +158,8 @@ enum MarkdownInline {
     private static let references = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"),
                                      ("&nbsp;", "\u{a0}"), ("&amp;", "&")]
 
+    /// Beyond any real label or address: what is not a link is read again for each bracket.
+    private static let longest = 2_000
     private static let punctuation = Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 
     private struct Span {
@@ -329,7 +331,9 @@ enum MarkdownInline {
         if angled { at += 1 }
         var url = ""
         var depth = 0
+        let start = at
         while at < text.count {
+            if at - start > longest || depth > 8 { return nil }
             let c = text[at]
             if escaped(text, at) {
                 url.append(text[at + 1])
@@ -367,8 +371,7 @@ enum MarkdownInline {
             if escaped(text, at) { at += 2; continue }
             if text[at] == "[" { depth += 1 } else if text[at] == "]" { depth -= 1 }
             if depth == 0 { return at }
-            // Deeper than any real label, and a bound on what is read again for each bracket.
-            if depth > 8 { return nil }
+            if at - from > longest || depth > 8 { return nil }
             at += 1
         }
         return nil
@@ -383,9 +386,9 @@ enum MarkdownInline {
         // Ends where Japanese text goes on without a space.
         var url = Array(text[at...].prefix { $0 >= "!" && $0 <= "~" && $0.isASCII && !"<>\"`|\\*".contains($0) })
         // A sentence's own punctuation is not part of the address.
+        var unopened = url.reduce(0) { $0 + ($1 == ")" ? 1 : $1 == "(" ? -1 : 0) }
         while let last = url.last {
-            let unopened = last == ")" && url.filter { $0 == ")" }.count > url.filter { $0 == "(" }.count
-            guard unopened || ".,;:!?'_~]".contains(last) else { break }
+            if last == ")", unopened > 0 { unopened -= 1 } else if !".,;:!?'_~]".contains(last) { break }
             url.removeLast()
         }
         return String(url).components(separatedBy: "://").last?.isEmpty == false && url.count > 7 ? String(url) : nil

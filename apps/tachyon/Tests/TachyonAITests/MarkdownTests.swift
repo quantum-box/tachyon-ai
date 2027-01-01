@@ -121,8 +121,8 @@ final class MarkdownTests: XCTestCase {
 
     func testALongReplyIsReadQuickly() {
         let start = Date()
-        for piece in ["**太字** と `code` と [a](https://a.jp)\n", "[", "*a ", "`a ", "**a ", "(https://a.jp/", "a", "*", "_", "`", "()", "- "] {
-            for case .paragraph(let text) in MarkdownBlock.parse("[a](" + String(repeating: piece, count: 10_000 / piece.count)) {
+        for piece in ["**太字** と `code` と [a](https://a.jp)\n", "[", "*a ", "`a ", "**a ", "(https://a.jp/", "a", "*", "_", "`", "()", "- ", "[x](", "[x](<", ")"] {
+            for case .paragraph(let text) in MarkdownBlock.parse("[a](https://a" + String(repeating: piece, count: 10_000 / piece.count)) {
                 _ = MarkdownInline.parse(text)
             }
         }
