@@ -22,7 +22,7 @@ class ConversationTest {
         ui.onNodeWithText("メールを書く").performClick()
         ui.activityRule.scenario.recreate()
         ui.onNode(hasSetTextAction() and hasText("お礼メール", substring = true)).assertIsDisplayed()
-        ui.onNodeWithContentDescription("チャット履歴").performClick()
+        ui.onNodeWithContentDescription("チャット一覧").performClick()
         ui.onNodeWithText("京都", substring = true).performClick()
         ui.onNodeWithText("哲学の道", substring = true).assertIsDisplayed()
         ui.onNodeWithContentDescription("新規チャット").performClick()
@@ -31,7 +31,7 @@ class ConversationTest {
 
     @Test fun archiveHidesTheRowUntilRestoredWithoutDeletingItsMessages() {
         enter()
-        ui.onNodeWithContentDescription("チャット履歴").performClick()
+        ui.onNodeWithContentDescription("チャット一覧").performClick()
         ui.onNodeWithContentDescription("アーカイブ").performClick()
         ui.waitUntil(5_000) { ui.onAllNodesWithText("アーカイブ済み").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("京都", substring = true).assertDoesNotExist()
@@ -39,7 +39,7 @@ class ConversationTest {
         ui.onNodeWithText("京都", substring = true).assertIsDisplayed()
         ui.onNodeWithContentDescription("履歴に戻す").performClick()
         ui.waitUntil(5_000) { ui.onAllNodesWithText("京都", substring = true).fetchSemanticsNodes().isEmpty() }
-        ui.onNodeWithContentDescription("チャット履歴に戻る").performClick()
+        ui.onNodeWithContentDescription("チャット一覧に戻る").performClick()
         ui.onNodeWithText("京都", substring = true).performClick()
         ui.onNodeWithText("哲学の道", substring = true).assertIsDisplayed()
     }
@@ -48,7 +48,7 @@ class ConversationTest {
         enter()
         ui.onNode(hasText("Chat") and isSelectable()).assertIsSelected()
         ui.onNodeWithContentDescription("モデルを選択").assertDoesNotExist()
-        ui.onNodeWithContentDescription("チャット履歴").performClick()
+        ui.onNodeWithContentDescription("チャット一覧").performClick()
         ui.onNodeWithContentDescription("プロジェクトを作成").performClick()
         ui.onNodeWithText("プロジェクト名").performTextInput("Android")
         ui.onNodeWithText("共通の指示").performTextInput("日本語で")
@@ -56,12 +56,12 @@ class ConversationTest {
         ui.waitUntil(5_000) { ui.onAllNodesWithContentDescription("プロジェクト設定").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("メッセージを入力").performTextInput("残したい質問")
         ui.onNodeWithContentDescription("モデルを選択").assertIsDisplayed()
-        ui.onNodeWithContentDescription("Chat ホームに戻る").performClick()
+        ui.onNodeWithContentDescription("新規チャット").performClick()
         ui.waitUntil(5_000) { ui.onAllNodes(hasText("Bot") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("残したい質問").assertDoesNotExist()
         ui.onNodeWithText("Bot").performClick()
         ui.onNode(hasText("Chat") and isSelectable()).performClick()
-        ui.onNodeWithContentDescription("チャット履歴").performClick()
+        ui.onNodeWithContentDescription("チャット一覧").performClick()
         ui.onNodeWithText("Android").performClick()
         ui.onNodeWithText("日本語で").assertIsDisplayed()
         ui.onNode(hasSetTextAction() and hasText("残したい質問")).assertIsDisplayed()
@@ -76,11 +76,39 @@ class ConversationTest {
         ui.onNode(hasSetTextAction() and hasText("アイデア", substring = true)).assertIsDisplayed()
         ui.onNodeWithContentDescription("送信").performClick()
         ui.waitUntil(10_000) { ui.onAllNodesWithText("プランです。", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithContentDescription("Chat ホームに戻る").performClick()
+        ui.onNodeWithContentDescription("新規チャット").performClick()
         ui.onNodeWithText("何をお手伝いしましょうか？").assertIsDisplayed()
         ui.onNodeWithText("デモを終了").assertIsNotDisplayed()
-        ui.onNodeWithContentDescription("チャット履歴").performClick()
+        ui.onNodeWithContentDescription("チャット一覧").performClick()
         ui.onNodeWithText("デモを終了").performClick()
         ui.onNodeWithText("Tachyon でログイン").assertIsDisplayed()
+    }
+
+    private fun back() = ui.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+
+    @Test fun backLeadsToTheListThenHome() {
+        enter()
+        ui.onNodeWithContentDescription("チャット一覧").performClick()
+        ui.onNodeWithText("京都", substring = true).performClick()
+        ui.onNodeWithText("哲学の道", substring = true).assertIsDisplayed()
+        back()
+        ui.onNodeWithText("デモを終了").assertIsDisplayed()
+        back()
+        ui.onNodeWithText("デモを終了").assertIsNotDisplayed()
+        ui.onNodeWithText("何をお手伝いしましょうか？").assertIsDisplayed()
+    }
+
+    @Test fun listKeepsTheReplyRunningAndAsksBeforeStoppingIt() {
+        enter()
+        ui.onNodeWithText("アイデアを出す").performClick()
+        ui.onNodeWithContentDescription("送信").performClick()
+        ui.onNodeWithContentDescription("チャット一覧に戻る").performClick()
+        ui.onNodeWithContentDescription("生成を停止").assertExists()
+        ui.onNodeWithText("京都", substring = true).performClick()
+        ui.onNodeWithText("キャンセル").performClick()
+        ui.onNodeWithContentDescription("生成を停止").assertExists()
+        ui.onNodeWithText("京都", substring = true).performClick()
+        ui.onNodeWithText("停止して移動").performClick()
+        ui.onNodeWithText("哲学の道", substring = true).assertIsDisplayed()
     }
 }
