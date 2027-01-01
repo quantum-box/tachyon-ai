@@ -52,6 +52,9 @@ struct CloudSession: Identifiable {
         return name.isEmpty ? "クラウドのセッション" : PiRemoteText.line(name)
     }
 
+    /// A manual reload may discover a running turn after the lookup task has ended.
+    var pollingID: String? { latest.active ? latest.id : nil }
+
     var repository: String? { turns.compactMap(\.repositoryUrl).first }
     var project: String { repository.flatMap { URL(string: $0)?.lastPathComponent } ?? "クラウド" }
     var branch: String? { turns.compactMap(\.branch).first }

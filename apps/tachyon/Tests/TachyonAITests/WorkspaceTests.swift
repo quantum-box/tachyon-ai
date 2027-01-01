@@ -197,6 +197,24 @@ final class WorkspaceCloudTests: XCTestCase {
         XCTAssertFalse(cloud.loading)
     }
 
+    func testManualRefreshRestartsPollingForLateAndResumedCloudTurns() async throws {
+        var jobs: [Object] = []
+        let cloud = WorkspaceCloud(api: WorkspaceCloudAPI { _, _, _, _ in try self.page(jobs) })
+        await cloud.refresh()
+        XCTAssertNil(cloud.session(containing: "01")?.pollingID)
+        jobs = [job("01", session: "a", state: "running")]
+        await cloud.refresh()
+        XCTAssertEqual(cloud.session(containing: "01")?.pollingID, "01")
+        jobs = [job("01", session: "a")]
+        await cloud.refresh(polling: true)
+        XCTAssertNil(cloud.session(containing: "01")?.pollingID)
+        jobs.append(job("02", session: "a", state: "queued"))
+        await cloud.refresh()
+        XCTAssertEqual(cloud.session(containing: "01")?.pollingID, "02")
+        cloud.revoke()
+        XCTAssertNil(cloud.session(containing: "01")?.pollingID)
+    }
+
     func testReadRepositoryAndSubmitWithExplicitBudgetAndNoPublishing() async throws {
         var calls: [String] = []
         var payload: Object?
