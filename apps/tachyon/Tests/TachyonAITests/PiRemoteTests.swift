@@ -1283,6 +1283,24 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertNil(connection.sessions?.first?.bot?.link)
     }
 
+    func testARetryAfterLeavingIsStillTheSameMessage() async throws {
+        mac.sessions = [PiRemoteFakeMac.session("s1", "最初").merging(["bot": ["job": "J1", "pull_request": NSNull()]]) { $1 }]
+        let first = try await open()
+        first.drafts["s1"] = "色も直して"
+        mac.workFailure = URLError(.networkConnectionLost)
+        await first.send()
+        library.presented = false
+        library.follow()
+        XCTAssertTrue(library.connections.isEmpty)
+
+        let second = try await open()
+        XCTAssertFalse(first === second)
+        mac.workFailure = nil
+        await second.send()
+        XCTAssertEqual(mac.worked.count, 2)
+        XCTAssertEqual(Set(mac.worked.map(\.id)).count, 1)
+    }
+
     func testWorkOfABotGoesOnThroughTheServer() async throws {
         mac.sessions = [PiRemoteFakeMac.session("s1", "最初").merging(["bot": ["job": "J1", "pull_request": NSNull()]]) { $1 }]
         mac.items["s1"] = [["id": "i1", "kind": "user", "text": "直して"]]

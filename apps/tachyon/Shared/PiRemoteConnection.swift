@@ -87,6 +87,14 @@ private enum PiRemoteIncoming: Decodable, Sendable {
     }
 }
 
+/// What was last tried for the work of a Bot and not answered yet, by job. The
+/// same text is the same message, also after the connection was made anew.
+@MainActor
+final class PiRemoteWorkAttempts {
+    typealias Attempt = (text: String, id: String, end: String?)
+    var last: [String: Attempt] = [:]
+}
+
 /// One paired Mac while its screens are open. Nothing it receives is stored.
 @MainActor
 @Observable
@@ -160,8 +168,7 @@ final class PiRemoteConnection {
     private(set) var answering: String?
     private(set) var aborting = false
 
-    /// What was last tried for the work of a Bot. The same text is the same message.
-    @ObservationIgnored private var attempts: [String: (text: String, id: String, end: String?)] = [:]
+    @ObservationIgnored private let attempts: PiRemoteWorkAttempts
     /// The end of the conversation when an accepted text was first tried.
     @ObservationIgnored private var acceptedAfter: [String: String?] = [:]
     @ObservationIgnored private let api: PiRemoteAPI
@@ -179,8 +186,10 @@ final class PiRemoteConnection {
     @ObservationIgnored private var listing = false
     @ObservationIgnored private var listAgain = false
 
-    init(mac: PiRemoteMac, api: PiRemoteAPI, timing: PiRemoteTiming = .init(), connect: @escaping PiRemoteConnect) {
+    init(mac: PiRemoteMac, api: PiRemoteAPI, timing: PiRemoteTiming = .init(),
+         attempts: PiRemoteWorkAttempts? = nil, connect: @escaping PiRemoteConnect) {
         self.mac = mac
+        self.attempts = attempts ?? PiRemoteWorkAttempts()
         self.api = api
         self.timing = timing
         self.connect = connect
@@ -226,7 +235,6 @@ final class PiRemoteConnection {
         drafts = [:]
         sending = [:]
         accepted = [:]
-        attempts = [:]
         notice = nil
     }
 
@@ -594,20 +602,20 @@ final class PiRemoteConnection {
     private func continueWork(_ job: String, _ draft: String, in id: String) async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         // An unanswered try may have run since, so a retry keeps the end from before it.
-        let attempt: (text: String, id: String, end: String?) = attempts[id].flatMap { $0.text == text ? $0 : nil }
+        let attempt: PiRemoteWorkAttempts.Attempt = attempts.last[job].flatMap { $0.text == text ? $0 : nil }
             ?? (text, UUID().uuidString, transcript?.items.last?.id)
-        attempts[id] = attempt
+        attempts.last[job] = attempt
         do {
             guard text.utf8.count <= 4096 else { throw PiRemoteFailure.tooLarge }
             try await api.continueWork(job: job, text: text, id: attempt.id)
-            attempts[id] = nil
+            attempts.last[job] = nil
             guard openID == id else { return }
             acceptedAfter[id] = attempt.end
             accepted[id] = text
             settle()
         } catch {
-            // Signing out or changing the company dropped it.
-            guard attempts[id]?.id == attempt.id else { return }
+            // The screens were closed.
+            guard status != .stopped("") else { return }
             if (drafts[id] ?? "").isEmpty { drafts[id] = draft }
             if openID == id { notice = Self.workFailure(error) }
         }

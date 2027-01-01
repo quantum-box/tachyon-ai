@@ -18,13 +18,15 @@ internal class FolderModels(val rows: List<JSONObject>, val usual: MacModel?)
 internal const val NEW_DRAFT = "new"
 
 /** Text for the work of a Bot, and how long the conversation was when it was first tried. */
-private class WorkMessage(val text: String, val items: Int) {
+internal class WorkMessage(val text: String, val items: Int) {
     val request = UUID.randomUUID().toString()
 }
 
 internal class MacController(
     private val macs: Macs,
     private val scope: CoroutineScope,
+    /** What was last tried for the work of a Bot, by job. The same text is the same message. */
+    private val attempts: MutableMap<String, WorkMessage> = mutableMapOf(),
     private val expire: () -> Unit,
 ) {
     var enabled by mutableStateOf(false)
@@ -60,8 +62,6 @@ internal class MacController(
     var diff by mutableStateOf<String?>(null)
     var models by mutableStateOf<List<JSONObject>?>(null)
     val drafts = mutableStateMapOf<String, String>()
-    /** What was last tried for the work of a Bot, by session. The same text is the same message. */
-    private val attempts = mutableMapOf<String, WorkMessage>()
     /** What the server took, by session. */
     private val accepted = mutableStateMapOf<String, WorkMessage>()
 
@@ -175,7 +175,6 @@ internal class MacController(
         folders = emptyList()
         drafts.clear()
         accepted.clear()
-        attempts.clear()
         draftFolder = null
         digits = null
         problem = null
@@ -417,15 +416,15 @@ internal class MacController(
         perform {
             if (text.toByteArray().size > 4096) throw ApiError("文章が長すぎます。短くしてから送ってください。")
             // An unanswered try may have run since, so a retry keeps the length from before it.
-            val attempt = attempts[current.id]?.takeIf { it.text == text } ?: WorkMessage(text, current.items.size)
-            attempts[current.id] = attempt
+            val attempt = attempts[job]?.takeIf { it.text == text } ?: WorkMessage(text, current.items.size)
+            attempts[job] = attempt
             try {
                 macs.continueWork(job, text, attempt.request)
             } catch (e: ApiError) {
                 throw workFailure(e)
             }
             currentCoroutineContext().ensureActive()
-            attempts.remove(current.id)
+            attempts.remove(job)
             accepted[current.id] = attempt
             if (drafts[current.id] == draft) drafts.remove(current.id)
         }

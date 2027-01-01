@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 internal class WorkDrafts {
     data class Mac(val drafts: Map<String, String>, val folder: String?)
     val computers = mutableMapOf<String, Mac>()
+    /** Messages to the work of a Bot that were not answered. A retry after leaving is still the same message. */
+    val attempts = mutableMapOf<String, WorkMessage>()
     var cloud by mutableStateOf("")
     val followUps = mutableStateMapOf<String, String>()
 }
@@ -81,7 +83,7 @@ internal class Workspace(
         if (current is Place.Mac && current.id !in paired) filter = null
         for ((id, host) in paired) {
             val mac = computers.getOrPut(id) {
-                MacController(registry, scope, expire).also { controller ->
+                MacController(registry, scope, drafts.attempts, expire).also { controller ->
                     drafts.computers.remove(id)?.let { draft ->
                         controller.drafts.putAll(draft.drafts)
                         controller.draftFolder = draft.folder

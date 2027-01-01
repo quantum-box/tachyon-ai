@@ -11,7 +11,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class MacControllerTest {
     private class Host : Macs, MacPeer {
-        private val inbox = Channel<JSONObject>(Channel.UNLIMITED)
+        private var inbox = Channel<JSONObject>(Channel.UNLIMITED)
         var devices = listOf(MacHost("mac", "Mac", true))
         override var enabled = true
         val connections = mutableListOf<String>()
@@ -47,6 +47,7 @@ class MacControllerTest {
             return this
         }
         override fun close() { inbox.close() }
+        fun reopen() { inbox = Channel(Channel.UNLIMITED) }
         override suspend fun receive() = inbox.receive()
 
         fun append(seq: Int, text: String) {
@@ -268,6 +269,34 @@ class MacControllerTest {
         assertEquals(2, failures.size)
         assertFalse(host.calls.any { it == "session.archive" || it == "session.delete" })
         assertEquals(listOf("s"), mac.ids())
+    }
+
+    @Test fun aRetryAfterLeavingIsStillTheSameMessage() = runTest {
+        val host = Host().apply {
+            bot = JSONObject().put("job", "J1")
+            workFailure = ConnectionLost("lost")
+        }
+        val work = Workspace(host, backgroundScope, WorkDrafts()) { fail() }
+        fun send() {
+            work.directory.refresh()
+            runCurrent()
+            work.reconcile()
+            runCurrent()
+            val mac = work.computers.getValue("mac")
+            mac.open("s")
+            runCurrent()
+            if (host.worked.isEmpty()) mac.drafts["s"] = "色も直して"
+            mac.continueWork()
+            runCurrent()
+        }
+        send()
+        work.close()
+        host.reopen()
+        host.workFailure = null
+        send()
+        assertEquals(2, host.worked.size)
+        assertEquals(1, host.worked.map { it.third }.toSet().size)
+        work.close()
     }
 
     @Test fun enteringOpensTheOnlyPairedHostOnceWithoutRunningAnything() = runTest {
