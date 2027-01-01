@@ -36,6 +36,9 @@ internal class WorkspaceEntry(
 
         private fun preferences(context: Context) = context.getSharedPreferences("workspace-entry", Context.MODE_PRIVATE)
 
+        /** Another company asks again, also on the way back. The choice not to be asked stays. */
+        fun leaveTenant(context: Context) = preferences(context).edit().remove("tenant").apply()
+
         /** Whoever signs in next is asked. */
         fun forget(context: Context) = preferences(context).edit().clear().apply()
     }

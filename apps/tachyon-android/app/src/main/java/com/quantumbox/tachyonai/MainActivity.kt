@@ -97,6 +97,7 @@ class Account(app: Application) : AndroidViewModel(app) {
     fun select(tenant: Tenant) {
         val current = (page as? Page.SignedIn)?.chat?.login ?: return
         if (tenant != current.selected) change {
+            WorkspaceEntry.leaveTenant(getApplication())
             auth.select(tenant)
             signedIn(current.copy(selected = tenant))
         }

@@ -49,6 +49,16 @@ class WorkspaceEntryTest {
     }
 
     @Test
+    fun anotherCompanyAndBackIsAskedUnlessTheQuestionIsOff() {
+        entry().verified()
+        WorkspaceEntry.leaveTenant(context)
+        assertFalse(entry().opens)
+        entry().asks = false
+        WorkspaceEntry.leaveTenant(context)
+        assertTrue(entry().opens)
+    }
+
+    @Test
     fun theQuestionStaysOffUntilTheAccountLeaves() {
         entry().asks = false
         now += WorkspaceEntry.LIFETIME * 2
