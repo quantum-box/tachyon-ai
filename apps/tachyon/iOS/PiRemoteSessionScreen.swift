@@ -307,20 +307,13 @@ private struct PiRemoteItemRow: View, Equatable {
         switch item.content {
         case .user(let text):
             HomeBubble(text: text)
-        case .assistant(let text, let done):
+        case .assistant(let text, _):
             if !text.isEmpty {
-                VStack(alignment: .leading, spacing: 16) {
-                    HStack {
-                        HomeAssistant()
-                        Spacer()
-                        if done {
-                            CopyTextButton(text: text).labelStyle(.iconOnly)
-                                .font(.callout).foregroundStyle(.secondary).buttonStyle(.plain)
-                        }
+                MarkdownView(text).equatable().lineSpacing(5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contextMenu {
+                        Button("コピー", systemImage: "doc.on.doc") { CopyTextButton.copy(text) }
                     }
-                    MarkdownView(text).equatable().lineSpacing(5)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         case .notice(let text, let error):
             Label {

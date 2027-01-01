@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -229,9 +230,9 @@ private const val FEW = 5
 private enum class Mark(val label: String) { Running("実行中"), Waiting("確認待ち"), Failed("失敗") }
 
 /** The program that does the work of a session. */
-internal enum class WorkAgent(val word: String, val label: String, val icon: Int) {
-    Pi("pi", "pi-rs", R.drawable.ic_agent_pi),
-    ClaudeCode("claude-code", "Claude Code", R.drawable.ic_agent_claude_code),
+internal enum class WorkAgent(val word: String, val label: String, val icon: Int, val colored: Boolean = true) {
+    Pi("pi", "pi-rs", R.drawable.ic_agent_pi, colored = false),
+    ClaudeCode("claude-code", "Claude Code", R.drawable.ic_agent_claude),
     Codex("codex", "Codex", R.drawable.ic_agent_codex),
     Antigravity("antigravity", "Antigravity", R.drawable.ic_agent_antigravity);
 
@@ -329,7 +330,7 @@ private fun TemporaryHeader(count: Int, open: Boolean, toggle: () -> Unit) {
 }
 
 /**
- * One line for each session. Its state is only a mark at the end of the line, its agent a faint one under
+ * One line for each session. Its state is only a mark at the end of the line, its agent a small one under
  * the folder, where it takes no room from the title, and its actions open with a long press.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -343,7 +344,8 @@ private fun SessionRow(row: WorkRow, enabled: Boolean, showComputer: Boolean) {
         .combinedClickable(enabled = enabled, onLongClickLabel = "アーカイブと削除", onLongClick = { menu = true }, onClick = row.open)
         .semantics { if (state.isNotEmpty()) stateDescription = state }, verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(34.dp)) {
-            row.agent?.let { Glyph(it.icon, size = 13.dp, tint = colors.onSurfaceVariant.copy(alpha = .75f),
+            row.agent?.let { Glyph(it.icon, size = 13.dp,
+                tint = if (it.colored) Color.Unspecified else colors.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.5.dp)) }
         }
         RowMenu(row.actions, menu) { menu = false }

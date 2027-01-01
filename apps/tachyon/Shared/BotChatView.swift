@@ -348,14 +348,8 @@ struct BotChatView: View {
                 let grouped = line.continuesReply(after: previous)
                 VStack(alignment: .leading, spacing: 5) {
                     #if os(iOS)
-                    if !grouped {
-                        Button { library.sheet = .edit(chat.bot) } label: {
-                            HStack(spacing: 12) {
-                                BotAvatar(icon: icons.value(chat.bot), size: 32)
-                                Text(chat.bot.name).font(.subheadline.bold())
-                                if line.notice != nil { Image(systemName: "bell.fill").foregroundStyle(.blue) }
-                            }.frame(minHeight: 44)
-                        }.buttonStyle(.plain).accessibilityHint("Botの設定を開く")
+                    if line.notice != nil {
+                        Text("お知らせ").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                     }
                     VStack(alignment: .leading, spacing: 8) { row.assistantContent }
                         .frame(maxWidth: .infinity, alignment: .leading)

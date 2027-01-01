@@ -124,9 +124,9 @@ internal fun ColumnScope.CloudScreen(chat: Chat, cloud: WorkspaceCloud, work: Wo
             }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 CloudStatus(job)
-                Message(visible(turn?.prompt ?: job.prompt), true, "")
+                MessageText(visible(turn?.prompt ?: job.prompt), true)
                 turn?.let { detail ->
-                    if (detail.answer.isNotBlank()) Message(visible(detail.answer), false, "TACHYON AI")
+                    if (detail.answer.isNotBlank()) MessageText(visible(detail.answer), false)
                     detail.error?.let { SelectionContainer { Text(visible(it), color = MaterialTheme.colorScheme.error) } }
                     if (detail.submissionFailed) Text("PR を作成できませんでした。", color = MaterialTheme.colorScheme.error)
                     detail.pullRequest?.let { link ->
@@ -179,7 +179,7 @@ private fun ColumnScope.NewCloud(chat: Chat, cloud: WorkspaceCloud, work: Worksp
         verticalArrangement = if (starting) Arrangement.Top else Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally) {
         if (starting) {
-            Message(visible(drafts.cloud), true, "")
+            MessageText(visible(drafts.cloud), true)
             Text("クラウドで始めています…", Modifier.align(Alignment.End).padding(top = 6.dp),
                 style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         } else Text("何を頼みますか？", fontSize = 20.sp, fontWeight = FontWeight.Bold)

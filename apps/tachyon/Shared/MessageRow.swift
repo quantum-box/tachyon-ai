@@ -154,9 +154,7 @@ struct MessageRow: View {
 
     private var reply: some View {
         VStack(alignment: .leading, spacing: 10) {
-            #if os(iOS)
-            HomeAssistant(model: message.modelName).padding(.bottom, 8)
-            #else
+            #if os(macOS)
             HStack(spacing: 7) {
                 ChatMark(size: 22)
                 Text("Tachyon AI")

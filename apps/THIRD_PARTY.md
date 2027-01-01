@@ -1,7 +1,8 @@
 # Third-party material
 
-The marks of the coding agents (`Agent*.svg` on iOS, `ic_agent_*.xml` on Android) come from
-[lobe-icons](https://github.com/lobehub/lobe-icons), with arcs turned into curves. The names and
+The marks of the coding agents (`Agent*` on iOS, `ic_agent_*` on Android) come from
+[lobe-icons](https://github.com/lobehub/lobe-icons), with arcs turned into curves, Codex without
+its tile, and Antigravity drawn as a picture because of its blurred colors. The names and
 logos belong to their owners.
 
 ```

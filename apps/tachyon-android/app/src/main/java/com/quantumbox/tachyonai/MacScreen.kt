@@ -467,7 +467,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
                     }
                 }
                 is MacRow.Item -> row.item.let { item ->
-                    Message(visible(item.text), item.kind == "user", if (item.kind == "assistant") "pi" else "お知らせ",
+                    MessageText(visible(item.text), item.kind == "user", notice = item.kind != "assistant",
                         markdown = item.kind == "assistant")
                 }
             }
@@ -475,7 +475,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
         awaiting?.let { text ->
             item {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                    Message(visible(text), true, "")
+                    MessageText(visible(text), true)
                     Text("受け付けました。コンピュータで順番が来ると始まります。", Modifier.padding(top = 6.dp),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -589,7 +589,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         horizontalAlignment = Alignment.CenterHorizontally) {
         val starting = mac.starting
         if (starting != null) {
-            Message(visible(starting), true, "")
+            MessageText(visible(starting), true)
             Text("コンピュータで始めています…", Modifier.align(Alignment.End).padding(top = 6.dp),
                 style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         } else {
