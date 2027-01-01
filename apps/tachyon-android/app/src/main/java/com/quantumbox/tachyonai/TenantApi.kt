@@ -147,7 +147,7 @@ class TenantApi(
                                 401 -> throw AuthExpired()
                                 402 -> throw ApiError(PAYMENT_REQUIRED)
                                 in 502..504 -> throw ApiError(it.body?.string()?.let(::reason) ?: UNREACHABLE)
-                                !in 200..299 -> throw ApiError("リクエストに失敗しました（HTTP ${it.code}）。")
+                                !in 200..299 -> throw ApiError("リクエストに失敗しました（HTTP ${it.code}）。", it.code)
                             }
                             read(it.body ?: throw ApiError(BAD_RESPONSE))
                         }

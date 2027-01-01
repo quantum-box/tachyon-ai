@@ -137,4 +137,47 @@ class BotLibraryTest {
             assertFalse(it, validBotFile(it))
         }
     }
+
+    @Test fun developmentShowsItsStateAndThePullRequestTheAgentMade() = runBlocking {
+        fun work(id: String, job: String?, status: String = "started") =
+            """{"id":"$id","title":"$id","repository":"acme/app","mac":null,"runs":[{"status":"$status","coding_job_id":${job?.let { "\"$it\"" }}}]}"""
+        fun list() = MockResponse().setBody("""{"available":true,"work":[${work("w1", "J1")},${work("w2", "J2")},${work("w3", "J3")},${work("w4", null, "failed")}]}""")
+        val developments = BotDevelopments(library, bot)
+        server.enqueue(list())
+        server.enqueue(MockResponse().setBody("""{"job":{"status":"running","normalized_output":null}}"""))
+        server.enqueue(MockResponse().setBody("""{"job":{"status":"succeeded","normalized_output":{"body":{"pr_url":"https://github.com.example/acme/app/pull/12","submission":{"status":"failed"}}}}}"""))
+        server.enqueue(MockResponse().setResponseCode(403))
+        developments.refresh()
+        assertEquals(listOf("実行中", "PRを作れませんでした", "状態を見る権限がありません", "開始できませんでした"),
+            developments.items.map(developments::label))
+        assertEquals("app", developments.items[0].place)
+        assertEquals(1, developments.active)
+        assertTrue(developments.items.all { developments.pullRequest(it) == null })
+        assertEquals(listOf("/v1/ai/bots/bot_1/work", "/v1/agent/coding-jobs/J1", "/v1/agent/coding-jobs/J2", "/v1/agent/coding-jobs/J3"),
+            List(4) { server.takeRequest().path })
+
+        // Ended work is not asked about again, and nothing is ever written.
+        server.enqueue(list())
+        server.enqueue(MockResponse().setBody("""{"job":{"status":"succeeded","normalized_output":{"body":{"pr_url":"https://github.com/acme/app/pull/12","submission":{"status":"submitted"}}}}}"""))
+        developments.refresh()
+        assertEquals("作業完了", developments.label(developments.items[0]))
+        assertEquals("https://github.com/acme/app/pull/12", developments.pullRequest(developments.items[0]))
+        assertEquals(0, developments.active)
+        assertEquals(6, server.requestCount)
+        assertEquals(listOf("GET", "GET"), List(2) { server.takeRequest().method })
+    }
+
+    @Test fun developmentStaysHiddenWhereTheServerDoesNotOfferIt() = runBlocking {
+        for ((reply, hidden) in listOf(
+            MockResponse().setResponseCode(404) to true,
+            MockResponse().setBody("""{"available":false,"work":[]}""") to true,
+            MockResponse().setResponseCode(500) to false
+        )) {
+            val developments = BotDevelopments(library, bot)
+            server.enqueue(reply)
+            developments.refresh()
+            assertEquals(hidden, developments.unavailable)
+            assertTrue(developments.items.isEmpty())
+        }
+    }
 }
