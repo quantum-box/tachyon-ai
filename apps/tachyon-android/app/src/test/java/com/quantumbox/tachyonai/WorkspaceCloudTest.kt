@@ -9,6 +9,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkspaceCloudTest {
+    @Test fun onlyFoldersTheSystemClearsAreTemporary() {
+        for (path in listOf("/tmp", "/tmp/check", "/private/tmp/check", "/private/var/folders/ab/T/gpt-6.d", "/var/tmp/x"))
+            assertTrue(path, temporaryFolder(path))
+        for (path in listOf("", "/Users/me/git/pi-rs", "/Users/me/tmp", "/tmpfiles/x", "/private/etc"))
+            assertFalse(path, temporaryFolder(path))
+    }
+
     private val server = MockWebServer()
     private val cloud = WorkspaceCloud(TenantApi("tenant", { "access" }, server.url("/")))
     private val caps = """{"can_create":true,"can_select_repository":true,"can_cancel":true,"can_clone_private_repositories":false}"""

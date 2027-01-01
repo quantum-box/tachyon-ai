@@ -345,21 +345,7 @@ private fun stateLabel(state: String) = when (state) {
     else -> "待機中"
 }
 
-private val attention @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFFCA75) else Color(0xFF915000)
-
-@Composable
-internal fun SessionState(state: String) {
-    val color = when (state) {
-        "waiting" -> attention
-        "running" -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Row(Modifier.background(color.copy(.10f), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(7.dp).background(color, CircleShape))
-        Text(stateLabel(state), Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, color = color)
-    }
-}
+internal val attention @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFFCA75) else Color(0xFF915000)
 
 @Composable
 private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSession, access: MacAccess, back: () -> Unit) {

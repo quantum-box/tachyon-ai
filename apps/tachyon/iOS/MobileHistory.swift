@@ -1,7 +1,29 @@
+import Combine
 import SwiftUI
 
-struct MobileHistory: View {
-    @ObservedObject var model: ChatModel
+/// Passes on the changes of a model, except for the text of a running reply
+/// while the list is covered. Each piece of a reply would draw the list again.
+@MainActor
+private final class HistoryFeed: ObservableObject {
+    private var changes: AnyCancellable?
+
+    func follow(_ model: ChatModel, paused: Bool) {
+        let source: AnyPublisher<Void, Never> = paused
+            ? Publishers.Merge3(model.$sessions.dropFirst().map { _ in }, model.$sessionID.dropFirst().map { _ in },
+                                model.$archivedSessionIDs.dropFirst().map { _ in }).eraseToAnyPublisher()
+            : model.objectWillChange.map { _ in }.eraseToAnyPublisher()
+        changes = source.sink { [weak self] in self?.objectWillChange.send() }
+        // Shows what changed before this subscription.
+        objectWillChange.send()
+    }
+}
+
+struct MobileHistory: View, Equatable {
+    /// Followed through `feed`, not directly.
+    let model: ChatModel
+    /// A running conversation covers this list.
+    let paused: Bool
+    @StateObject private var feed = HistoryFeed()
     let api: TachyonAPI
     @Binding var projectID: String?
     let split: Bool
@@ -24,6 +46,9 @@ struct MobileHistory: View {
     @State private var searched: Set<String> = []
     @State private var searchTask: Task<Void, Never>?
     @State private var searchError: String?
+
+    /// The owner is drawn again with each piece of a reply. Skip the list then.
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.paused && b.paused && a.model === b.model }
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var project: Project? { projectID.flatMap(model.project) }
@@ -68,7 +93,8 @@ struct MobileHistory: View {
             Button("破棄", role: .destructive) { model.discardUnsent(chat.id) }
             Button("キャンセル", role: .cancel) {}
         } message: { chat in Text("「\(chat.title)」の未送信の文章と添付を破棄します。元に戻せません。") }
-        .alert("操作できませんでした", isPresented: presented($model.sessionActionError)) {
+        .alert("操作できませんでした", isPresented: Binding(
+            get: { model.sessionActionError != nil }, set: { if !$0 { model.sessionActionError = nil } })) {
             Button("閉じる", role: .cancel) {}
         } message: { Text(model.sessionActionError ?? "") }
         .onChange(of: term) { resetSearch() }
@@ -79,6 +105,8 @@ struct MobileHistory: View {
             resetSearch()
         }
         .onDisappear { resetSearch(includeCurrent: false) }
+        .onChange(of: paused, initial: true) { feed.follow(model, paused: paused) }
+        .onChange(of: ObjectIdentifier(model)) { feed.follow(model, paused: paused) }
     }
 
     private func presented<T>(_ item: Binding<T?>) -> Binding<Bool> {

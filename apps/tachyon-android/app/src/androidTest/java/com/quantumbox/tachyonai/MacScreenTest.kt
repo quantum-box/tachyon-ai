@@ -14,6 +14,8 @@ class MacScreenTest {
         ui.onNodeWithText("オフラインデモを試す").performClick()
         ui.onNodeWithText("Workspace").performClick()
         ui.onNodeWithText("接続").assertDoesNotExist()
+        ui.onNodeWithText("電池 78%", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("MacBook Pro（デモ）").performClick()
         ui.onNodeWithText("電池 78%", substring = true).assertIsDisplayed()
         ui.onNodeWithText("README に起動手順を追加").performClick()
     }
@@ -82,12 +84,24 @@ class MacScreenTest {
     @Test fun workOfABotIsReadOnlyAndLinksItsPullRequest() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()
-        ui.onNodeWithText("Botの依頼").assertIsDisplayed()
+        ui.onNode(hasStateDescription("Botの依頼")).assertIsDisplayed()
         ui.onNodeWithText("ログイン画面の文言を直す").performClick()
         ui.onNodeWithText("文言を直しました。").assertIsDisplayed()
         ui.onNodeWithText("続きの指示は Bot の会話から", substring = true).assertIsDisplayed()
         ui.onNodeWithText("PR を開く").assertIsDisplayed()
         ui.onNodeWithText("Mac に依頼").assertDoesNotExist()
+    }
+
+    @Test fun temporaryFoldersStayClosedUntilTheyAreAskedFor() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNode(hasStateDescription("確認待ち")).assertIsDisplayed()
+        ui.onNodeWithText("Reply with OK").assertDoesNotExist()
+        ui.onNodeWithText("/private/var", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("一時フォルダ").performClick()
+        ui.onNodeWithText("Reply with OK").assertIsDisplayed()
+        ui.onNodeWithText("一時フォルダ").performClick()
+        ui.onNodeWithText("Reply with OK").assertDoesNotExist()
     }
 
     @Test fun demoMacReviewAndFollowUp() {

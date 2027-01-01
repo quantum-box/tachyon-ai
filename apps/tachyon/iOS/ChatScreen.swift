@@ -163,7 +163,7 @@ struct ChatScreen: View {
     }
 
     private func sidebar(split: Bool) -> some View {
-        MobileHistory(model: model, api: app.api, projectID: $projectID, split: split,
+        MobileHistory(model: model, paused: !split && !history && model.isRunning, api: app.api, projectID: $projectID, split: split,
                       close: {
                           history = false
                           showTabsInThread = true
@@ -187,6 +187,7 @@ struct ChatScreen: View {
                               inputFocused = project != nil
                           }
                       }, query: $query, showingArchive: $showingArchive)
+            .equatable()
             .confirmationDialog("生成を停止して移動しますか？", isPresented: Binding(
                 get: { afterStop != nil && (split || history) }, set: { if !$0 { afterStop = nil } }
             ), titleVisibility: .visible, presenting: afterStop) { action in
