@@ -32,9 +32,9 @@ struct PiRemotePairingScreen: View {
     private var reading: some View {
         ScrollView {
             VStack(spacing: 20) {
-                Text("コンピュータのQRコードを読み取る").font(.title2.bold()).padding(.top, 42)
+                Text("コンピュータのQRコードを読み取る").font(.title2.bold()).multilineTextAlignment(.center).padding(.top, 42)
                 Text("自分のMacやLinuxサーバーに表示したコードを使ってください。")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 scanArea.padding(.top, 12)
                 VStack(alignment: .leading, spacing: 14) {
                     Text("コンピュータでの準備").font(.headline)
@@ -46,10 +46,12 @@ struct PiRemotePairingScreen: View {
                     } label: {
                         HStack(spacing: 14) {
                             Image(systemName: "terminal")
-                            Text("pi-remote pair").font(.subheadline.monospaced())
+                            Text("pi-remote pair").font(.subheadline.monospaced()).lineLimit(1).minimumScaleFactor(0.7)
                             Spacer()
                             Image(systemName: copied ? "checkmark" : "doc.on.doc").foregroundStyle(.secondary)
                         }
+                        // A command that wraps inside a word can't be read.
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                         .padding(.horizontal, 16).frame(minHeight: 58)
                         .background(HomeStyle.panel, in: .rect(cornerRadius: 16))
                     }

@@ -166,6 +166,7 @@ private struct PiRemoteMacList: View {
     @State private var busy = false
     @State private var failure: String?
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 0) {
@@ -265,8 +266,10 @@ private struct PiRemoteMacList: View {
                     library.path = []
                 } label: {
                     HStack(spacing: 14) {
-                        Image(systemName: "laptopcomputer").font(.title3)
-                            .frame(width: 48, height: 48).background(HomeStyle.paper, in: Circle())
+                        if !typeSize.isAccessibilitySize {
+                            Image(systemName: "laptopcomputer").font(.title3)
+                                .frame(width: 48, height: 48).background(HomeStyle.paper, in: Circle())
+                        }
                         VStack(alignment: .leading, spacing: 6) {
                             Text(mac.label).font(.headline)
                             if !library.registered(mac) {
@@ -276,9 +279,10 @@ private struct PiRemoteMacList: View {
                             } else if let date = library.host(mac)?.lastConnected {
                                 Text("最終接続 \(date, format: .relative(presentation: .named))").foregroundStyle(.secondary)
                             }
+                            if typeSize.isAccessibilitySize, let power = connection?.power { PiRemoteBattery(power: power) }
                         }.font(.footnote)
                         Spacer(minLength: 0)
-                        if let power = connection?.power { PiRemoteBattery(power: power).font(.caption) }
+                        if !typeSize.isAccessibilitySize, let power = connection?.power { PiRemoteBattery(power: power).font(.caption) }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Menu { removeButton(mac) } label: { HomeIcon(symbol: "ellipsis", surrounded: false) }
