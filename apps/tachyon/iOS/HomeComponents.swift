@@ -285,19 +285,6 @@ struct HomeRow: View {
     }
 }
 
-struct HomeAssistant: View {
-    var model: String?
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ChatMark(size: 29)
-            Text("TACHYON AI").font(.subheadline.weight(.bold))
-            if let model { Text(model.mobileModelName).font(.footnote.weight(.medium)).foregroundStyle(HomeStyle.muted).lineLimit(1) }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct HomeBubble: View {
     let text: String
 

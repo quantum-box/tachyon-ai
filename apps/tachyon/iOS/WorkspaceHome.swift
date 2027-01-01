@@ -380,7 +380,7 @@ struct WorkspaceHome: View {
             .overlay(alignment: .leading) {
                 if let agent {
                     Image(agent.icon).resizable().scaledToFit().frame(width: 13, height: 13)
-                        .foregroundStyle(.secondary).opacity(0.75).frame(width: 24)
+                        .foregroundStyle(.secondary).frame(width: 24)
                 }
             }
             .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)

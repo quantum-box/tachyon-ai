@@ -409,7 +409,7 @@ private fun ColumnScope.BotConversation(chat: Chat, bot: Bot, work: BotWork) {
         itemsIndexed(rows.asReversed()) { index, row ->
             Column(Modifier.fillMaxWidth(), horizontalAlignment = if (row.user) Alignment.End else Alignment.Start) {
                 if (row.app != null) key(row.app.id) { McpAppPanel(apps, row.app, row == newestApp) }
-                else Message(row.text, row.user, if (row.notice == null) bot.name else "お知らせ", row.failed, bot = true,
+                else MessageText(row.text, row.user, notice = row.notice != null, failed = row.failed,
                     inertLinks = row.inertLinks)
                 if (index == 0 && canWrite && draft.isBlank()) row.options.forEach { choice ->
                     OutlinedButton(onClick = { draft = choice }) { Text(choice) }

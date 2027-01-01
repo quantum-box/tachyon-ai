@@ -8,7 +8,7 @@ enum WorkAgent: String, CaseIterable {
     var icon: String {
         switch self {
         case .pi: "AgentPi"
-        case .claudeCode: "AgentClaudeCode"
+        case .claudeCode: "AgentClaude"
         case .codex: "AgentCodex"
         case .antigravity: "AgentAntigravity"
         }

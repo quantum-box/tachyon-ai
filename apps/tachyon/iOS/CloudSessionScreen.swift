@@ -164,7 +164,6 @@ private struct CloudTurnRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HomeBubble(text: turn?.prompt ?? job.promptPreview)
-            HomeAssistant(model: job.agent)
             if let turn {
                 if !turn.response.isEmpty {
                     MarkdownView(turn.response).equatable().lineSpacing(4)

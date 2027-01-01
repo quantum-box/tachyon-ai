@@ -299,9 +299,7 @@ private fun Transcript(chat: Chat) {
             }
             val newestApp = chat.messages.lastOrNull { it.apps.isNotEmpty() }?.apps?.last()
             chat.messages.forEachIndexed { index, message ->
-                if (message.raw.isNotEmpty() || message.apps.isEmpty()) {
-                    Message(remember(message.raw) { message.text }, message.user, "Tachyon AI")
-                }
+                if (message.raw.isNotEmpty()) MessageText(remember(message.raw) { message.text }, message.user)
                 message.apps.forEach { view -> key(view.id) { McpAppPanel(apps, view, view == newestApp) } }
                 if (!message.user && index == chat.messages.lastIndex && chat.turn == Turn.Ready) {
                     message.options.forEach { option ->

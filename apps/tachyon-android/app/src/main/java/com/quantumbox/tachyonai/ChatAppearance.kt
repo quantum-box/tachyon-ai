@@ -21,8 +21,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 
 private val palette @Composable get() = MaterialTheme.colorScheme
@@ -59,7 +57,7 @@ internal fun SearchField(value: String, hint: String, change: (String) -> Unit) 
 }
 
 @Composable
-internal fun Message(text: String, user: Boolean, author: String, failed: Boolean = false, bot: Boolean = false,
+internal fun MessageText(text: String, user: Boolean, notice: Boolean = false, failed: Boolean = false,
     markdown: Boolean = true, inertLinks: Boolean = false) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
         if (user) {
@@ -69,12 +67,9 @@ internal fun Message(text: String, user: Boolean, author: String, failed: Boolea
                 SelectionContainer { Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), lineHeight = 25.sp) }
             }
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (bot) Emblem(R.drawable.ic_bot, size = 28.dp) else Brand(25.dp)
-                Text(author, Modifier.padding(start = 9.dp), style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            SelectionContainer(Modifier.padding(top = 9.dp)) {
+            if (notice) Text("お知らせ", Modifier.padding(bottom = 6.dp), color = palette.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium)
+            SelectionContainer {
                 if (markdown && !failed) MarkdownText(text, inertLinks)
                 else Text(text, color = if (failed) palette.error else palette.onSurface, lineHeight = 26.sp)
             }
