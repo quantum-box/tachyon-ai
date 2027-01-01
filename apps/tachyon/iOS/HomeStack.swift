@@ -12,7 +12,6 @@ struct HomeStack<Base: View, Top: View>: View {
 
     @State private var width: CGFloat = 0
     @State private var offset: CGFloat = 0
-    /// The list exists during a drag only, so a covered list does no work.
     @State private var dragging = false
     @State private var settling = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,19 +19,16 @@ struct HomeStack<Base: View, Top: View>: View {
     var body: some View {
         let hidden = max(0, min(1, width > 0 ? 1 - offset / width : 1))
         ZStack {
-            if !showsTop || dragging {
-                base()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .offset(x: showsTop && !reduceMotion ? -width * 0.3 * hidden : 0)
-                    .overlay {
-                        if showsTop {
-                            Color.black.opacity(0.12 * hidden).ignoresSafeArea()
-                        }
-                    }
-                    .allowsHitTesting(!showsTop)
-                    .accessibilityHidden(showsTop)
-                    .transition(reduceMotion ? .opacity : .offset(x: -width * 0.3))
-            }
+            // The list stays under the top screen. Building it when a drag
+            // starts held the first movement back by a quarter of a second.
+            base()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .offset(x: showsTop && !reduceMotion ? -width * 0.3 * hidden : 0)
+                .overlay {
+                    Color.black.opacity(showsTop ? 0.12 * hidden : 0).ignoresSafeArea().allowsHitTesting(false)
+                }
+                .allowsHitTesting(!showsTop)
+                .accessibilityHidden(showsTop)
             if showsTop {
                 top()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -155,7 +155,9 @@ struct MobileHistory: View {
                 .scrollDismissesKeyboard(.interactively)
                 .refreshable { await model.refreshSessions() }
                 // Show the row of the conversation the person comes back from.
-                .onAppear { if !split, let id = model.sessionID { proxy.scrollTo(id) } }
+                .onChange(of: model.sessionID, initial: true) {
+                    if !split, let id = model.sessionID { proxy.scrollTo(id) }
+                }
             }
         }
         .homeSwipeBack(enabled: showingArchive, leaveArchive)

@@ -174,7 +174,7 @@ struct MobileBots: View {
             .refreshable { await library.refresh() }
             .scrollDismissesKeyboard(.interactively)
         }
-        .onAppear { icons.created = nil }
+        .onChange(of: library.chat == nil) { if library.chat == nil { icons.created = nil } }
     }
 
     @ViewBuilder private func section(_ title: String, bots: [BotInfo]) -> some View {

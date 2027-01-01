@@ -101,11 +101,19 @@ struct WorkspaceHome: View {
                 workspace.filter = nil
             }
         }
-        .task(id: phase == .active && includesCloud && cloud.sessions.contains(where: { $0.latest.active })) {
-            while phase == .active && includesCloud && cloud.sessions.contains(where: { $0.latest.active }) {
+        .task(id: polls) {
+            while polls {
                 do { try await Task.sleep(for: .seconds(8)) } catch { return }
                 await cloud.refresh(polling: true)
             }
+        }
+    }
+
+    /// An open session covers this list and follows its own progress.
+    private var polls: Bool {
+        switch library.path.last {
+        case nil, .mac: phase == .active && includesCloud && cloud.sessions.contains { $0.latest.active }
+        default: false
         }
     }
 
