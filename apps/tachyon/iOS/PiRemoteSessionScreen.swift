@@ -54,8 +54,7 @@ struct PiRemoteSessionScreen: View {
     private var conversation: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .safeAreaInset(edge: .top, spacing: 0) { place }
+            .safeAreaBar(edge: .top, spacing: 0) { place }
             .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
             .onChange(of: session?.id) { changes = nil }
             .task(id: [session?.id, session?.state.rawValue, connection.online ? "online" : nil,
@@ -89,7 +88,6 @@ struct PiRemoteSessionScreen: View {
             HomeButton(title: "変更を見る", symbol: "plus.forwardslash.minus") { sheet = .diff }
                 .disabled(session == nil || !connection.online)
         }
-        .background(HomeStyle.paper)
     }
 
     @ViewBuilder private var content: some View {

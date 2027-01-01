@@ -22,14 +22,18 @@ struct BotChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             #if os(iOS)
-            HomeHeader(title: chat.bot.name, subtitle: chat.bot.visibility == "tenant" ? "共有Bot" : "マイBot",
-                       openSubtitle: { library.sheet = .edit(chat.bot) }) {
-                HomeButton(title: "Bot一覧に戻る", symbol: "chevron.left") { library.close() }
-            } trailing: {
-                HomeButton(title: "Botの設定", symbol: "slider.horizontal.3") { library.sheet = .edit(chat.bot) }
+            transcript.safeAreaBar(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    HomeHeader(title: chat.bot.name, subtitle: chat.bot.visibility == "tenant" ? "共有Bot" : "マイBot",
+                               openSubtitle: { library.sheet = .edit(chat.bot) }) {
+                        HomeButton(title: "Bot一覧に戻る", symbol: "chevron.left") { library.close() }
+                    } trailing: {
+                        HomeButton(title: "Botの設定", symbol: "slider.horizontal.3") { library.sheet = .edit(chat.bot) }
+                    }
+                    BotDevelopmentView(developments: chat.developments)
+                }
             }
-            BotDevelopmentView(developments: chat.developments)
-            transcript.safeAreaBar(edge: .bottom, spacing: 0) {
+            .safeAreaBar(edge: .bottom, spacing: 0) {
                 MobileBotComposer(chat: chat, dictation: dictation, focused: $focused,
                                   schedule: { showingSchedule = true }, memories: { showingMemories = true },
                                   friends: { showingFriends = true }, mac: { showingMac = true })
@@ -260,6 +264,11 @@ struct BotChatView: View {
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
+            #if os(iOS)
+            // The schedule card arrives after the messages. Stay at the end when it does.
+            .defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            #endif
             .onScrollGeometryChange(for: Bool.self, of: Self.isAtBottom) { _, shown in atBottom = shown }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: chat.sending) {

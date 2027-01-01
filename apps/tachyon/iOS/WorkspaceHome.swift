@@ -264,7 +264,8 @@ struct WorkspaceHome: View {
                 HomeButton(title: "新しいセッション", symbol: "plus", surrounded: false) { workspace.prepare(library) }
                 Button { workspace.prepare(library) } label: {
                     Text("作業を依頼する").foregroundStyle(.secondary).font(.callout)
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                        .padding(.leading, 4)
                         .contentShape(Rectangle())
                 }
                 if voiceEnabled {

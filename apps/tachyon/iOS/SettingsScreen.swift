@@ -83,29 +83,11 @@ private struct TenantMenu: View {
     @State private var selected: Tenant?
 
     var body: some View {
-        let current = account.tenants.first { $0.id == account.tenantID }
-        Menu {
-            ForEach(account.tenants) { tenant in
-                Button { if tenant.id != account.tenantID { selected = tenant } } label: {
-                    Label(tenant.name, systemImage: tenant.id == account.tenantID ? "checkmark" : "building.2")
-                }
-            }
-        } label: {
-            HStack(spacing: 16) {
-                Image(systemName: "person").font(.title2)
-                    .frame(width: 60, height: 60).background(HomeStyle.panel, in: Circle())
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(current?.name ?? account.tenantID ?? "アカウント").font(.title3.bold()).lineLimit(2)
-                    Text("現在のテナント").font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if account.canChooseTenant && account.tenants.count > 1 {
-                    Image(systemName: "chevron.down").font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            .foregroundStyle(HomeStyle.ink).contentShape(Rectangle())
+        let choices = account.canChooseTenant && account.tenants.count > 1
+        Group {
+            // A disabled menu would dim the name as if it was unavailable.
+            if choices { menu } else { label(choices: false) }
         }
-        .disabled(!account.canChooseTenant || account.tenants.count < 2)
         .task { await account.refreshTenants() }
         .confirmationDialog("「\(selected?.name ?? "")」に切り替えますか？", isPresented: Binding(
             get: { selected != nil }, set: { if !$0 { selected = nil } }
@@ -115,5 +97,30 @@ private struct TenantMenu: View {
         } message: { _ in
             Text("履歴とモデルが切り替わり、送信していない下書きは失われます。")
         }
+    }
+
+    private var menu: some View {
+        Menu {
+            ForEach(account.tenants) { tenant in
+                Button { if tenant.id != account.tenantID { selected = tenant } } label: {
+                    Label(tenant.name, systemImage: tenant.id == account.tenantID ? "checkmark" : "building.2")
+                }
+            }
+        } label: { label(choices: true) }
+    }
+
+    private func label(choices: Bool) -> some View {
+        let current = account.tenants.first { $0.id == account.tenantID }
+        return HStack(spacing: 16) {
+            Image(systemName: "person").font(.title2)
+                .frame(width: 60, height: 60).background(HomeStyle.panel, in: Circle())
+            VStack(alignment: .leading, spacing: 6) {
+                Text(current?.name ?? account.tenantID ?? "アカウント").font(.title3.bold()).lineLimit(2)
+                Text("現在のテナント").font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if choices { Image(systemName: "chevron.down").font(.footnote).foregroundStyle(.secondary) }
+        }
+        .foregroundStyle(HomeStyle.ink).contentShape(Rectangle())
     }
 }

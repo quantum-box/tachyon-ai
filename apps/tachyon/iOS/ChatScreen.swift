@@ -12,6 +12,8 @@ struct ChatScreen: View {
     @State private var tab: HomeTab = .chat
     @State private var history = false
     @State private var projectID: String?
+    @State private var query = ""
+    @State private var showingArchive = false
     /// What to do once the person agrees to stop the running reply.
     @State private var afterStop: (() -> Void)?
     @State private var showTabsInThread = false
@@ -179,10 +181,12 @@ struct ChatScreen: View {
                           }
                       }, newChat: { project in
                           leave {
+                              query = ""
+                              showingArchive = false
                               start(project: project)
                               inputFocused = project != nil
                           }
-                      })
+                      }, query: $query, showingArchive: $showingArchive)
             .confirmationDialog("生成を停止して移動しますか？", isPresented: Binding(
                 get: { afterStop != nil && (split || history) }, set: { if !$0 { afterStop = nil } }
             ), titleVisibility: .visible, presenting: afterStop) { action in
@@ -221,9 +225,7 @@ struct ChatScreen: View {
         }) {
             if thread && !split {
                 HomeButton(title: "チャット一覧に戻る", symbol: "chevron.left", action: goBack)
-            } else if split {
-                HomeButton(title: "設定", symbol: "gearshape") { settings = true }
-            } else {
+            } else if !split {
                 HomeButton(title: "チャット一覧", symbol: "line.3.horizontal", action: goBack)
             }
         } trailing: {
@@ -243,11 +245,11 @@ struct ChatScreen: View {
     }
 
     private func conversation(split: Bool) -> some View {
-        VStack(spacing: 0) {
-            header(split: split)
+        Group {
             ChatTranscript(model: model, focusInput: { inputFocused = true }, canChoose: dictation.phase == .idle,
                            onRepeat: { repeatID = $0.id },
                            dismissInput: { inputFocused = false })
+                .safeAreaBar(edge: .top, spacing: 0) { header(split: split) }
                 .safeAreaBar(edge: .bottom, spacing: 0) { composer }
         }
         .dropDestination(for: URL.self) { urls, _ in model.attach(urls: urls); return true }

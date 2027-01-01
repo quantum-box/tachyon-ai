@@ -116,9 +116,11 @@ private struct PiRemoteLock: View {
                 Text("Workspace はロックされています").font(.headline)
                 Text(library.lockProblem ?? "Mac やクラウドで作業を始めるために、本人確認が必要です。")
                     .font(.callout).foregroundStyle(.secondary)
-                Button { Task { await library.unlock() } } label: { Text("ロックを解除").frame(minWidth: 160, minHeight: 30) }
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, 6)
+                HomeAction(title: "ロックを解除", symbol: "lock.open") {
+                    Task { await library.unlock() }
+                }
+                .frame(maxWidth: 240)
+                .padding(.top, 6)
             }
             .multilineTextAlignment(.center)
             .padding(32)

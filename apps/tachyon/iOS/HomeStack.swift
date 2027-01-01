@@ -41,6 +41,12 @@ struct HomeStack<Base: View, Top: View>: View {
                             .shadow(color: .black.opacity(dragging ? 0.16 : 0), radius: 12)
                             .ignoresSafeArea()
                     }
+                    .overlay(alignment: .leading) {
+                        // The shadow alone can't be seen in Dark Mode.
+                        if dragging {
+                            Rectangle().fill(Color(uiColor: .separator)).frame(width: 1).ignoresSafeArea()
+                        }
+                    }
                     .offset(x: offset)
                     .allowsHitTesting(!dragging)
                     .accessibilityAction(.escape, back)
@@ -96,11 +102,10 @@ enum HomeSwipe {
 
 extension View {
     /// For a cover with its own back button. The cover leaves the way it came.
-    func homeSwipeBack(_ back: @escaping () -> Void) -> some View {
-        gesture(HomeEdgePan(enabled: true, changed: { _ in }, ended: { velocity in
+    func homeSwipeBack(enabled: Bool = true, _ back: @escaping () -> Void) -> some View {
+        gesture(HomeEdgePan(enabled: enabled, changed: { _ in }, ended: { velocity in
             if let velocity, velocity > 0 { back() }
         }))
-        .accessibilityAction(.escape, back)
     }
 }
 
@@ -108,6 +113,8 @@ private struct HomeStackClip: Shape {
     func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -200)) }
 }
 
+/// UIScreenEdgePanGestureRecognizer accepts only the outermost few points
+/// here, so use a pan that takes the same width as the system's back gesture.
 private struct HomeEdgePan: UIGestureRecognizerRepresentable {
     let enabled: Bool
     let changed: (CGFloat) -> Void
@@ -115,28 +122,43 @@ private struct HomeEdgePan: UIGestureRecognizerRepresentable {
     let ended: (CGFloat?) -> Void
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        /// A list, a code block or a row's swipe action starts only after the edge is ruled out.
+        private static let reach: CGFloat = 24
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let window = touch.window else { return false }
+            return touch.location(in: window).x <= window.safeAreaInsets.left + Self.reach
+        }
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let pan = gesture as? UIPanGestureRecognizer else { return false }
+            let speed = pan.velocity(in: pan.view)
+            return speed.x > abs(speed.y)
+        }
+
+        /// Scrolling, a row's swipe action and SwiftUI's own gestures wait until
+        /// a touch at the edge turns out not to be a swipe. Other touches never
+        /// reach this recognizer, so nothing waits for them.
         func gestureRecognizer(_ gesture: UIGestureRecognizer,
                                shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            other is UIPanGestureRecognizer && !(other is UIScreenEdgePanGestureRecognizer)
+            !(other.delegate is Coordinator)
         }
     }
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
-    func makeUIGestureRecognizer(context: Context) -> UIScreenEdgePanGestureRecognizer {
-        let gesture = UIScreenEdgePanGestureRecognizer()
-        gesture.edges = .left
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let gesture = UIPanGestureRecognizer()
+        gesture.maximumNumberOfTouches = 1
         gesture.delegate = context.coordinator
         gesture.isEnabled = enabled
         return gesture
     }
 
-    func updateUIGestureRecognizer(_ gesture: UIScreenEdgePanGestureRecognizer, context: Context) {
+    func updateUIGestureRecognizer(_ gesture: UIPanGestureRecognizer, context: Context) {
         if gesture.isEnabled != enabled { gesture.isEnabled = enabled }
     }
 
-    func handleUIGestureRecognizerAction(_ gesture: UIScreenEdgePanGestureRecognizer, context: Context) {
+    func handleUIGestureRecognizerAction(_ gesture: UIPanGestureRecognizer, context: Context) {
         switch gesture.state {
         case .began, .changed: changed(gesture.translation(in: gesture.view).x)
         case .ended: ended(gesture.velocity(in: gesture.view).x)

@@ -13,18 +13,23 @@ private class Demo : ChatApi {
         )
     )
 
-    override suspend fun sessions() = conversations.mapNotNull { (id, events) ->
+    private val projects = mutableMapOf<String, String?>()
+    override suspend fun sessions(offset: Int) = conversations.mapNotNull { (id, events) ->
         val first = events.firstOrNull() as? Event.User ?: return@mapNotNull null
-        Session(id, first.text.take(28))
-    }.reversed()
+        Session(id, first.text.take(28), projects[id])
+    }.reversed().drop(offset).take(SESSION_PAGE_SIZE)
 
     override suspend fun models() = listOf(Model("demo", "デモ"))
-    override suspend fun create() = conversations.size.toString().also { conversations[it] = mutableListOf() }
+    override suspend fun create(projectId: String?) = conversations.size.toString().also {
+        conversations[it] = mutableListOf()
+        projects[it] = projectId
+    }
     override suspend fun history(id: String) = conversations.getValue(id).toList()
 
-    override fun execute(id: String, task: String, model: String, effort: String?) = flow {
+    override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?) = flow {
         val events = conversations.getValue(id)
         events.add(Event.User(task))
+        emit(Event.Accepted)
         val reply = when {
             "アイデア" in task -> "週末の朝に、近所のパン屋を巡ってみませんか。お気に入りのパンを一つ選び、公園でコーヒーと一緒に楽しむプランです。"
             "メール" in task -> "件名：打ち合わせのお礼\n\n本日はお時間をいただき、ありがとうございました。お話しした内容をまとめて、明日中にお送りします。"

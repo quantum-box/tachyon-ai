@@ -10,7 +10,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -19,34 +18,21 @@ import androidx.compose.ui.unit.*
 
 @Composable
 internal fun MacChatHeader(mac: MacController, session: MacSession, back: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val compact = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back, enabled = !mac.busy) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る", Modifier.size(23.dp))
-        }
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            Glyph(R.drawable.ic_mac, size = 19.dp, tint = colors.onSurfaceVariant)
-            Text(visible(mac.active?.name ?: "Mac"), Modifier.weight(1f, fill = false).padding(horizontal = 7.dp),
-                color = colors.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = back, enabled = !mac.busy) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
+        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+            Text(visible(session.title), Modifier.semantics { heading() }, fontWeight = FontWeight.Bold,
+                fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(visible(session.folder.substringAfterLast('/').ifBlank { mac.active?.name.orEmpty() }),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            mac.power?.let { Battery(it) }
         }
-        SessionState(session.state)
-    }
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = if (compact) 2.dp else 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(visible(session.title), Modifier.weight(1f).semantics { heading() },
-            fontSize = if (compact) 18.sp else 22.sp, fontWeight = FontWeight.Bold,
-            lineHeight = if (compact) 24.sp else 30.sp, maxLines = if (compact) 1 else 2,
-            overflow = TextOverflow.Ellipsis)
         FilledTonalButton(onClick = mac::showDiff, enabled = !mac.busy,
             shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(horizontal = 13.dp)) {
             Glyph(R.drawable.ic_diff, size = 18.dp)
             Text("差分", Modifier.padding(start = 5.dp))
         }
     }
-    HorizontalDivider(color = colors.outlineVariant)
 }
 
 private val MacMode.icon get() = when (this) {
@@ -122,27 +108,5 @@ internal fun Picker(
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Spacer(Modifier.width(4.dp))
         Glyph(R.drawable.ic_down, size = 14.dp, tint = colors.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun Battery(power: MacPower) {
-    val colors = MaterialTheme.colorScheme
-    val tint = when {
-        power.plugged -> colors.primary
-        power.percent <= 20 -> colors.error
-        else -> if (isSystemInDarkTheme()) Color(0xFF64DDB4) else Color(0xFF16815E)
-    }
-    Row(Modifier.padding(end = 8.dp).clearAndSetSemantics { contentDescription = power.description },
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(19.dp, 11.dp).border(1.dp, tint, RoundedCornerShape(3.dp)).padding(2.dp)) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(power.percent / 100f).background(tint, RoundedCornerShape(1.dp)))
-            }
-            Spacer(Modifier.width(1.dp))
-            Box(Modifier.size(1.5.dp, 4.dp).background(tint, CircleShape))
-        }
-        if (power.plugged) Glyph(R.drawable.ic_bolt, size = 13.dp, tint = tint)
-        Text("${power.percent}%", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
     }
 }

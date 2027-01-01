@@ -47,10 +47,13 @@ struct ChatTranscript: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(macOS)
         // Keep the scrolling text between the title and the composer.
-        // Only the backdrop extends under those controls.
+        // Only the backdrop extends under those controls. On iOS the text
+        // fades out under them instead.
         .clipped()
         .padding(.vertical, 1)
+        #endif
         .background {
             #if os(iOS)
             HomeStyle.paper

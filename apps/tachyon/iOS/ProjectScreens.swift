@@ -9,7 +9,7 @@ struct ProjectDetails<Row: View>: View {
     let newChat: () -> Void
     @ViewBuilder let row: (SessionSummary) -> Row
 
-    private var sessions: [SessionSummary] { model.sessions.filter { $0.projectID == project.id } }
+    private var sessions: [SessionSummary] { model.visibleSessions.filter { $0.projectID == project.id } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,7 +51,13 @@ struct ProjectDetails<Row: View>: View {
                     }
                     Text("会話").font(.callout.bold()).padding(.top, 32).padding(.bottom, 12)
                     ForEach(sessions) { row($0) }
-                    if sessions.isEmpty { Text("まだ会話がありません。").font(.callout).foregroundStyle(.secondary) }
+                    if let error = model.sessionsError {
+                        Text(error).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if model.nextSessionOffset != nil {
+                        Button("さらに前のチャットを読み込む") { Task { await model.loadOlderSessions() } }
+                            .frame(minHeight: 50).disabled(model.isRefreshingSessions)
+                    } else if sessions.isEmpty { Text("まだ会話がありません。").font(.callout).foregroundStyle(.secondary) }
                 }.homeColumn().padding(.bottom, 18)
             }
             HomeAction(title: "このプロジェクトで新規チャット", symbol: "square.and.pencil", action: newChat)

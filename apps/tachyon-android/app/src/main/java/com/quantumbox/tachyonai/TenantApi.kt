@@ -93,9 +93,12 @@ class TenantApi(
         .readTimeout(120, TimeUnit.SECONDS)
         .build()
 
-    internal fun <T> stream(url: HttpUrl, payload: JSONObject, decode: (JSONObject) -> List<T>) = channelFlow<T> {
+    internal fun <T> stream(
+        url: HttpUrl, payload: JSONObject, opened: T? = null, decode: (JSONObject) -> List<T>,
+    ) = channelFlow<T> {
         try {
             fetch(url, payload, stream = true) { body ->
+                if (opened != null && trySendBlocking(opened).isClosed) return@fetch
                 val source = body.source()
                 while (true) {
                     val line = source.readUtf8Line() ?: throw ApiError("返答の途中で接続が切れました。")
