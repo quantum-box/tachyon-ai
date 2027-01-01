@@ -29,19 +29,14 @@ struct CloudSessionScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HomeHeader(title: session?.title ?? "セッション", subtitle: session?.project) {
+            HomeHeader(title: session?.title ?? "セッション",
+                       subtitle: session.map { $0.project + " · " + $0.latest.state },
+                       openSubtitle: { library.path.append(.computers) }) {
                 HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { library.path = [] }
             } trailing: {
                 HomeButton(title: "更新", symbol: "arrow.clockwise") { Task { await cloud.refresh() } }
             }
             if let session, let api = cloud.api {
-                HStack {
-                    Button { library.path.append(.computers) } label: {
-                        Label("クラウド", systemImage: "cloud").font(.subheadline.weight(.semibold))
-                    }.buttonStyle(.plain).accessibilityHint("コンピュータを開きます")
-                    Spacer()
-                    WorkStatus(title: session.latest.state, active: session.latest.active)
-                }.homeColumn().padding(.vertical, 18)
                 TranscriptScrollView(sending: busy) {
                     LazyVStack(alignment: .leading, spacing: 26) {
                         if let branch = session.branch {
@@ -50,6 +45,7 @@ struct CloudSessionScreen: View {
                         ForEach(session.turns) { CloudTurnRow(job: $0, api: api) }
                     }.homeColumn().padding(.vertical, 16)
                 }
+                .simultaneousGesture(TapGesture().onEnded { focused = false })
                 if let notice = notice ?? cloud.problem {
                     ComposerNotice(text: notice) { self.notice = nil }.homeColumn()
                 }
@@ -92,22 +88,26 @@ struct CloudSessionScreen: View {
 
     private func composer(_ session: CloudSession) -> some View {
         let text = Binding(get: { cloud.drafts[session.id] ?? "" }, set: { cloud.drafts[session.id] = $0 })
-        return VStack(alignment: .leading, spacing: 16) {
+        let canSend = !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showAction = focused || canSend || dictation == nil
+        return VStack(alignment: .leading, spacing: 0) {
             if let dictation { HomeDictationStatus(dictation: dictation) }
-            TextField("追加の指示を入力", text: text, axis: .vertical)
-                .lineLimit(1...5).focused($focused).padding(.horizontal, 10)
-            HStack(spacing: 2) {
+            HomeComposerRows(focused: focused, twoActions: showAction && dictation != nil) {
+                TextField("追加の指示を入力", text: text, axis: .vertical)
+                    .lineLimit(1...(focused ? 5 : 1)).focused($focused)
+            } controls: {
                 WorkTextImport(text: text)
-                Text(session.latest.agent ?? "クラウド").font(.subheadline.weight(.medium))
-                Spacer()
+                if focused { Text(session.latest.agent ?? "クラウド").font(.subheadline.weight(.medium)) }
+                Spacer(minLength: 0)
                 if let dictation { HomeMicrophone(dictation: dictation, text: text) { focused = false } }
-                PiRemoteRoundButton(symbol: "arrow.up", title: "送信", color: HomeStyle.ink,
-                                    enabled: !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                        && (dictation?.phase ?? .idle) == .idle) { confirmingResume = true }
+                if showAction {
+                    PiRemoteRoundButton(symbol: "arrow.up", title: "送信", color: HomeStyle.ink,
+                                        enabled: canSend && (dictation?.phase ?? .idle) == .idle) { confirmingResume = true }
+                }
             }
         }
         .disabled(busy)
-        .padding(12).padding(.top, 6).homeSurface().homeColumn(inset: 20).padding(.vertical, 10)
+        .homeSurface().homeColumn(inset: 20).padding(.vertical, 6)
         .confirmationDialog("このセッションの実行条件を引き継ぎます。追加の指示をクラウドで実行しますか？",
                             isPresented: $confirmingResume, titleVisibility: .visible) {
             Button("続行") { resume(session, text: text.wrappedValue) }

@@ -17,6 +17,13 @@ struct WorkspaceDiff: Equatable {
     var deletions: Int { files.reduce(0) { $0 + $1.deletions } }
     let truncated: Bool
 
+    /// Abbreviate only in the compact summary. The diff and VoiceOver keep exact counts.
+    static func compactCount(_ count: Int) -> String {
+        let locale = Locale(identifier: "ja_JP")
+        if count < 10_000 { return count.formatted(.number.locale(locale)) }
+        return (Double(count) / 10_000).formatted(.number.precision(.fractionLength(0...1)).locale(locale)) + "万"
+    }
+
     init(_ result: PiRemoteDiff) {
         self.init(lines: result.diff.isEmpty ? [] : PiRemoteLine.diff(result.diff), truncated: result.truncated)
     }

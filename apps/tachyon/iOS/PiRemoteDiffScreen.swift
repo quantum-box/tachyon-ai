@@ -12,6 +12,41 @@ struct DiffTotals: View {
     }
 }
 
+/// Keep the counts within reach without inserting a full-width card into the transcript.
+struct DiffSummaryButton: View {
+    let changes: WorkspaceDiff
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                if changes.truncated { Image(systemName: "scissors") }
+                ViewThatFits(in: .horizontal) {
+                    Text("\(changes.files.count)件のファイル").fixedSize()
+                    Label("\(changes.files.count)", systemImage: "doc.on.doc").fixedSize()
+                    Image(systemName: "plus.forwardslash.minus")
+                }
+                HStack(spacing: 6) {
+                    Text("+" + WorkspaceDiff.compactCount(changes.additions))
+                        .foregroundStyle(Color(uiColor: .systemGreen))
+                    Text("−" + WorkspaceDiff.compactCount(changes.deletions))
+                        .foregroundStyle(Color(uiColor: .systemRed))
+                }.monospacedDigit().fontWeight(.medium).layoutPriority(1)
+            }
+            .font(.caption).foregroundStyle(HomeStyle.muted).lineLimit(1)
+            .padding(.horizontal, 14).frame(minHeight: 30)
+            .padding(.vertical, 1)
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("変更を確認")
+        .accessibilityValue((changes.truncated ? "一部の差分、" : "") +
+            "\(changes.files.count)件のファイル、\(changes.additions)行追加、\(changes.deletions)行削除")
+        .padding(.horizontal, 20)
+    }
+}
+
 struct DiffFileCard: View {
     let file: WorkspaceDiff.File
 

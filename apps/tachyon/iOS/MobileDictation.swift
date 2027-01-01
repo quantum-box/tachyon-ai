@@ -31,7 +31,10 @@ struct HomeDictationStatus: View {
     @ObservedObject var dictation: Dictation
 
     var body: some View {
-        if let error = dictation.error { ComposerNotice(text: error) { dictation.error = nil } }
+        if let error = dictation.error {
+            ComposerNotice(text: error) { dictation.error = nil }
+                .padding(.horizontal, 12).padding(.top, 8)
+        }
         if dictation.phase != .idle {
             HStack(spacing: 8) {
                 if dictation.phase == .recording { Image(systemName: "waveform").foregroundStyle(.red) }
@@ -41,6 +44,7 @@ struct HomeDictationStatus: View {
                 Spacer(minLength: 0)
                 HomeButton(title: "音声入力を取り消す", symbol: "xmark", surrounded: false) { dictation.cancel() }
             }
+            .padding(.horizontal, 12).padding(.top, 8)
         }
     }
 }

@@ -91,7 +91,7 @@ struct MobileBotComposer: View {
                 } label: { HomeIcon(symbol: "plus", surrounded: false).foregroundStyle(HomeStyle.ink) }
                     .accessibilityLabel("Bot のメニュー")
                 TextField("\(chat.bot.name)にメッセージ", text: $chat.draft, axis: .vertical)
-                    .lineLimit(1...7).focused(focused)
+                    .lineLimit(1...(focused.wrappedValue ? 7 : 1)).focused(focused)
                     .frame(minHeight: 44)
                     .onSubmit { if chat.canSend && (dictation?.phase ?? .idle) == .idle { chat.send() } }
                 if !chat.draft.isEmpty && (dictation?.phase ?? .idle) == .idle {

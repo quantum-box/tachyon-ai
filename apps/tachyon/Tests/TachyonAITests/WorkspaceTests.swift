@@ -54,6 +54,15 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(conversation.retry(rejected.id)?.files, [manual])
     }
 
+    func testCompactDiffCountsStayExactBelowTenThousand() {
+        XCTAssertEqual(WorkspaceDiff.compactCount(0), "0")
+        XCTAssertEqual(WorkspaceDiff.compactCount(2_153), "2,153")
+        XCTAssertEqual(WorkspaceDiff.compactCount(9_999), "9,999")
+        XCTAssertEqual(WorkspaceDiff.compactCount(10_000), "1万")
+        XCTAssertEqual(WorkspaceDiff.compactCount(19_190), "1.9万")
+        XCTAssertEqual(WorkspaceDiff.compactCount(35_000), "3.5万")
+    }
+
     func testUnifiedPatchPreservesHeadersNumbersAndControlCharacters() throws {
         let raw = """
         diff --git a/old.txt b/old.txt

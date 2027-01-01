@@ -249,39 +249,42 @@ struct ChatScreen: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            AttachmentChips(model: model)
-            HomeDictationStatus(dictation: dictation)
-            if dictation.phase == .idle {
-                TextField("メッセージを入力", text: $model.draft, prompt: ChatLayout.placeholder, axis: .vertical)
-                    .lineLimit(1...(height == .compact ? 2 : typeSize.isAccessibilitySize ? 3 : 6))
-                    .focused($inputFocused)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 10)
+        let showAction = inputFocused || model.isRunning || model.canSend
+        return VStack(alignment: .leading, spacing: 0) {
+            if !model.attachments.isEmpty || model.attachmentError != nil {
+                AttachmentChips(model: model).padding(.horizontal, 12).padding(.top, 10)
             }
-            HStack(spacing: 2) {
+            HomeDictationStatus(dictation: dictation)
+            HomeComposerRows(focused: inputFocused, twoActions: showAction) {
+                if dictation.phase == .idle {
+                    TextField("メッセージを入力", text: $model.draft, prompt: ChatLayout.placeholder, axis: .vertical)
+                        .lineLimit(1...(inputFocused ? (height == .compact ? 2 : typeSize.isAccessibilitySize ? 3 : 6) : 1))
+                        .focused($inputFocused)
+                }
+            } controls: {
                 AttachmentButton(model: model, starter: { item in
                     model.draft = item.inserting(into: model.draft)
                     inputFocused = true
                 })
-                Button { inputFocused = false; modelPicker = true } label: {
-                    HomeChoice(title: model.selectedModelName.mobileModelName)
+                if inputFocused {
+                    Button { inputFocused = false; modelPicker = true } label: {
+                        HomeChoice(title: model.selectedModelName.mobileModelName)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("モデルを選択")
+                    .accessibilityValue(model.selectedModelName)
+                    effort
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("モデルを選択")
-                .accessibilityValue(model.selectedModelName)
-                effort
                 Spacer(minLength: 0)
                 HomeMicrophone(dictation: dictation, text: $model.draft) { inputFocused = false }
                     .disabled(model.isRunning)
-                send
-            }.padding(.top, 10)
+                if showAction { send }
+            }
         }
-        .padding(12)
         .homeSurface()
         .homeColumn(inset: 20)
         .padding(.top, 8)
-        .padding(.bottom, showsTabs ? 8 : 2)
+        .padding(.bottom, showsTabs ? 8 : 6)
     }
 
     private var effort: some View {

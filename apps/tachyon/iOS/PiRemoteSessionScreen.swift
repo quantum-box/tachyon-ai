@@ -57,7 +57,8 @@ struct PiRemoteSessionScreen: View {
             .clipped()
             .safeAreaInset(edge: .top, spacing: 0) { place }
             .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
-            .task(id: [session?.state.rawValue, connection.online ? "online" : nil,
+            .onChange(of: session?.id) { changes = nil }
+            .task(id: [session?.id, session?.state.rawValue, connection.online ? "online" : nil,
                        connection.transcript?.items.last?.id]) {
                 guard let session, connection.online else { return }
                 if session.state == .running { try? await Task.sleep(for: .milliseconds(650)) }
@@ -79,40 +80,16 @@ struct PiRemoteSessionScreen: View {
             }
     }
 
-    /// Which Mac and which folder the next message is for.
     private var place: some View {
-        VStack(spacing: 14) {
-            HomeHeader(title: session.map { PiRemoteText.line($0.title) } ?? "セッション",
-                       subtitle: session.map { PiRemoteText.line($0.folderName) }) {
-                HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { library.path = [] }
-            } trailing: {
-                HomeButton(title: "変更を見る", symbol: "plus.forwardslash.minus") { sheet = .diff }
-                    .disabled(session == nil || !connection.online)
-            }
-            Button { library.path.append(.computers) } label: {
-                environment
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("コンピュータを開きます")
+        HomeHeader(title: session.map { PiRemoteText.line($0.title) } ?? "セッション",
+                   subtitle: session.map { PiRemoteText.line(connection.mac.label, limit: 15) + " · " + PiRemoteText.line($0.folderName) },
+                   openSubtitle: { library.path.append(.computers) }) {
+            HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { library.path = [] }
+        } trailing: {
+            HomeButton(title: "変更を見る", symbol: "plus.forwardslash.minus") { sheet = .diff }
+                .disabled(session == nil || !connection.online)
         }
         .background(HomeStyle.paper)
-    }
-
-    private var environment: some View {
-        HStack {
-                Label(connection.mac.label, systemImage: "laptopcomputer").font(.subheadline.weight(.semibold))
-                if let session, session.inTerminal {
-                    Image(systemName: "terminal").accessibilityLabel("ターミナルで使用中")
-                }
-                Spacer(minLength: 8)
-                if let power = connection.power, power.low { PiRemoteBattery(power: power).font(.caption) }
-                if let state = session?.state {
-                    WorkStatus(title: state == .waiting ? "承認待ち" : state == .running ? "実行中" : "待機中",
-                               waiting: state == .waiting, active: state != .idle)
-                }
-        }
-        .frame(minHeight: 44)
-        .homeColumn().contentShape(Rectangle())
     }
 
     @ViewBuilder private var content: some View {
@@ -150,37 +127,13 @@ struct PiRemoteSessionScreen: View {
                         }
                         .accessibilityElement(children: .combine)
                     }
-                    if let changes, !changes.files.isEmpty {
-                        Button { sheet = .diff } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "plus.forwardslash.minus").font(.title3)
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(spacing: 10) {
-                                        Text("変更を確認").font(.subheadline.weight(.semibold))
-                                        Spacer(minLength: 0)
-                                        Text("\(changes.files.count)ファイル").foregroundStyle(.secondary)
-                                        DiffTotals(added: changes.additions, removed: changes.deletions)
-                                    }
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text("変更を確認").font(.subheadline.weight(.semibold))
-                                        Text("\(changes.files.count)ファイル").foregroundStyle(.secondary)
-                                        DiffTotals(added: changes.additions, removed: changes.deletions)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-                            }
-                            .font(.footnote).padding(17).frame(minHeight: 60)
-                            .background(HomeStyle.panel, in: .rect(cornerRadius: 18))
-                        }
-                        .buttonStyle(.plain).disabled(!connection.online)
-                    }
                 }
                 .frame(maxWidth: ChatLayout.columnWidth, alignment: .leading)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity)
             }
+            .simultaneousGesture(TapGesture().onEnded { focused = false })
             .id(transcript.session.id)
         } else if connection.online {
             ProgressView("会話を読み込んでいます…")
@@ -190,7 +143,7 @@ struct PiRemoteSessionScreen: View {
     }
 
     private var bottom: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 0) {
             Group {
                 if !connection.online { PiRemoteStatus(connection: connection) }
                 if let notice = connection.notice {
@@ -207,6 +160,10 @@ struct PiRemoteSessionScreen: View {
             }
             .frame(maxWidth: ChatLayout.columnWidth)
             .padding(.horizontal, ChatLayout.inset)
+            if !focused, connection.online, let changes, !changes.files.isEmpty,
+               connection.transcript?.approvals.isEmpty == true {
+                DiffSummaryButton(changes: changes) { sheet = .diff }
+            }
             if let bot { botNote(bot) } else if session != nil { composer }
         }
         .padding(.top, 6)
@@ -259,22 +216,26 @@ struct PiRemoteSessionScreen: View {
     private var composer: some View {
         let text = Binding(get: { connection.drafts[id] ?? "" }, set: { connection.drafts[id] = $0 })
         let idle = (dictation?.phase ?? .idle) == .idle
-        return VStack(alignment: .leading, spacing: 16) {
+        let showAction = focused || running || connection.canSend(id) || dictation == nil
+        return VStack(alignment: .leading, spacing: 0) {
             if let dictation { HomeDictationStatus(dictation: dictation) }
-            TextField("追加の指示を入力", text: text, axis: .vertical)
-                .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 6))
-                .focused($focused).padding(.horizontal, 10)
-            HStack(spacing: 2) {
+            HomeComposerRows(focused: focused, twoActions: showAction && dictation != nil) {
+                TextField("追加の指示を入力", text: text, axis: .vertical)
+                    .lineLimit(1...(focused ? (typeSize.isAccessibilitySize ? 3 : 6) : 1))
+                    .focused($focused)
+            } controls: {
                 WorkTextImport(text: text)
-                Button { sheet = .models } label: {
-                    let model = connection.transcript?.model
-                    HomeChoice(title: model?.name?.mobileModelName ?? model?.id ?? "モデル")
-                }
-                .buttonStyle(.plain).disabled(running || !connection.online)
-                if let mode = connection.transcript?.mode {
-                    PiRemoteModeMenu(mode: mode, modes: connection.modes) { choice in
-                        Task { await connection.select(choice, verifier: library.verifier) }
-                    }.disabled(!connection.online)
+                if focused {
+                    Button { sheet = .models } label: {
+                        let model = connection.transcript?.model
+                        HomeChoice(title: model?.name?.mobileModelName ?? model?.id ?? "モデル")
+                    }
+                    .buttonStyle(.plain).disabled(running || !connection.online)
+                    if let mode = connection.transcript?.mode {
+                        PiRemoteModeMenu(mode: mode, modes: connection.modes) { choice in
+                            Task { await connection.select(choice, verifier: library.verifier) }
+                        }.disabled(!connection.online)
+                    }
                 }
                 Spacer(minLength: 0)
                 if let dictation { HomeMicrophone(dictation: dictation, text: text) { focused = false } }
@@ -283,7 +244,7 @@ struct PiRemoteSessionScreen: View {
                                         enabled: connection.online && !connection.aborting) {
                         Task { await connection.abort() }
                     }
-                } else {
+                } else if showAction {
                     PiRemoteRoundButton(symbol: "arrow.up", title: running ? "作業中の pi に送る" : "送信",
                                         color: HomeStyle.ink, enabled: connection.canSend(id) && idle) {
                         focused = false
@@ -296,8 +257,7 @@ struct PiRemoteSessionScreen: View {
                 }
             }
         }
-        .padding(12).padding(.top, 7)
-        .homeSurface().homeColumn(inset: 20).padding(.vertical, 8)
+        .homeSurface().homeColumn(inset: 20).padding(.vertical, 6)
     }
 }
 

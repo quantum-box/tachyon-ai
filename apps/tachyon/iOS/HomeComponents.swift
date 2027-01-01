@@ -30,6 +30,27 @@ extension View {
     }
 }
 
+/// Reflow the same text field and controls so keyboard focus, file pickers
+/// and dictation survive the change between one row and two.
+struct HomeComposerRows<Field: View, Controls: View>: View {
+    let focused: Bool
+    let twoActions: Bool
+    @ViewBuilder let field: () -> Field
+    @ViewBuilder let controls: () -> Controls
+
+    var body: some View {
+        let layout = focused ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(ZStackLayout())
+        layout {
+            field()
+                .frame(maxWidth: .infinity, minHeight: ChatLayout.target, alignment: .leading)
+                .padding(.leading, focused ? 10 : ChatLayout.target + 4)
+                .padding(.trailing, focused ? 10 : (twoActions ? 2 : 1) * (ChatLayout.target + 2))
+            HStack(spacing: 2) { controls() }
+        }
+        .padding(focused ? 8 : 5)
+    }
+}
+
 /// Matches the Bot tab and the default Bot avatar at any display scale.
 struct BotGlyph: View {
     var filled = false
