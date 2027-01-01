@@ -145,6 +145,7 @@ internal data class MarkdownSpan(val text: String, val styles: Set<MarkdownStyle
 
 /** Bold, italics, strikethrough, inline code and links inside one block. */
 internal object MarkdownInline {
+    private const val PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
     private val scheme = Regex("https?://")
     // Only these: a number could bring in a character that [visible] has made visible. The ampersand is last,
     // so that `&amp;lt;` is not read twice.
@@ -171,7 +172,7 @@ internal object MarkdownInline {
         var at = 0
         while (at < text.length) {
             val c = text[at]
-            if (c == '\\' && text.getOrNull(at + 1)?.let { it in "\\`*_{}[]()#+-.!|~<>&" } == true) {
+            if (escaped(text, at)) {
                 plain.append(text[at + 1])
                 at += 2
                 continue
@@ -198,11 +199,11 @@ internal object MarkdownInline {
                 }
                 continue
             }
-            if (target == null && (c == '[' || c == '!' && text.getOrNull(at + 1) == '[')) {
+            if (c == '[' || c == '!' && text.getOrNull(at + 1) == '[') {
                 val found = link(text, if (c == '!') at + 1 else at)
                 if (found != null) {
                     flush()
-                    out += spans(found.label.ifEmpty { found.url }, styles(), found.url)
+                    out += spans(found.label.ifEmpty { found.url }, styles(), target ?: found.url)
                     at = found.end
                     continue
                 }
@@ -312,39 +313,63 @@ internal object MarkdownInline {
     /** A sentence's own punctuation is not part of the address. */
     private class Link(val label: String, val url: String, val end: Int)
 
-    /** `[label](url "title")`, where the address may hold one level of brackets. */
+    /** `[label](url "title")`. Brackets in both parts may be nested or escaped. */
     private fun link(text: String, from: Int): Link? {
-        var at = from + 1
-        while (at < text.length && text[at] != ']') {
-            if (text[at] == '[') return null
-            at++
-        }
-        if (!text.startsWith("](", at)) return null
-        val label = text.substring(from + 1, at)
-        at += 2
-        if (text.getOrNull(at) == '<') at++
-        val start = at
-        var nested = false
-        while (at < text.length && !text[at].isWhitespace() && text[at] !in "<>") {
-            if (text[at] == '(') {
-                if (nested) return null
-                nested = true
-            } else if (text[at] == ')') {
-                if (!nested) break
-                nested = false
+        val close = closingBracket(text, from) ?: return null
+        if (text.getOrNull(close + 1) != '(') return null
+        var at = close + 2
+        val angled = text.getOrNull(at) == '<'
+        val start = if (angled) at + 1 else at
+        at = start
+        var depth = 0
+        while (at < text.length) {
+            val c = text[at]
+            if (escaped(text, at)) { at += 2; continue }
+            if (angled) {
+                if (c == '>') break
+                if (c == '<' || c == '\n') return null
+            } else {
+                if (c.isWhitespace() || c == ')' && depth == 0) break
+                if (c == '(') depth++ else if (c == ')') depth--
             }
             at++
         }
-        val url = references.entries.fold(text.substring(start, at)) { url, (name, value) -> url.replace(name, value) }
-        if (text.getOrNull(at) == '>') at++
+        if (at >= text.length || depth != 0) return null
+        val url = StringBuilder()
+        var read = start
+        while (read < at) {
+            if (escaped(text, read)) read++
+            url.append(text[read++])
+        }
+        if (angled) at++
         val space = at
         while (text.getOrNull(at)?.isWhitespace() == true) at++
-        if (at > space && text.getOrNull(at) == '"') {
-            at = text.indexOf('"', at + 1) + 1
+        if (at > space && (text.getOrNull(at) == '"' || text.getOrNull(at) == '\'')) {
+            at = text.indexOf(text[at], at + 1) + 1
             if (at == 0) return null
-        } else at = space
-        return if (!nested && text.getOrNull(at) == ')') Link(label, url, at + 1) else null
+            while (text.getOrNull(at)?.isWhitespace() == true) at++
+        }
+        if (text.getOrNull(at) != ')') return null
+        return Link(text.substring(from + 1, close),
+            references.entries.fold(url.toString()) { part, (name, value) -> part.replace(name, value) }, at + 1)
     }
+
+    private fun closingBracket(text: String, from: Int): Int? {
+        var at = from
+        var depth = 0
+        while (at < text.length) {
+            if (escaped(text, at)) { at += 2; continue }
+            if (text[at] == '[') depth++ else if (text[at] == ']') depth--
+            if (depth == 0) return at
+            // Deeper than any real label, and a bound on what is read again for each bracket.
+            if (depth > 8) return null
+            at++
+        }
+        return null
+    }
+
+    private fun escaped(text: String, at: Int) =
+        text[at] == '\\' && text.getOrNull(at + 1)?.let { it in PUNCTUATION } == true
 
     private fun address(text: String, at: Int): String? {
         if (scheme.matchAt(text, at) == null) return null

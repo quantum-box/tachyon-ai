@@ -158,6 +158,8 @@ enum MarkdownInline {
     private static let references = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"),
                                      ("&nbsp;", "\u{a0}"), ("&amp;", "&")]
 
+    private static let punctuation = Set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+
     private struct Span {
         let text: String
         let styles: InlinePresentationIntent
@@ -184,7 +186,7 @@ enum MarkdownInline {
         var at = 0
         while at < text.count {
             let c = text[at]
-            if c == "\\", at + 1 < text.count, "\\`*_{}[]()#+-.!|~<>&".contains(text[at + 1]) {
+            if escaped(text, at) {
                 plain.append(text[at + 1])
                 at += 2
                 continue
@@ -210,10 +212,10 @@ enum MarkdownInline {
                 }
                 continue
             }
-            if target == nil, c == "[" || (c == "!" && at + 1 < text.count && text[at + 1] == "["),
+            if c == "[" || (c == "!" && at + 1 < text.count && text[at + 1] == "["),
                let found = link(text, c == "!" ? at + 1 : at) {
                 flush()
-                out += spans(found.label.isEmpty ? Array(found.url) : found.label, styles, found.url)
+                out += spans(found.label.isEmpty ? Array(found.url) : found.label, styles, target ?? found.url)
                 at = found.end
                 continue
             }
@@ -319,41 +321,61 @@ enum MarkdownInline {
         return false
     }
 
-    /// `[label](url "title")`, where the address may hold one level of brackets.
+    /// `[label](url "title")`. Brackets in both parts may be nested or escaped.
     private static func link(_ text: [Character], _ from: Int) -> (label: [Character], url: String, end: Int)? {
-        var at = from + 1
-        while at < text.count, text[at] != "]" {
-            if text[at] == "[" { return nil }
-            at += 1
-        }
-        let label = Array(text[min(from + 1, text.count)..<min(at, text.count)])
-        guard at + 1 < text.count, text[at + 1] == "(" else { return nil }
-        at += 2
-        if at < text.count, text[at] == "<" { at += 1 }
-        let start = at
-        var nested = false
-        while at < text.count, !text[at].isWhitespace, text[at] != "<", text[at] != ">" {
-            if text[at] == "(" {
-                if nested { return nil }
-                nested = true
-            } else if text[at] == ")" {
-                if !nested { break }
-                nested = false
+        guard let close = closingBracket(text, from), close + 1 < text.count, text[close + 1] == "(" else { return nil }
+        var at = close + 2
+        let angled = at < text.count && text[at] == "<"
+        if angled { at += 1 }
+        var url = ""
+        var depth = 0
+        while at < text.count {
+            let c = text[at]
+            if escaped(text, at) {
+                url.append(text[at + 1])
+                at += 2
+                continue
             }
+            if angled {
+                if c == ">" { break }
+                if c == "<" || c.isNewline { return nil }
+            } else {
+                if c.isWhitespace || (c == ")" && depth == 0) { break }
+                if c == "(" { depth += 1 } else if c == ")" { depth -= 1 }
+            }
+            url.append(c)
             at += 1
         }
-        let url = references.reduce(String(text[start..<at])) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
-        if at < text.count, text[at] == ">" { at += 1 }
+        guard at < text.count, depth == 0 else { return nil }
+        if angled { at += 1 }
         let space = at
         while at < text.count, text[at].isWhitespace { at += 1 }
-        if at > space, at < text.count, text[at] == "\"" {
-            guard let quote = text[(at + 1)...].firstIndex(of: "\"") else { return nil }
+        if at > space, at < text.count, text[at] == "\"" || text[at] == "'" {
+            guard let quote = text[(at + 1)...].firstIndex(of: text[at]) else { return nil }
             at = quote + 1
-        } else {
-            at = space
+            while at < text.count, text[at].isWhitespace { at += 1 }
         }
-        guard !nested, at < text.count, text[at] == ")" else { return nil }
-        return (label, url, at + 1)
+        guard at < text.count, text[at] == ")" else { return nil }
+        url = references.reduce(url) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+        return (Array(text[(from + 1)..<close]), url, at + 1)
+    }
+
+    private static func closingBracket(_ text: [Character], _ from: Int) -> Int? {
+        var at = from
+        var depth = 0
+        while at < text.count {
+            if escaped(text, at) { at += 2; continue }
+            if text[at] == "[" { depth += 1 } else if text[at] == "]" { depth -= 1 }
+            if depth == 0 { return at }
+            // Deeper than any real label, and a bound on what is read again for each bracket.
+            if depth > 8 { return nil }
+            at += 1
+        }
+        return nil
+    }
+
+    private static func escaped(_ text: [Character], _ at: Int) -> Bool {
+        text[at] == "\\" && at + 1 < text.count && punctuation.contains(text[at + 1])
     }
 
     private static func address(_ text: [Character], _ at: Int) -> String? {

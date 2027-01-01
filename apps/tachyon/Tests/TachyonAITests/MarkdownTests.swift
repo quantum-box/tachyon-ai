@@ -102,6 +102,13 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(inline("![図](https://a.jp/i.png)"), "<https://a.jp/i.png>{図}")
     }
 
+    func testReadsNestedAndEscapedLinks() {
+        XCTAssertEqual(inline("[x](https://a.jp/a\\(b\\)\\_c)"), "<https://a.jp/a(b)_c>{x}")
+        XCTAssertEqual(inline("[[1]](https://a.jp)"), "<https://a.jp>{[1]}")
+        XCTAssertEqual(inline("[x](<https://a.jp/b> 'y')"), "<https://a.jp/b>{x}")
+        XCTAssertEqual(inline("[![図](https://a.jp/i.png)](https://a.jp)"), "<https://a.jp>{図}")
+    }
+
     func testReadsCharacterReferencesOutsideCode() {
         XCTAssertEqual(inline("[A&amp;B](https://a.jp/?a=1&amp;b=2)"), "<https://a.jp/?a=1&b=2>{A&B}")
         XCTAssertEqual(inline("&lt;b&gt; &amp;lt; R&D &#x202e; `&amp;`"), "<b> &lt; R&D &#x202e; code{&amp;}")

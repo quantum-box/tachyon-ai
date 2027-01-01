@@ -95,6 +95,13 @@ class MarkdownTest {
         assertEquals("</a>{題}", inline("[題](/a \"説明\")"))
     }
 
+    @Test fun readsNestedAndEscapedLinks() {
+        assertEquals("<https://a.jp/a(b)_c>{x}", inline("[x](https://a.jp/a\\(b\\)\\_c)"))
+        assertEquals("<https://a.jp>{[1]}", inline("[[1]](https://a.jp)"))
+        assertEquals("<https://a.jp/b>{x}", inline("[x](<https://a.jp/b> 'y')"))
+        assertEquals("<https://a.jp>{図}", inline("[![図](https://a.jp/i.png)](https://a.jp)"))
+    }
+
     @Test fun readsCharacterReferencesOutsideCode() {
         assertEquals("<https://a.jp/?a=1&b=2>{A&B}", inline("[A&amp;B](https://a.jp/?a=1&amp;b=2)"))
         assertEquals("<b> &lt; R&D &#x202e; code{&amp;}", inline("&lt;b&gt; &amp;lt; R&D &#x202e; `&amp;`"))
