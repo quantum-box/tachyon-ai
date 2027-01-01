@@ -219,6 +219,7 @@ struct BotHistoryPreview {
         for var line in log.lines.suffix(60) {
             // Keep the visible reply only, excluding raw tool markup.
             line.message.raw = ""
+            line.message.apps = []
             bytes += line.message.text.utf8.count + (line.message.failure?.utf8.count ?? 0)
             for option in line.message.options { bytes += option.utf8.count }
             guard bytes <= 512 * 1024 else { return nil }
@@ -247,7 +248,7 @@ struct BotLine: Identifiable {
         let a = lhs.message
         let b = rhs.message
         return a.role == b.role && a.text == b.text && a.options == b.options && a.delivery == b.delivery
-            && a.inertLinks == b.inertLinks
+            && a.inertLinks == b.inertLinks && a.apps == b.apps
             && a.failure == b.failure && lhs.notice == rhs.notice && lhs.serverMessageID == rhs.serverMessageID
     }
 }
@@ -310,6 +311,8 @@ struct BotLog {
                 ? text + "\n\n" + options.map { "- " + $0 }.joined(separator: "\n") : text
             lines.append(BotLine(message: ChatMessage(role: .assistant, text: shown,
                                                       options: fieldRead ? [] : options, inertLinks: fieldRead)))
+        case .app(let view):
+            lines.append(BotLine(message: ChatMessage(role: .assistant, text: "", apps: [view])))
         case .error(let text):
             lines.append(BotLine(message: ChatMessage(role: .assistant, text: "", failure: text)))
         case .boundary, .done: break

@@ -49,6 +49,8 @@ struct BotChatView: View {
             transcript.safeAreaInset(edge: .bottom, spacing: 0) { composer }
             #endif
         }
+        .environment(chat.apps)
+        .environment(\.newestMcpApp, chat.log.lines.last { !$0.message.apps.isEmpty }?.message.apps.last?.id)
         .navigationTitle(chat.bot.name)
         #if os(iOS)
         .fullScreenCover(isPresented: $showingSchedule) { MobileBotSchedule(chat: chat) { showingSchedule = false } }
@@ -341,7 +343,8 @@ struct BotChatView: View {
                                  groupLists: true)
             if line.message.role == .user {
                 row
-            } else if !line.message.text.isEmpty || line.message.failure != nil || !line.message.options.isEmpty {
+            } else if !line.message.text.isEmpty || line.message.failure != nil || !line.message.options.isEmpty
+                || !line.message.apps.isEmpty {
                 let grouped = line.continuesReply(after: previous)
                 VStack(alignment: .leading, spacing: 5) {
                     #if os(iOS)

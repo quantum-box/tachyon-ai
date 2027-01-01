@@ -72,6 +72,8 @@ enum AgentEvent {
     case workspace(name: String, toolID: String, args: [String: Any])
     /// The agent called one of the artifact tools; live, it waits for `submitToolResult`.
     case artifact(name: String, toolID: String, args: [String: Any])
+    /// A connected service offers a page for its result.
+    case app(McpAppView)
 }
 
 struct ModelInfo: Identifiable, Equatable {
@@ -229,6 +231,8 @@ final class TachyonAPI {
                         "model": model,
                         // An allowlist: the agent may search the web and read pages, nothing else.
                         "tool_access": Self.webTools,
+                        // The transcript shows the pages of connected services.
+                        "mcp_apps": true,
                     ]
                     if !clientTools.isEmpty {
                         body["client_tools"] = clientTools
@@ -358,6 +362,8 @@ final class TachyonAPI {
         case "tool_call":
             let name = chunk["tool_name"] as? String ?? "tool"
             return [.activity(toolTitles[name] ?? "\(name) を実行中…")]
+        case "tool_result":
+            return McpAppView.read(chunk["mcp_app"]).map { [.app($0)] } ?? []
         case "error":
             let nested = chunk["error"] as? [String: Any]
             let code = chunk["code"] as? String ?? nested?["type"] as? String
@@ -379,6 +385,15 @@ final class TachyonAPI {
             body: ["tool_id": toolID, "result": result, "is_error": isError])
         let (data, response) = try await session.data(for: request)
         try Self.check(response, data)
+    }
+
+    /// What the page of a tool result asks of its own server.
+    func operateApp(sessionID: String, appID: String, _ body: [String: Any]) async throws -> Data {
+        let config = try await chatConfig()
+        let request = try makeRequest(config, "POST", "v1/llms/sessions/\(sessionID)/mcp-apps/\(appID)", body: body)
+        let (data, response) = try await session.data(for: request)
+        try Self.check(response, data)
+        return data
     }
 
     func listModels() async throws -> (models: [ModelInfo], defaultModel: String) {

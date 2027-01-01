@@ -51,6 +51,8 @@ internal class Approval(row: JSONObject) {
 internal data class MacItem(
     val id: String, val kind: String, val text: String,
     val title: String = "", val diff: String = "", val status: String = "", val name: String = "",
+    /** The MCP server whose page shows the result of this tool. */
+    val app: String? = null,
 ) {
     val output get() = text
 
@@ -60,7 +62,7 @@ internal data class MacItem(
             return MacItem(row.getString("id"), kind,
                 row.opt(if (kind == "tool") "output" else "text") as? String ?: "",
                 row.optString("title"), row.opt("diff") as? String ?: "", row.optString("status"),
-                row.optString("name"))
+                row.optString("name"), row.optJSONObject("app")?.stringOrNull("server"))
         }
     }
 }

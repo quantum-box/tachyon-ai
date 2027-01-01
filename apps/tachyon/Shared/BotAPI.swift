@@ -73,17 +73,19 @@ struct BotPage: Decodable {
 }
 
 /// Decode only what can appear in a Bot's chat. In particular, tool arguments,
-/// tool results, reasoning, and events from other agents never reach a message row.
+/// the text of tool results, reasoning, and events from other agents never reach a message row.
 enum BotChunk: Decodable, Equatable {
     case user(String, id: String? = nil)
     /// `fieldRead`: the Bot wrote it after it read the person's Field data.
     case text(String, completion: Bool, notice: BotNotice?, fieldRead: Bool = false)
     case question(String, [String], fieldRead: Bool = false)
     case error(String)
+    /// The page a connected service offers. Nothing else of a tool result is read.
+    case app(McpAppView)
     case boundary, done, ignored
 
     private enum Key: String, CodingKey {
-        case type, agent, text, result, message, options, notice, fieldRead, messageId
+        case type, agent, text, result, message, options, notice, fieldRead, messageId, mcpApp
     }
 
     init(from decoder: Decoder) throws {
@@ -107,6 +109,8 @@ enum BotChunk: Decodable, Equatable {
         case "error":
             self = .error(try c.decodeIfPresent(String.self, forKey: .message) ?? "返答を完了できませんでした。")
         case "tool_call", "usage": self = .boundary
+        case "tool_result":
+            self = try c.decodeIfPresent(McpAppView.self, forKey: .mcpApp).map { .app($0) } ?? .ignored
         case "done": self = .done
         default: self = .ignored
         }
@@ -370,6 +374,11 @@ struct BotAPI {
 
     func manageFriends(_ id: String, _ action: BotFriendAction) async throws -> BotFriendReceipt {
         try Self.decode(await call("POST", [id, "friends"], body: action.fields))
+    }
+
+    /// What the page of a tool result asks of its own server.
+    func operateApp(_ id: String, app: String, _ body: [String: Any]) async throws -> Data {
+        try await call("POST", [id, "mcp-apps", app], body: body)
     }
 
     func memories(_ id: String) async throws -> [BotMemory] {

@@ -101,7 +101,7 @@ final class PiRemoteConnection {
         case hello, list = "sessions.list", open = "session.open", close = "session.close"
         case archive = "session.archive", delete = "session.delete"
         case create = "session.create", createWithModel = "session.createWithModel", prompt = "session.prompt", abort = "session.abort"
-        case models = "models.list", folderModels = "models.forFolder", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff"
+        case models = "models.list", folderModels = "models.forFolder", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff", app = "session.app"
 
         enum Repeat { case fresh, read, act }
 
@@ -111,7 +111,7 @@ final class PiRemoteConnection {
             switch self {
             case .hello, .list, .open, .close: .fresh
             case .models, .folderModels, .diff: .read
-            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete: .act
+            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete, .app: .act
             }
         }
     }
@@ -645,6 +645,19 @@ final class PiRemoteConnection {
     func diff() async throws -> PiRemoteDiff {
         guard let id = openID else { throw PiRemoteFailure.ended }
         return try await call(.diff, ["session": id])
+    }
+
+    /// What the page of a tool result asks the Mac.
+    func app(_ item: String, in session: String, _ request: [String: Any]) async throws -> Data {
+        guard openID == session else { throw PiRemoteFailure.ended }
+        let answer: McpJSON = try await call(
+            .app, request.merging(["session": session, "item": item]) { _, own in own })
+        return try JSONEncoder().encode(answer)
+    }
+
+    /// Text that a page wants to send. The person sends it.
+    func suggest(_ text: String, in session: String) {
+        drafts[session] = [drafts[session] ?? "", text].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     private func allowsSessionGrant(_ approval: PiRemoteApproval) -> Bool {

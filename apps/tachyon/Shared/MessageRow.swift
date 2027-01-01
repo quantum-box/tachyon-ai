@@ -13,6 +13,7 @@ struct MessageRow: View {
     var onOpenArtifact: ((ArtifactReference) -> Void)?
     var groupLists = false
     var onRepeat: (() -> Void)?
+    @Environment(McpApps.self) private var apps: McpApps?
 
     var body: some View {
         switch message.role {
@@ -20,7 +21,7 @@ struct MessageRow: View {
             userMessage
         case .assistant:
             if !message.text.isEmpty || message.failure != nil || message.stopped || !message.options.isEmpty
-                || !message.artifacts.isEmpty {
+                || !message.artifacts.isEmpty || !message.apps.isEmpty {
                 reply
             }
         }
@@ -208,6 +209,12 @@ struct MessageRow: View {
 
         ForEach(message.artifacts, id: \.artifactID) { reference in
             artifact(reference)
+        }
+
+        if let apps {
+            ForEach(message.apps) { view in
+                McpAppRow(page: apps.page(view))
+            }
         }
 
         if let failure = message.failure {

@@ -109,6 +109,8 @@ struct ChatTranscript: View {
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity)
         }
+        .environment(model.apps)
+        .environment(\.newestMcpApp, model.messages.last { !$0.apps.isEmpty }?.apps.last?.id)
     }
 
     private var status: String? {

@@ -290,6 +290,10 @@ private fun ColumnScope.BotConversation(chat: Chat, bot: Bot, work: BotWork) {
     var draft by library.draftFor(bot.id)
     val canWrite = !work.busy && !failed && page?.answering == false
     val rows = earlier + page?.log?.rows.orEmpty()
+    val apps = rememberMcpApps({ app, body -> library.call(bot, "mcp-apps", app, body = body) }, chat::expire) {
+        draft = if (draft.isBlank()) it else draft + "\n" + it
+    }
+    val newestApp = page?.log?.rows?.lastOrNull { it.app != null }
 
     suspend fun reload() {
         failed = true
@@ -404,7 +408,8 @@ private fun ColumnScope.BotConversation(chat: Chat, bot: Bot, work: BotWork) {
         if (sending || page?.answering == true) item { Text("返答中…", color = MaterialTheme.colorScheme.primary) }
         itemsIndexed(rows.asReversed()) { index, row ->
             Column(Modifier.fillMaxWidth(), horizontalAlignment = if (row.user) Alignment.End else Alignment.Start) {
-                Message(row.text, row.user, if (row.notice == null) bot.name else "お知らせ", row.failed, bot = true)
+                if (row.app != null) key(row.app.id) { McpAppPanel(apps, row.app, row == newestApp) }
+                else Message(row.text, row.user, if (row.notice == null) bot.name else "お知らせ", row.failed, bot = true)
                 if (index == 0 && canWrite && draft.isBlank()) row.options.forEach { choice ->
                     OutlinedButton(onClick = { draft = choice }) { Text(choice) }
                 }
