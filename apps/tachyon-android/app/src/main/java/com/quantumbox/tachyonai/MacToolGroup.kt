@@ -2,7 +2,7 @@ package com.quantumbox.tachyonai
 
 import androidx.annotation.DrawableRes
 
-internal enum class ToolKind(@DrawableRes val icon: Int) {
+internal enum class ToolKind(@param:DrawableRes val icon: Int) {
     Command(R.drawable.ic_terminal), Search(R.drawable.ic_search), Read(R.drawable.ic_file),
     Change(R.drawable.ic_pencil), Other(R.drawable.ic_tool);
 
@@ -57,6 +57,21 @@ internal sealed interface MacRow {
             }
             counts.entries.singleOrNull()?.let { return it.key.text(it.value) }
             return counts.entries.joinToString(" · ") { it.key.short(it.value) }
+        }
+
+        val compactTitle: String get() {
+            val kind = ToolKind.of(steps.first().name)
+            if (steps.any { ToolKind.of(it.name) != kind }) {
+                return "${steps.size}件の操作" + if (running) "を実行中" else ""
+            }
+            if (running && steps.size == 1) return when (kind) {
+                ToolKind.Command -> "コマンドを実行中"
+                ToolKind.Search -> "検索中"
+                ToolKind.Read -> "ファイルを確認中"
+                ToolKind.Change -> "ファイルを変更中"
+                ToolKind.Other -> "ツールを実行中"
+            }
+            return summary.ifEmpty { "${steps.size}件の操作" } + if (running) "中" else ""
         }
 
         val problems get() = listOf("failed" to "失敗", "denied" to "拒否").mapNotNull { (status, label) ->

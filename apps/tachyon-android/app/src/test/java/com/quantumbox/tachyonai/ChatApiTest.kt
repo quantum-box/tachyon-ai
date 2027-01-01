@@ -46,6 +46,37 @@ class ChatApiTest {
         assertEquals("{}", create.body.readUtf8())
     }
 
+    @Test fun requestsOlderHistoryUsingServerOffset() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"sessions":[]}"""))
+        assertTrue(api.sessions(50).isEmpty())
+        assertEquals("/v1/llms/sessions?limit=50&offset=50", server.takeRequest().path)
+    }
+
+    @Test fun projectContextStaysOutOfSessionMetadataAndIsSentOnlyWithTheTurn() = runBlocking {
+        val project = ChatProject("mobile", "Android", "日本語で", listOf(ProjectText("計画.txt", "対象は端末")))
+        server.enqueue(MockResponse().setBody("""{"sessions":[{"id":"s","name":"予定","metadata":{"project_id":"mobile"}}]}"""))
+        server.enqueue(MockResponse().setBody("""{"session_id":"s"}"""))
+        server.enqueue(MockResponse().setBody("data: {\"type\":\"done\"}\n\n"))
+        assertEquals(Session("s", "予定", "mobile"), api.sessions().single())
+        server.takeRequest()
+        val id = api.create(project.id)
+        val create = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(setOf("metadata"), create.keys().asSequence().toSet())
+        val metadata = create.getJSONObject("metadata")
+        assertEquals("mobile", metadata.getString("project_id"))
+        assertEquals(1, metadata.length())
+
+        api.execute(id, "質問", "m", null, project).toList()
+        val request = server.takeRequest()
+        assertEquals("tn_one", request.getHeader("x-operator-id"))
+        val body = JSONObject(request.body.readUtf8())
+        assertEquals("日本語で", body.getString("user_custom_instructions"))
+        val file = body.getJSONArray("attachments").getJSONObject(0)
+        assertEquals("計画.txt", file.getString("filename"))
+        assertEquals("text/plain", file.getString("content_type"))
+        assertEquals("対象は端末", java.util.Base64.getDecoder().decode(file.getString("data")).decodeToString())
+    }
+
     @Test fun historyOmitsProgressAndSubagentsButKeepsTurnsAfterAnError() = runBlocking {
         server.enqueue(MockResponse().setBody("""
             {"messages":[
@@ -86,8 +117,9 @@ class ChatApiTest {
             data: {"type":"say","text":"after"}
         """.trimIndent()))
         val events = api.execute("s2", "テスト", "openai/gpt-6", "high").toList()
-        assertTrue(events[0] is Event.Activity && events[1] is Event.Activity)
-        assertEquals(listOf(Event.Text("あ"), Event.Text("い", true)), events.drop(2))
+        assertEquals(Event.Accepted, events.first())
+        assertTrue(events[1] is Event.Activity && events[2] is Event.Activity)
+        assertEquals(listOf(Event.Text("あ"), Event.Text("い", true)), events.drop(3))
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/v1/llms/sessions/s2/agent/execute", request.path)
@@ -107,7 +139,9 @@ class ChatApiTest {
     @Test fun neverReplaysFailedTurnEvenWhenRetryAfterIsZero() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0"))
         server.enqueue(MockResponse().setBody("data: {\"type\":\"done\"}\n\n"))
-        val error = runCatching { api.execute("s", "task", "other", "high").toList() }.exceptionOrNull()
+        val events = mutableListOf<Event>()
+        val error = runCatching { api.execute("s", "task", "other", "high").toList(events) }.exceptionOrNull()
+        assertTrue(events.isEmpty())
         assertTrue(error is ApiError)
         assertEquals(1, server.requestCount)
         assertFalse(JSONObject(server.takeRequest().body.readUtf8()).has("reasoning_effort"))
@@ -121,7 +155,7 @@ class ChatApiTest {
                 api.execute("s", "task", "other", null).toList(events)
             }.exceptionOrNull()
             assertTrue(error is ApiError)
-            assertEquals(listOf(Event.Text("partial")), events)
+            assertEquals(listOf(Event.Accepted, Event.Text("partial")), events)
         }
     }
 

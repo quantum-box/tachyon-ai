@@ -1,16 +1,16 @@
 package com.quantumbox.tachyonai
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.CancellationException
 import androidx.compose.ui.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
@@ -23,130 +23,164 @@ import kotlinx.coroutines.launch
 
 private val colors @Composable get() = MaterialTheme.colorScheme
 
-private enum class Destination { Chat, Bot, Mac }
-
 @Composable
 fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
-    var destination by rememberSaveable { mutableStateOf(Destination.Chat) }
-    val back = { destination = Destination.Chat }
-    when (destination) {
-        Destination.Bot -> return BotScreen(chat, back)
-        Destination.Mac -> return MacScreen(chat, back)
-        Destination.Chat -> Unit
+    val back = { chat.tab = MobileTab.Chat }
+    when (chat.tab) {
+        MobileTab.Bot -> return BotScreen(chat, back)
+        MobileTab.Workspace -> return MacScreen(chat, back)
+        MobileTab.Chat -> Unit
     }
     val drawer = rememberDrawerState(DrawerValue.Closed)
-    var remote by remember { mutableStateOf(chat.isDemo) }
-    LaunchedEffect(drawer.isOpen) {
-        if (drawer.isOpen && !chat.isDemo) {
-            remote = try {
-                val data = requireNotNull(chat.tenantApi).request("v1/ai/remote-hosts")
-                data.opt("enabled") == true || data.objects("hosts").any { it.objects("clients").isNotEmpty() }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: AuthExpired) {
-                chat.expire()
-                false
-            } catch (_: Exception) {
-                false
-            }
-        }
-    }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val input = remember { FocusRequester() }
     val streaming = chat.turn is Turn.Streaming
-    ModalNavigationDrawer(
-        drawerState = drawer, gesturesEnabled = !streaming,
-        drawerContent = {
-            ModalDrawerSheet(drawerState = drawer, drawerContainerColor = colors.surface) {
-                History(chat, select, logout, remote, { destination = it }) { scope.launch { drawer.close() } }
+    val inThread = chat.session != null || chat.currentProject != null || chat.messages.isNotEmpty()
+    val home = { focus.clearFocus(); chat.open(null) }
+    BackHandler(enabled = inThread && !streaming && drawer.isClosed, onBack = home)
+    val closeHistory = {
+        focus.clearFocus()
+        scope.launch { drawer.close() }
+        Unit
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val expanded = maxWidth >= 840.dp
+        val content: @Composable () -> Unit = {
+            Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding(),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    MobileHeader(chat.session?.name ?: if (chat.currentProject != null) "プロジェクト" else "Chat",
+                        if (chat.isDemo) "オフラインデモ" else (chat.currentProject?.name?.takeIf { chat.session != null } ?: chat.login.selected.name),
+                        leading = {
+                            if (inThread) MobileIcon(!streaming, home) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Chat ホームに戻る")
+                            } else if (!expanded) MobileIcon(!streaming, {
+                                focus.clearFocus()
+                                scope.launch { drawer.open() }
+                            }) { Glyph(R.drawable.ic_history, "チャット履歴", 24.dp) }
+                            else Brand(36.dp)
+                        }, trailing = {
+                            MobileIcon(!streaming, home) {
+                                Glyph(R.drawable.ic_chat, "新規チャット", 23.dp)
+                            }
+                        })
+                }
+                ChatBody(chat, input)
+                if (chat.turn !is Turn.LoadError && chat.turn !is Turn.Loading) Composer(chat, input)
+                MobileTabs(chat)
             }
         }
-    ) {
-        Column(
-            Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding(),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = {
-                    focus.clearFocus()
-                    scope.launch { drawer.open() }
-                }, enabled = !streaming) { Glyph(R.drawable.ic_history, "チャット履歴", 24.dp) }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(chat.session?.name ?: "Tachyon AI", fontSize = 19.sp, fontWeight = FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(chat.login.selected.name, color = colors.onSurfaceVariant, fontSize = 13.sp,
-                        lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (expanded) {
+            Row {
+                Surface(modifier = Modifier.width(312.dp).fillMaxHeight(), color = colors.surface) {
+                    Box(Modifier.safeDrawingPadding()) { History(chat, select, logout, active = true) { focus.clearFocus() } }
                 }
-                IconButton(onClick = { chat.open(null) }, enabled = !streaming) {
-                    Glyph(R.drawable.ic_chat, "新規チャット", 23.dp)
+                VerticalDivider(color = colors.outlineVariant)
+                Box(Modifier.weight(1f)) { content() }
+            }
+        } else {
+            ModalNavigationDrawer(
+                drawerState = drawer, gesturesEnabled = !streaming && !inThread,
+                drawerContent = {
+                    ModalDrawerSheet(drawerState = drawer, drawerContainerColor = colors.surface) {
+                        History(chat, select, logout, drawer.isOpen, closeHistory)
+                    }
+                }, content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.ChatBody(chat: Chat, input: FocusRequester) {
+    Box(Modifier.weight(1f).widthIn(max = 760.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
+        when (val turn = chat.turn) {
+            Turn.Loading -> CircularProgressIndicator()
+            is Turn.LoadError -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(turn.detail, Modifier.padding(20.dp), color = colors.error)
+                OutlinedButton(onClick = { chat.open(chat.session) }) { Text("もう一度読み込む") }
+            }
+            else -> when {
+                chat.messages.isNotEmpty() -> key(chat.messages.first()) { Transcript(chat) }
+                chat.currentProject != null && chat.session == null -> ProjectIntro(chat)
+                else -> Starters {
+                    chat.draft = if (chat.draft.isBlank()) it else chat.draft + "\n" + it
+                    input.requestFocus()
                 }
             }
-            Box(Modifier.weight(1f).widthIn(max = 760.dp).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                when (val turn = chat.turn) {
-                    Turn.Loading -> CircularProgressIndicator()
-                    is Turn.LoadError -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(turn.detail, Modifier.padding(20.dp), color = colors.error)
-                        OutlinedButton(onClick = { chat.open(chat.session) }) { Text("もう一度読み込む") }
-                    }
-                    else -> if (chat.messages.isEmpty()) {
-                        Starters {
-                            chat.draft = if (chat.draft.isBlank()) it else chat.draft + "\n" + it
-                            input.requestFocus()
-                        }
-                    } else {
-                        key(chat.messages.first()) { Transcript(chat) }
-                    }
-                }
-            }
-            if (chat.turn !is Turn.LoadError && chat.turn !is Turn.Loading) Composer(chat, input)
         }
     }
 }
 
 @Composable
 private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit,
-                    remote: Boolean, navigate: (Destination) -> Unit, close: () -> Unit) {
+                    active: Boolean, close: () -> Unit) {
     var search by remember { mutableStateOf("") }
     var tenants by remember { mutableStateOf(false) }
+    var archived by remember { mutableStateOf(false) }
+    val archive = chat.archive
+    val focus = LocalFocusManager.current
+    val leaveArchive = { focus.clearFocus(); archived = false; search = "" }
+    BackHandler(enabled = active && archived, onBack = leaveArchive)
+
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Brand(32.dp)
-            Text("チャット履歴", Modifier.weight(1f).padding(start = 12.dp), fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            if (archived) {
+                IconButton(onClick = leaveArchive) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "チャット履歴に戻る") }
+            } else Brand(32.dp)
+            Text(if (archived) "アーカイブ済み" else "チャット履歴", Modifier.weight(1f).padding(start = 12.dp),
+                fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
             IconButton(onClick = chat::refreshSessions) { Icon(Icons.Default.Refresh, "履歴を更新") }
         }
-        Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            FilledTonalButton(onClick = { navigate(Destination.Bot) }, modifier = Modifier.weight(1f).heightIn(min = 54.dp), shape = RoundedCornerShape(16.dp)) {
-                Glyph(R.drawable.ic_bot, size = 20.dp)
-                Text("Bot", Modifier.padding(start = 8.dp))
-            }
-            if (remote) {
-                FilledTonalButton(onClick = { navigate(Destination.Mac) }, modifier = Modifier.weight(1f).heightIn(min = 54.dp), shape = RoundedCornerShape(16.dp)) {
-                    Glyph(R.drawable.ic_mac, size = 20.dp)
-                    Text("Mac", Modifier.padding(start = 8.dp))
-                }
+        SearchField(search, if (archived) "アーカイブを検索" else "チャットを検索") { search = it }
+        if (archived) {
+            Text("この端末でアーカイブしたチャットです。", Modifier.padding(horizontal = 12.dp, vertical = 16.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        } else {
+            ProjectMenu(chat, search, close)
+            Spacer(Modifier.height(8.dp))
+            NavigationDrawerItem(
+                shape = RoundedCornerShape(16.dp), label = { Text("新規チャット") },
+                selected = chat.session == null && chat.currentProject == null,
+                icon = { Icon(Icons.Default.Add, null) }, onClick = { if (chat.turn !is Turn.Streaming) { chat.open(null); close() } }
+            )
+            if (archive.ids.isNotEmpty()) NavigationDrawerItem(
+                shape = RoundedCornerShape(16.dp), label = { Text("アーカイブ済み") }, selected = false,
+                icon = { Glyph(R.drawable.ic_archive) }, onClick = { focus.clearFocus(); search = ""; archived = true }
+            )
+        }
+        archive.error?.let { Text(it, Modifier.padding(12.dp), color = colors.error) }
+        chat.listError?.let { Text(it, Modifier.padding(12.dp), color = colors.error) }
+        val source = if (archived) chat.archivedSessions else chat.visibleSessions
+        val results = source.filter { session ->
+            session.name.contains(search.trim(), true) || chat.book.projects.any {
+                it.id == session.projectId && it.name.contains(search.trim(), true)
             }
         }
-        SearchField(search, "チャットを検索") { search = it }
-        Spacer(Modifier.height(14.dp))
-        NavigationDrawerItem(
-            shape = RoundedCornerShape(16.dp), label = { Text("新規チャット") }, selected = chat.session == null,
-            icon = { Icon(Icons.Default.Add, null) }, onClick = { chat.open(null); close() }
-        )
-        if (chat.listError != null) Text(chat.listError.orEmpty(), Modifier.padding(12.dp), color = colors.error)
-        LazyColumn(Modifier.weight(1f)) {
-            val results = chat.sessions.filter { it.name.contains(search.trim(), ignoreCase = true) }
-            if (results.isEmpty() && search.isNotBlank()) item {
-                Text("一致するチャットはありません", Modifier.padding(12.dp), color = colors.onSurfaceVariant)
-            }
-            items(results, key = { it.id }) { session ->
-                NavigationDrawerItem(
-                    shape = RoundedCornerShape(16.dp), icon = { Glyph(R.drawable.ic_new_message, size = 18.dp) },
-                    label = { Text(session.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    selected = chat.session?.id == session.id,
-                    onClick = { chat.open(session); close() }
-                )
+        val more = chat.hasOlderSessions && (!archived || source.size < archive.ids.size)
+        key(archived) {
+            LazyColumn(Modifier.weight(1f)) {
+                if (results.isEmpty() && !chat.loadingSessions && !more && (search.isNotBlank() || archived)) item {
+                    Text(if (search.isNotBlank()) "一致するチャットはありません" else "アーカイブしたチャットはありません",
+                        Modifier.padding(12.dp), color = colors.onSurfaceVariant)
+                }
+                items(results, key = { it.id }) { session ->
+                    NavigationDrawerItem(
+                        shape = RoundedCornerShape(16.dp), icon = { Glyph(R.drawable.ic_new_message, size = 18.dp) },
+                        label = { Text(session.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        selected = chat.session?.id == session.id,
+                        badge = { ArchiveAction(chat, session, archived) },
+                        onClick = { if (chat.turn !is Turn.Streaming) { chat.open(session); close() } }
+                    )
+                }
+                if (chat.loadingSessions) item {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp))
+                    }
+                } else if (more) item {
+                    TextButton(onClick = chat::loadOlderSessions, modifier = Modifier.fillMaxWidth()) { Text("さらに前のチャットを読み込む") }
+                }
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
@@ -174,6 +208,18 @@ private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit,
 }
 
 @Composable
+internal fun ArchiveAction(chat: Chat, session: Session, archived: Boolean) {
+    val focus = LocalFocusManager.current
+    val enabled = chat.archive.ready && !chat.archive.saving &&
+        !(chat.turn is Turn.Streaming && chat.session?.id == session.id)
+    IconButton(enabled = enabled, onClick = { focus.clearFocus(); chat.setArchived(session, !archived) }) {
+        Glyph(if (archived) R.drawable.ic_unarchive else R.drawable.ic_archive,
+            if (archived) "履歴に戻す" else "アーカイブ", 20.dp,
+            tint = colors.onSurfaceVariant.copy(alpha = if (enabled) .8f else .38f))
+    }
+}
+
+@Composable
 private fun Starters(insert: (String) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val compact = maxHeight < 460.dp || WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -181,12 +227,10 @@ private fun Starters(insert: (String) -> Unit) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {
             if (!compact) {
-                ChatMark(spacious)
-                Text("何から始めますか？", fontWeight = FontWeight.Bold, fontSize = if (spacious) 31.sp else 26.sp,
-                    lineHeight = 40.sp, textAlign = TextAlign.Center)
-                Text("マイクをタップして音声でも入力できます",
-                    Modifier.padding(top = 8.dp, bottom = if (spacious) 36.dp else 26.dp),
-                    color = colors.onSurfaceVariant, fontSize = if (spacious) 16.sp else 14.sp, textAlign = TextAlign.Center)
+                Brand(if (spacious) 82.dp else 64.dp)
+                Text("何をお手伝いしましょうか？", Modifier.padding(top = 18.dp, bottom = 32.dp),
+                    fontWeight = FontWeight.Bold, fontSize = if (spacious) 24.sp else 21.sp,
+                    lineHeight = 32.sp, textAlign = TextAlign.Center)
             }
             Surface(Modifier.widthIn(max = 472.dp).padding(horizontal = 22.dp),
                 shape = RoundedCornerShape(24.dp), color = colors.surface,
@@ -268,7 +312,7 @@ private fun Composer(chat: Chat, input: FocusRequester) {
     val focus = LocalFocusManager.current
     var picker by remember { mutableStateOf(false) }
     val model = chat.model
-    Column(Modifier.widthIn(max = 760.dp).padding(horizontal = 14.dp, vertical = 10.dp)) {
+    Column(Modifier.widthIn(max = 760.dp).padding(horizontal = 16.dp, vertical = 4.dp)) {
         chat.modelError?.let {
             TextButton(onClick = chat::refreshModels) { Text("$it 再試行", color = colors.error) }
         }
@@ -285,25 +329,19 @@ private fun Composer(chat: Chat, input: FocusRequester) {
                 chat.draft = if (chat.draft.isBlank()) text else chat.draft + "\n" + text
                 input.requestFocus()
             },
-            stop = streaming, voiceEnabled = !streaming, request = input
+            stop = streaming, voiceEnabled = !streaming, request = input, controlsOnFocus = true
         ) {
             Box(Modifier.weight(1f)) {
-                TextButton(onClick = { picker = true }, enabled = model != null && !streaming && !chat.isDemo,
+                TextButton(onClick = { picker = true }, enabled = model != null && !streaming,
                     contentPadding = PaddingValues(horizontal = 12.dp),
                     colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurface,
                         containerColor = colors.surfaceContainer,
                         disabledContentColor = colors.onSurfaceVariant)) {
                     Text(model?.name ?: "モデルを取得中…", fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false))
-                    if (!chat.isDemo) Icon(Icons.Default.ArrowDropDown, "モデルを選択")
+                    Icon(Icons.Default.ArrowDropDown, "モデルを選択")
                 }
-                DropdownMenu(expanded = picker, onDismissRequest = { picker = false },
-                    modifier = Modifier.heightIn(max = 360.dp)) {
-                    chat.models.forEach { item ->
-                        DropdownMenuItem(text = { Text(item.name) }, onClick = { chat.choose(item); picker = false },
-                            trailingIcon = { if (item == model) Icon(Icons.Default.Check, "選択中") })
-                    }
-                }
+                if (picker) ChatModels(chat) { picker = false }
             }
             if (model?.supportsEffort == true) Effort(chat, streaming)
         }

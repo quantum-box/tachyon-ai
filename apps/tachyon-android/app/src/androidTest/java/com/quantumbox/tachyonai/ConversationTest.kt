@@ -1,6 +1,7 @@
 package com.quantumbox.tachyonai
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
@@ -28,6 +29,44 @@ class ConversationTest {
         ui.onNode(hasSetTextAction() and hasText("お礼メール", substring = true)).assertIsDisplayed()
     }
 
+    @Test fun archiveHidesTheRowUntilRestoredWithoutDeletingItsMessages() {
+        enter()
+        ui.onNodeWithContentDescription("チャット履歴").performClick()
+        ui.onNodeWithContentDescription("アーカイブ").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("アーカイブ済み").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("京都", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("アーカイブ済み").performClick()
+        ui.onNodeWithText("京都", substring = true).assertIsDisplayed()
+        ui.onNodeWithContentDescription("履歴に戻す").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("京都", substring = true).fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithContentDescription("チャット履歴に戻る").performClick()
+        ui.onNodeWithText("京都", substring = true).performClick()
+        ui.onNodeWithText("哲学の道", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun projectDraftSurvivesGoingHomeAndSwitchingTabs() {
+        enter()
+        ui.onNode(hasText("Chat") and isSelectable()).assertIsSelected()
+        ui.onNodeWithContentDescription("モデルを選択").assertDoesNotExist()
+        ui.onNodeWithContentDescription("チャット履歴").performClick()
+        ui.onNodeWithContentDescription("プロジェクトを作成").performClick()
+        ui.onNodeWithText("プロジェクト名").performTextInput("Android")
+        ui.onNodeWithText("共通の指示").performTextInput("日本語で")
+        ui.onNodeWithText("作成").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        ui.waitUntil(5_000) { ui.onAllNodesWithContentDescription("プロジェクト設定").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("メッセージを入力").performTextInput("残したい質問")
+        ui.onNodeWithContentDescription("モデルを選択").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Chat ホームに戻る").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodes(hasText("Bot") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("残したい質問").assertDoesNotExist()
+        ui.onNodeWithText("Bot").performClick()
+        ui.onNode(hasText("Chat") and isSelectable()).performClick()
+        ui.onNodeWithContentDescription("チャット履歴").performClick()
+        ui.onNodeWithText("Android").performClick()
+        ui.onNodeWithText("日本語で").assertIsDisplayed()
+        ui.onNode(hasSetTextAction() and hasText("残したい質問")).assertIsDisplayed()
+    }
+
     @Test fun stopAndRestoreThenSend() {
         enter()
         ui.onNodeWithText("アイデアを出す").performClick()
@@ -37,6 +76,9 @@ class ConversationTest {
         ui.onNode(hasSetTextAction() and hasText("アイデア", substring = true)).assertIsDisplayed()
         ui.onNodeWithContentDescription("送信").performClick()
         ui.waitUntil(10_000) { ui.onAllNodesWithText("プランです。", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("Chat ホームに戻る").performClick()
+        ui.onNodeWithText("何をお手伝いしましょうか？").assertIsDisplayed()
+        ui.onNodeWithText("デモを終了").assertIsNotDisplayed()
         ui.onNodeWithContentDescription("チャット履歴").performClick()
         ui.onNodeWithText("デモを終了").performClick()
         ui.onNodeWithText("Tachyon でログイン").assertIsDisplayed()

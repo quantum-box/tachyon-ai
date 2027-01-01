@@ -15,7 +15,7 @@ data class Message(
 private fun MutableList<Message>.appendEvent(event: Event) {
     when (event) {
         is Event.User -> add(Message(SharedText.request(event.text), user = true))
-        is Event.Activity -> Unit
+        Event.Accepted, is Event.Activity -> Unit
         else -> {
             if (lastOrNull()?.user != false) add(Message(""))
             val previous = last()
@@ -49,12 +49,46 @@ class Chat(
     val isDemo: Boolean = false,
     private val expired: () -> Unit,
 ) {
+    internal var tab by mutableStateOf(MobileTab.Chat)
+    internal val workDrafts = WorkDrafts()
+
     val tenantApi = (api as? TachyonApi)?.tenant
     internal val bots by lazy { BotLibrary(tenantApi) }
     fun expire() { if (scope.isActive) expired() }
 
     internal val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
-    private val drafts = mutableMapOf<String?, String>()
+    private data class DraftKey(val sessionId: String?, val projectId: String?)
+    private val drafts = mutableMapOf<DraftKey, String>()
+    // A session can exist before its first execute is accepted. Preserve that
+    // session's exact selection, even when another chat starts in the same project.
+    private val pendingFiles = mutableMapOf<DraftKey, List<ProjectText>>()
+    internal val archive = ChatArchive()
+    internal val book = ProjectBook()
+    private var projectId by mutableStateOf<String?>(null)
+    private val excluded = mutableStateMapOf<String, Set<ProjectText>>()
+    internal val currentProject get() = book.projects.find { it.id == projectId }
+    internal val activeFiles get() = currentProject?.files.orEmpty().filterNot { excluded[projectId]?.contains(it) == true }
+
+    internal fun includeFile(file: ProjectText, include: Boolean) {
+        val id = projectId ?: return
+        val files = excluded[id].orEmpty()
+        excluded[id] = if (include) files - file else files + file
+    }
+
+    internal fun loadLocalData(context: android.content.Context) {
+        val tenant = tenantApi ?: return
+        runRequest({ book.unavailable(it); archive.unavailable() }) {
+            val key = accountPartition(tenant, tenant.bearer())
+            archive.load(KeystoreVault(context.applicationContext, "chat_archive_" + key))
+            book.load(KeystoreVault(context.applicationContext, "chat_projects_" + key))
+        }
+    }
+
+    internal fun setArchived(item: Session, archived: Boolean) = scope.launch {
+        if (turn is Turn.Streaming && session?.id == item.id) return@launch
+        if (archive.set(item.id, archived) && archived && session?.id == item.id) open(null)
+    }
+
     private var turnJob: Job? = null
     private var listJob: Job? = null
     var session by mutableStateOf<Session?>(null)
@@ -64,6 +98,14 @@ class Chat(
         private set
     var draft by mutableStateOf("")
     var sessions by mutableStateOf(emptyList<Session>())
+        private set
+    internal val visibleSessions get() = if (tenantApi != null && !archive.ready && archive.error == null) {
+        emptyList()
+    } else sessions.filterNot { it.id in archive.ids }
+    internal val archivedSessions get() = sessions.filter { it.id in archive.ids }
+    private var nextOffset by mutableStateOf<Int?>(null)
+    internal val hasOlderSessions get() = nextOffset != null
+    internal var loadingSessions by mutableStateOf(false)
         private set
     var listError by mutableStateOf<String?>(null)
         private set
@@ -76,6 +118,10 @@ class Chat(
     var effort by mutableStateOf<String?>(null)
 
     init {
+        if (isDemo) scope.launch {
+            archive.load(null)
+            book.load(null)
+        }
         refreshSessions()
         refreshModels()
     }
@@ -96,17 +142,31 @@ class Chat(
         }
     }
 
-    fun refreshSessions() {
+    fun refreshSessions() = loadSessions(0)
+
+    internal fun loadOlderSessions() {
+        if (!loadingSessions) nextOffset?.let(::loadSessions)
+    }
+
+    private fun loadSessions(offset: Int) {
         listJob?.cancel()
         listError = null
-        listJob = runRequest({ listError = it }) {
-            val result = api.sessions()
+        loadingSessions = true
+        listJob = runRequest({
+            loadingSessions = false
+            listError = it
+        }) {
+            val result = api.sessions(offset)
             currentCoroutineContext().ensureActive()
-            val pending = sessions.filter { local ->
-                (local.id == session?.id || local.id in drafts) && result.none { it.id == local.id }
+            // The cursor counts server rows only. Pending local drafts and page overlaps
+            // must not move it or crowd an older archived conversation out of the list.
+            val keep = if (offset > 0) sessions else sessions.filter { local ->
+                (local.id == session?.id || drafts.keys.any { it.sessionId == local.id }) && result.none { it.id == local.id }
             }
-            sessions = pending + result
+            sessions = (keep + result).distinctBy { it.id }
+            nextOffset = if (result.size == SESSION_PAGE_SIZE) offset + result.size else null
             result.find { it.id == session?.id }?.let { session = it }
+            loadingSessions = false
         }
     }
 
@@ -126,12 +186,13 @@ class Chat(
         if (!next.supportsEffort) effort = null
     }
 
-    fun open(next: Session?) {
+    fun open(next: Session?, project: String? = next?.projectId) {
         if (turn is Turn.Streaming) return
         turnJob?.cancel()
-        val key = session?.id
+        val key = DraftKey(session?.id, projectId)
         if (draft.isBlank()) drafts.remove(key) else drafts[key] = draft
-        draft = drafts.remove(next?.id).orEmpty()
+        draft = drafts.remove(DraftKey(next?.id, project)).orEmpty()
+        projectId = project
         session = next
         messages.clear()
         turn = Turn.Ready
@@ -140,6 +201,7 @@ class Chat(
         turnJob = runRequest({ turn = Turn.LoadError(it) }) {
             val history = api.history(next.id)
             currentCoroutineContext().ensureActive()
+            if (history.isNotEmpty()) pendingFiles.remove(DraftKey(next.id, project))
             messages.addAll(buildList { history.forEach { appendEvent(it) } })
             turn = Turn.Ready
         }
@@ -149,6 +211,15 @@ class Chat(
         val selected = model ?: return
         val task = draft.trim()
         if (task.isEmpty() || (turn !is Turn.Ready && turn !is Turn.Interrupted)) return
+        val source = projectId
+        val project = currentProject?.let { current ->
+            val existing = session
+            val files = if (existing == null) activeFiles else {
+                // Do not include a file added or replaced since the interrupted attempt.
+                pendingFiles[DraftKey(existing.id, source)].orEmpty().filter { it in current.files }
+            }
+            current.copy(files = files)
+        }
         val reasoning = effort.takeIf { selected.supportsEffort }
         draft = ""
         messages.add(Message(task, user = true))
@@ -157,15 +228,21 @@ class Chat(
             turn = Turn.Interrupted(it, task)
             if (session != null) refreshSessions()
         }) {
-            val id = session?.id ?: api.create().also {
+            val id = session?.id ?: api.create(source).also {
                 currentCoroutineContext().ensureActive()
-                val created = Session(it, task.take(36))
+                val created = Session(it, task.take(36), source)
+                if (project != null) {
+                    if (project.files.isNotEmpty()) pendingFiles[DraftKey(it, source)] = project.files
+                    excluded.remove(project.id)
+                }
                 session = created
                 sessions = listOf(created) + sessions.filterNot { old -> old.id == created.id }
             }
-            api.execute(id, task, selected.id, reasoning).collect { event ->
+            val key = DraftKey(id, source)
+            api.execute(id, task, selected.id, reasoning, project).collect { event ->
                 currentCoroutineContext().ensureActive()
                 when (event) {
+                    Event.Accepted -> pendingFiles.remove(key)
                     is Event.User -> Unit
                     is Event.Activity -> turn = Turn.Streaming(event.text)
                     else -> {

@@ -39,6 +39,15 @@ class MacToolGroupTest {
         assertEquals("", group(tool("1", "bash", "a", "denied"), tool("2", "bash", "b", "denied")).summary)
     }
 
+    @Test fun compactTitleTracksProgressWithoutShowingArguments() {
+        assertEquals("コマンドを実行中", group(tool("1", "bash", "private", "running")).compactTitle)
+        assertEquals("15件のコマンドを実行", group(*(1..15).map { tool(it.toString(), "bash") }.toTypedArray()).compactTitle)
+        val mixed = group(tool("1", "read"), tool("2", "bash", "x", "failed"), tool("3", "bash", "y", "running"))
+        assertEquals("3件の操作を実行中", mixed.compactTitle)
+        assertEquals("1件失敗", mixed.problems)
+        assertEquals("1件の操作", group(tool("1", "edit", "private", "denied")).compactTitle)
+    }
+
     @Test fun titleLeavesOutOnlyTheSessionsFolder() {
         fun title(text: String, name: String = "bash") = toolTitle(tool("1", name, text), "/Users/me/git/pi-rs")
         assertEquals("grep -n x", title("cd /Users/me/git/pi-rs && grep -n x"))

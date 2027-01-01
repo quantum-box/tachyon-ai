@@ -1,6 +1,7 @@
 package com.quantumbox.tachyonai
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.junit.Rule
 import org.junit.Test
@@ -11,43 +12,50 @@ class MacScreenTest {
     private fun openSession() {
         ui.waitUntil(5_000) { ui.onAllNodesWithText("オフラインデモを試す").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("オフラインデモを試す").performClick()
-        ui.onNodeWithContentDescription("チャット履歴").performClick()
-        ui.onNodeWithText("Mac").performClick()
+        ui.onNodeWithText("Workspace").performClick()
         ui.onNodeWithText("接続").assertDoesNotExist()
         ui.onNodeWithText("電池 78%", substring = true).assertIsDisplayed()
         ui.onNodeWithText("README に起動手順を追加").performClick()
     }
 
-    @Test fun backFromAutoConnectedSessionListShowsRegistrationWithoutReconnecting() {
+    @Test fun backFromSessionReturnsToWorkspaceAndManagementIsExplicit() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()
-        ui.onNodeWithText("セッション").assertIsDisplayed()
-        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("すべて").assertIsDisplayed()
+        ui.onNodeWithContentDescription("コンピュータを管理").performClick()
         ui.onNodeWithText("接続").assertIsDisplayed().performClick()
-        ui.onNodeWithText("セッション").assertIsDisplayed()
+        ui.onNodeWithText("すべて").assertIsDisplayed()
+    }
+
+    // The IME animates these buttons while their semantic actions are already available.
+    private fun chooseControl(label: String) {
+        val control = ui.onNodeWithText(label)
+        ui.waitUntil(5_000) { ui.onAllNodesWithText(label).fetchSemanticsNodes().size == 1 && control.isDisplayed() }
+        control.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
     }
 
     @Test fun focusedComposerShowsModelAndKeepsAutomaticExecutionBehindConfirmation() {
         openSession()
-        ui.onNodeWithText("MacBook Pro（デモ）").assertIsDisplayed()
-        ui.onNodeWithText("確認待ち").assertIsDisplayed()
+        ui.onNodeWithText("MacBook Pro（デモ）").assertDoesNotExist()
+        ui.onNodeWithText("確認待ち").assertDoesNotExist()
+        ui.onNodeWithText("操作を確認する", substring = true).assertIsDisplayed()
         ui.onNodeWithText("GPT-6").assertDoesNotExist()
         ui.onNodeWithText("AI確認").assertDoesNotExist()
         ui.onNodeWithText("Mac に依頼").performTextInput("残す下書き")
-        ui.onNodeWithText("GPT-6").performClick()
-        ui.onNodeWithText("Claude Sonnet 5").performClick()
+        chooseControl("GPT-6")
+        chooseControl("Claude Sonnet 5")
         ui.onNodeWithText("Claude Sonnet 5").assertIsDisplayed()
-        ui.onNodeWithText("AI確認").performClick()
-        ui.onNodeWithText("全自動").performClick()
-        ui.onNodeWithText("キャンセル").performClick()
-        ui.onNodeWithText("AI確認").performClick()
-        ui.onNodeWithText("全自動").performClick()
-        ui.onNodeWithText("全自動に変更").performClick()
+        chooseControl("AI確認")
+        chooseControl("全自動")
+        chooseControl("キャンセル")
+        chooseControl("AI確認")
+        chooseControl("全自動")
+        chooseControl("全自動に変更")
         ui.onNodeWithText("操作ごとの確認なし", substring = true).assertIsDisplayed()
-        ui.onNodeWithText("承認制に変更").performClick()
-        ui.onNodeWithText("承認制").performClick()
-        ui.onNodeWithText("AI確認").performClick()
-        ui.onNodeWithText("AI確認に変更").performClick()
+        chooseControl("承認制に変更")
+        chooseControl("承認制")
+        chooseControl("AI確認")
+        chooseControl("AI確認に変更")
         ui.onNodeWithText("AI確認").assertIsDisplayed()
         ui.onNodeWithText("変更案を作りました。差分をご確認ください。").performTouchInput { click() }
         ui.onNodeWithText("AI確認").assertDoesNotExist()
@@ -60,9 +68,12 @@ class MacScreenTest {
         ui.onNodeWithContentDescription("戻る").performClick()
         ui.onNodeWithText("テストの結果を確認").performClick()
         ui.onNodeWithText("1件失敗").assertIsDisplayed()
+        ui.onNodeWithText("cargo test --offline").assertDoesNotExist()
+        ui.onNodeWithText("1件のコマンドを実行").performClick()
         ui.onNodeWithText("cargo test --offline").assertIsDisplayed()
+        ui.onNodeWithText("1件のコマンドを実行").performClick()
         ui.onNodeWithText("rg -n", substring = true).assertDoesNotExist()
-        ui.onNodeWithText("確認1件 · コマンド2件 · 変更1件").performClick()
+        ui.onNodeWithText("4件の操作").performClick()
         ui.onNodeWithText("rg -n", substring = true).assertIsDisplayed().performClick()
         ui.onNodeWithText("approval.rs:42", substring = true).assertExists()
         ui.onNodeWithText("cd /Users/demo/git/pi-rs", substring = true).assertExists()
@@ -94,12 +105,13 @@ class MacScreenTest {
         ui.onNodeWithText("tachyon-ai").performClick()
         ui.onNodeWithText("pi-rs").performClick()
         ui.onNodeWithText("AI確認").assertIsDisplayed()
-        ui.onNodeWithText("GPT-6").performClick()
-        ui.onNodeWithText("Claude Sonnet 5").performClick()
+        chooseControl("GPT-6")
+        chooseControl("Claude Sonnet 5")
         ui.onNodeWithText("Mac に依頼").performTextInput("デモを確認")
         ui.onNodeWithContentDescription("Mac に送信").performClick()
         ui.onNodeWithContentDescription("作業を停止").performClick()
-        ui.onNodeWithText("待機中").assertIsDisplayed()
+        ui.onNodeWithText("待機中").assertDoesNotExist()
+        ui.onNodeWithContentDescription("作業を停止").assertDoesNotExist()
         ui.onNodeWithText("Mac に依頼").performClick()
         ui.onNodeWithText("AI確認").assertIsDisplayed()
         ui.onNodeWithText("Claude Sonnet 5").assertIsDisplayed()

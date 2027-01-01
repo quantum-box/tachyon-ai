@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 private class MacAccess(private val activity: FragmentActivity, private val demo: Boolean) {
@@ -87,7 +88,7 @@ private class MacAccess(private val activity: FragmentActivity, private val demo
         }
         pending = action
         problem = null
-        val title = "この端末から Mac を操作する"
+        val title = "Workspace で作業する"
         if (Build.VERSION.SDK_INT < 30) {
             val lock = activity.getSystemService(KeyguardManager::class.java)
             val intent = lock.createConfirmDeviceCredentialIntent(title, null) ?: return finish(false)
@@ -110,26 +111,27 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
     val activity = LocalActivity.current as FragmentActivity
     val scope = rememberCoroutineScope()
     val access = remember { MacAccess(activity, chat.isDemo) }
-    val mac = remember {
+    val work = remember {
         val registry = if (chat.isDemo) requireNotNull(demoMacs())
             else MacRegistry(activity.applicationContext, requireNotNull(chat.tenantApi))
-        MacController(registry, scope, chat::expire)
+        Workspace(registry, scope, chat.workDrafts, chat::expire)
     }
+    val directory = work.directory
     val credential = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         access.finish(it.resultCode == Activity.RESULT_OK)
     }
     SideEffect { access.launchCredential = { credential.launch(it) } }
     val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
         val text = result.contents
-        if (text != null) access.verify { mac.pair(text) }
-        else if (!access.open) access.verify { mac.refresh() }
+        if (text != null) access.verify { directory.pair(text, connectAfterPairing = false) }
+        else if (!access.open) access.verify { directory.refresh() }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && !access.awaitingCredential) {
                 access.lock()
-                mac.close()
+                work.close()
             }
         }
         lifecycle.addObserver(observer)
@@ -137,78 +139,88 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
         onDispose {
             lifecycle.removeObserver(observer)
             access.lock()
-            mac.close()
+            work.close()
             if (!chat.isDemo) activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
-    LaunchedEffect(Unit) { access.verify { mac.enter() } }
-    val exit = {
+    LaunchedEffect(Unit) { access.verify { directory.refresh() } }
+    val mac = work.selected?.takeIf { it.session != null || (it.online && it.creating) }
+    val exit: () -> Unit = {
         when {
-            mac.session != null && !mac.busy -> mac.leave()
-            mac.creating && mac.online -> if (!mac.busy) { mac.models = null; mac.creating = false }
-            mac.active != null -> { mac.close(); mac.refresh() }
+            !access.open -> back()
+            mac?.session != null -> if (!mac.busy) mac.leave()
+            mac?.creating == true -> if (!mac.busy) { mac.models = null; mac.creating = false }
+            work.newCloud -> work.newCloud = false
+            work.cloudKey != null -> work.cloudKey = null
+            work.management -> {
+                if (directory.digits != null) { directory.close(); directory.refresh() }
+                work.management = false
+            }
             else -> back()
         }
     }
     BackHandler { exit() }
-    val opened = mac.session
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()
-        .wrapContentWidth().widthIn(max = 760.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
-        if (opened == null && !(mac.creating && mac.online)) {
-            Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = exit) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
-                Column(Modifier.weight(1f)) {
-                    Text(visible(mac.active?.name ?: "Mac"), fontWeight = FontWeight.Bold, fontSize = 18.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    val detail = listOfNotNull(if (chat.isDemo) "オフラインデモ" else null, mac.power?.description)
-                    if (detail.isNotEmpty()) Text(detail.joinToString("  ·  "), style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (access.open && (mac.active == null || mac.online || mac.problem != null)) IconButton(onClick = {
-                    if (mac.online) mac.refreshSessions() else mac.active?.let(mac::connect) ?: mac.refresh()
-                }, enabled = !mac.busy) { Icon(Icons.Default.Refresh, "Mac を更新") }
-            }
-        }
-        if (mac.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        (access.problem ?: mac.problem)?.let {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
+        .safeDrawingPadding().imePadding().wrapContentWidth().widthIn(max = 760.dp)
+        .fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        (access.problem ?: mac?.problem)?.let {
             Text(it, Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.error)
         }
-        when {
-            !access.open -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        if (!access.open) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Emblem(R.drawable.ic_mac, size = 72.dp)
-                Text("Mac に接続", Modifier.padding(vertical = 20.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Button(onClick = { access.verify { mac.enter() } }) {
+                Emblem(R.drawable.ic_shield, size = 72.dp)
+                Text("Workspace", Modifier.padding(vertical = 20.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Button(onClick = { access.verify { directory.refresh() } }) {
                     Icon(Icons.Default.Lock, null, Modifier.size(18.dp))
                     Text("本人確認をする", Modifier.padding(start = 8.dp))
                 }
             }
-            mac.active == null && mac.busy && mac.hosts == null && mac.digits == null -> Unit
-            mac.active == null -> Registration(mac, access, chat.isDemo) {
-                scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                    .setPrompt("Mac の QR コードを読み取る").setOrientationLocked(false).setBeepEnabled(false))
+            MobileTabs(chat)
+            return@Column
+        }
+        // The cloud history and all live connections belong to this unlocked composition.
+        val cloud = remember { chat.tenantApi?.let(::WorkspaceCloud) }
+        val cloudScope = rememberCoroutineScope()
+        fun reloadCloud(more: Boolean = false) {
+            cloudScope.launch {
+                try { cloud?.refresh(more) } catch (_: AuthExpired) { chat.expire() }
             }
-            !mac.online -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Emblem(R.drawable.ic_mac, size = 64.dp)
-                Spacer(Modifier.height(18.dp))
-                if (mac.problem == null) {
-                    Text("Mac に接続中…", style = MaterialTheme.typography.titleMedium)
-                    LinearProgressIndicator(Modifier.width(168.dp).padding(top = 16.dp))
-                } else {
-                    Button(onClick = { mac.active?.let(mac::connect) }) { Text("再接続") }
+        }
+        LaunchedEffect(cloud) { reloadCloud() }
+        LaunchedEffect(directory.hosts, directory.enabled) { work.reconcile() }
+        val opened = mac?.session
+        if (mac?.busy == true || directory.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        when {
+            work.management -> {
+                MobileHeader("コンピュータ", leading = { ScreenBack(exit) }, trailing = {
+                    MobileIcon(!directory.busy, directory::refresh) { Icon(Icons.Default.Refresh, "コンピュータを更新") }
+                })
+                directory.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Registration(directory, access, chat.isDemo, { host ->
+                    work.filter = Place.Mac(host.id)
+                    work.management = false
+                    work.computers[host.id]?.connect(host)
+                }) {
+                    scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setPrompt("Mac の QR コードを読み取る").setOrientationLocked(false).setBeepEnabled(false))
                 }
-                TextButton(onClick = exit, modifier = Modifier.padding(top = 8.dp)) { Text("Mac 一覧に戻る") }
             }
-            opened == null && mac.creating -> NewMacChat(chat, mac, access, exit)
-            opened == null -> Sessions(mac)
-            else -> key(opened) { MacChat(chat, mac, opened, access, exit) }
+            mac != null && opened != null -> key(mac, opened) { MacChat(chat, mac, opened, access, exit) }
+            mac != null && mac.creating -> key(mac) { NewMacChat(chat, mac, access, exit) }
+            cloud != null && (work.cloudKey != null || work.newCloud) -> {
+                CloudScreen(chat, cloud, work, exit, verify = { action -> access.verify(fresh = true, action = action) })
+            }
+            else -> {
+                WorkspaceHome(chat, work, cloud, refresh = { work.refresh(); reloadCloud() }, more = { reloadCloud(true) })
+                MobileTabs(chat)
+            }
         }
     }
 }
 
 @Composable
-private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, scan: () -> Unit) {
+private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, connect: (MacHost) -> Unit, scan: () -> Unit) {
     var manual by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<MacHost?>(null) }
     val digits = mac.digits
@@ -236,7 +248,7 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, s
                         }
                     }
                     if (host.paired) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (mac.enabled) Button(onClick = { mac.connect(host) }, enabled = !mac.busy,
+                        if (mac.enabled) Button(onClick = { connect(host) }, enabled = !mac.busy,
                             modifier = Modifier.weight(1f).heightIn(min = 50.dp), shape = RoundedCornerShape(16.dp)) {
                             Text("接続")
                         }
@@ -283,7 +295,7 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, s
             },
             confirmButton = { TextButton(enabled = link.isNotBlank(), onClick = {
                 manual = false
-                access.verify { mac.pair(link) }
+                access.verify { mac.pair(link, connectAfterPairing = false) }
             }) { Text("登録する") } },
             dismissButton = { TextButton(onClick = { manual = false }) { Text("キャンセル") } })
     }
@@ -300,52 +312,7 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, s
 }
 
 @Composable
-private fun Sessions(mac: MacController) {
-    var search by remember { mutableStateOf("") }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("セッション", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-        TextButton(onClick = { mac.creating = true }, enabled = !mac.busy && mac.supportsAiReview) {
-            Text("新規作成")
-        }
-    }
-    if (!mac.supportsAiReview) {
-        Text("AI確認で新しいセッションを作成するには、Mac の pi-remote を更新してください。",
-            Modifier.padding(bottom = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall)
-    }
-    SearchField(search, "セッションを検索") { search = it }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val matches = mac.sessions.filter { it.optString("title").contains(search, true) }
-        if (matches.isEmpty()) item {
-            Text(when {
-                search.isNotBlank() -> "一致するセッションはありません"
-                mac.supportsAiReview -> "新規作成から作業を始められます。"
-                else -> "セッションはありません。"
-            },
-                Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        items(matches) { row ->
-            Surface(onClick = { mac.open(row.getString("id")) }, enabled = !mac.busy,
-                shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(visible(row.optString("title")), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        fontWeight = FontWeight.SemiBold)
-                    if (MacBotWork.from(row) != null) BotLabel()
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(visible(row.optString("folder_name")), Modifier.weight(1f).padding(end = 8.dp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        SessionState(row.optString("state"))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BotLabel() {
+internal fun BotLabel() {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Glyph(R.drawable.ic_bot, size = 16.dp, tint = MaterialTheme.colorScheme.primary)
         Text("Botの依頼", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium,
@@ -496,7 +463,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, mac: MacController, access: MacAc
     val colors = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
     val draft = mac.drafts[NEW_DRAFT].orEmpty()
-    var chosen by remember { mutableStateOf<String?>(null) }
+    val chosen = mac.draftFolder
     var model by remember { mutableStateOf<MacModel?>(null) }
     var mode by remember { mutableStateOf(MacMode.AiReview) }
     var choosing by remember { mutableStateOf(false) }
@@ -592,7 +559,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, mac: MacController, access: MacAc
                             Choice(row.optString("name").ifBlank { own }, own, own == path) {
                                 // Each folder has its own models and default.
                                 if (own != path) model = null
-                                chosen = own
+                                mac.draftFolder = own
                                 choosing = false
                             }
                         }

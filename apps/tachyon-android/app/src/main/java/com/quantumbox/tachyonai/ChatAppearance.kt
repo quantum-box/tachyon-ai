@@ -13,11 +13,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.*
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalFocusManager
@@ -40,37 +37,6 @@ internal fun Glyph(@DrawableRes id: Int, label: String? = null, size: Dp = 22.dp
 internal fun Emblem(@DrawableRes icon: Int, color: Color = palette.primary, size: Dp = 40.dp) {
     Box(Modifier.size(size).background(color.copy(alpha = .12f), RoundedCornerShape(32)),
         contentAlignment = Alignment.Center) { Glyph(icon, size = size * .56f, tint = color) }
-}
-
-// Keep the waves out of the text area and cache the paths across recompositions.
-@Composable
-internal fun ChatMark(spacious: Boolean) {
-    val dark = isSystemInDarkTheme()
-    Box(Modifier.fillMaxWidth().height(if (spacious) 192.dp else 148.dp).drawWithCache {
-        val w = size.width
-        val h = size.height
-        val glow = Brush.radialGradient(listOf(Color(0xFF6D9DFF).copy(if (dark) .24f else .19f),
-            Color.Transparent), Offset(w / 2, h / 2), h * .51f)
-        val ribbons = listOf(Color(0xFF5182FF), Color(0xFF03B9D1), Color(0xFF9473FE)).mapIndexed { band, color ->
-            val path = Path()
-            repeat(17) { i ->
-                val step = i / 16f
-                val direction = if (band == 1) -1 else 1
-                val rise = direction * (.18f + step * .17f) - band * .055f
-                path.moveTo(0f, h * (.5f - rise))
-                path.cubicTo(w * .19f, h * (.5f - rise + .3f * step),
-                    w * .27f, h * (.5f + rise * .8f), w * .50f, h * (.50f + (step - .5f) * .06f))
-                path.cubicTo(w * .7f, h * (.5f - rise), w * .82f, h * (.5f + rise - .24f * step),
-                    w, h * (.5f + rise))
-            }
-            path to color.copy(if (dark) .32f else .24f)
-        }
-        val stroke = Stroke(.72.dp.toPx())
-        onDrawBehind {
-            drawRect(glow)
-            ribbons.forEach { (path, color) -> drawPath(path, color, style = stroke) }
-        }
-    }, contentAlignment = Alignment.Center) { Brand(if (spacious) 94.dp else 76.dp) }
 }
 
 @Composable
@@ -141,13 +107,14 @@ internal fun MessageBar(
     val border = if (focused) palette.primary.copy(.7f) else palette.outlineVariant
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), color = palette.surface,
         shadowElevation = 1.dp, border = BorderStroke(1.dp, border)) {
-        Box(Modifier.padding(8.dp)) {
+        val showAction = expanded || enabled || value.isNotBlank() || stop
+        Box(Modifier.padding(if (expanded) 8.dp else 4.dp)) {
             Column(Modifier.fillMaxWidth()) {
                 BasicTextField(value, change,
-                    Modifier.fillMaxWidth().padding(end = if (expanded) 0.dp else 96.dp)
+                    Modifier.fillMaxWidth().padding(end = if (expanded) 0.dp else if (showAction) 96.dp else 48.dp)
                         .focusRequester(request).onFocusChanged { focused = it.isFocused }
                         .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 12.dp),
-                    maxLines = 5, textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    maxLines = if (focused) 5 else 1, textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = palette.onSurface, fontSize = 17.sp),
                     cursorBrush = SolidColor(palette.primary), decorationBox = { editor ->
                         Box {
@@ -162,7 +129,7 @@ internal fun MessageBar(
             }
             Row(Modifier.align(Alignment.BottomEnd), verticalAlignment = Alignment.CenterVertically) {
                 VoiceButton(chat, voiceEnabled, dictate)
-                FilledIconButton(onClick = action, enabled = enabled,
+                if (showAction) FilledIconButton(onClick = action, enabled = enabled,
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = if (stop) palette.error else palette.primary,
                         contentColor = if (stop) palette.onError else palette.onPrimary,

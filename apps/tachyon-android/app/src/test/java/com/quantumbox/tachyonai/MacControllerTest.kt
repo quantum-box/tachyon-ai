@@ -96,6 +96,44 @@ class MacControllerTest {
         }
     }
 
+    @Test fun switchingTabsRestoresDraftsOnlyForTheSamePairedComputer() = runTest {
+        val directory = Host().apply {
+            failConnect = true
+            devices = listOf(MacHost("one", "Mac", true), MacHost("two", "Mac", true))
+        }
+        val drafts = WorkDrafts()
+        val work = Workspace(directory, backgroundScope, drafts) { fail() }
+        fun openWorkspace() {
+            work.directory.refresh()
+            runCurrent()
+            work.reconcile()
+            runCurrent()
+        }
+        openWorkspace()
+        val a = work.computers.getValue("one")
+        val b = work.computers.getValue("two")
+        a.drafts["same-session"] = "A"
+        b.drafts["same-session"] = "B"
+        b.draftFolder = "/work"
+        work.selected = a
+        work.close()
+        assertNull(work.selected)
+        assertTrue(a.drafts.isEmpty())
+        assertTrue(b.drafts.isEmpty())
+        openWorkspace()
+        assertEquals("A", work.computers.getValue("one").drafts["same-session"])
+        assertEquals("B", work.computers.getValue("two").drafts["same-session"])
+        assertEquals("/work", work.computers.getValue("two").draftFolder)
+        work.filter = Place.Mac("one")
+        work.selected = work.computers.getValue("one")
+        directory.devices = directory.devices.drop(1)
+        openWorkspace()
+        assertNull(work.filter)
+        assertNull(work.selected)
+        work.close()
+        assertEquals(setOf("two"), drafts.computers.keys)
+    }
+
     @Test fun enteringOpensTheOnlyPairedHostOnceWithoutRunningAnything() = runTest {
         val host = Host().apply { devices = listOf(MacHost("other", "Other", false)) + devices }
         val mac = MacController(host, backgroundScope) { fail() }
