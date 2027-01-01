@@ -1,0 +1,292 @@
+import SwiftUI
+
+enum HomeTab: Hashable {
+    case bot, chat, workspace
+}
+
+enum HomeStyle {
+    static let paper = Color(uiColor: .systemBackground)
+    static let ink = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .white :
+        UIColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 1) })
+    static let fill = Color(uiColor: .systemGray6)
+    static let panel = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .secondarySystemBackground :
+        UIColor(red: 0.965, green: 0.965, blue: 0.975, alpha: 1) })
+    static let line = Color.primary.opacity(0.085)
+    static let muted = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .lightGray :
+        UIColor(red: 0.41, green: 0.42, blue: 0.46, alpha: 1) })
+}
+
+extension View {
+    func homeColumn(inset: CGFloat = 24) -> some View {
+        frame(maxWidth: ChatLayout.columnWidth)
+            .padding(.horizontal, inset)
+            .frame(maxWidth: .infinity)
+    }
+
+    /// Let the system sample the content behind the controls, including its
+    /// own response to Increase Contrast and Reduce Transparency.
+    func homeSurface(_ radius: CGFloat = 30) -> some View {
+        glassEffect(.regular, in: .rect(cornerRadius: radius))
+    }
+}
+
+/// Matches the Bot tab and the default Bot avatar at any display scale.
+struct BotGlyph: View {
+    var filled = false
+
+    // A system tab item needs a template image. Cache the two vector variants
+    // so tab changes don't rasterize a new icon.
+    static let outline = tabIcon(filled: false)
+    static let selected = tabIcon(filled: true)
+
+    private static func tabIcon(filled: Bool) -> UIImage {
+        let renderer = ImageRenderer(content: BotGlyph(filled: filled).frame(width: 30, height: 24))
+        renderer.scale = 3
+        return (renderer.uiImage ?? UIImage(systemName: "bubble.left") ?? UIImage()).withRenderingMode(.alwaysTemplate)
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let scale = min(size.width / 30, size.height / 24)
+            context.scaleBy(x: scale, y: scale)
+            let head = Path(roundedRect: CGRect(x: 5, y: 6, width: 20, height: 14), cornerRadius: 5)
+            let color = GraphicsContext.Shading.foreground
+            if filled { context.fill(head, with: color) }
+            context.stroke(head, with: color, lineWidth: 2)
+            var lines = Path()
+            for (x, y, length): (CGFloat, CGFloat, CGFloat) in [(15, 2, 4), (1, 11, 4), (29, 11, 4)] {
+                lines.move(to: CGPoint(x: x, y: y))
+                lines.addLine(to: CGPoint(x: x, y: y + length))
+            }
+            context.stroke(lines, with: color, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            context.fill(Path(ellipseIn: CGRect(x: 13, y: 0, width: 4, height: 4)), with: color)
+            if filled { context.blendMode = .destinationOut }
+            for x: CGFloat in [10, 17] {
+                context.fill(Path(ellipseIn: CGRect(x: x, y: 11.5, width: 3, height: 3)),
+                             with: color)
+            }
+        }
+    }
+}
+
+struct HomeIcon: View {
+    let symbol: String
+    var size: CGFloat = 19
+    var surrounded = true
+
+    var body: some View {
+        Group {
+            if symbol == "line.3.horizontal" {
+                VStack(alignment: .leading, spacing: 5) {
+                    Capsule().frame(width: 21, height: 2.3)
+                    Capsule().frame(width: 14, height: 2.3)
+                }
+            } else {
+                Image(systemName: symbol).font(.system(size: size, weight: .medium))
+            }
+        }
+        .frame(width: 44, height: 44)
+        .contentShape(Circle())
+        .glassEffect(surrounded ? .regular.interactive() : .identity, in: .circle)
+    }
+}
+
+struct HomeButton: View {
+    let title: String
+    let symbol: String
+    var surrounded = true
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { HomeIcon(symbol: symbol, surrounded: surrounded) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+    }
+}
+
+/// The title stays centered even with only one action.
+struct HomeHeader<Leading: View, Trailing: View>: View {
+    let title: String
+    var subtitle: String?
+    var openSubtitle: (() -> Void)?
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+
+    var body: some View {
+        GlassEffectContainer(spacing: 8) {
+            header
+        }
+        .homeColumn(inset: 20)
+        .padding(.bottom, 8)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Color.clear.frame(width: 44, height: 44).overlay { leading() }
+            VStack(spacing: 3) {
+                Text(title).font(.system(subtitle == nil ? .headline : .callout, weight: .bold))
+                    .lineLimit(1).truncationMode(.tail).accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+            .onTapGesture { openSubtitle?() }
+            .accessibilityAddTraits(openSubtitle == nil ? [] : .isButton)
+            Color.clear.frame(width: 44, height: 44).overlay { trailing() }
+        }
+    }
+}
+
+struct HomeSearch: View {
+    let placeholder: String
+    @Binding var query: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(placeholder, text: $query, prompt: Text(placeholder).foregroundColor(HomeStyle.muted))
+                .submitLabel(.search)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(width: 32, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("検索をクリア")
+            }
+        }
+        .padding(.leading, 15)
+        .padding(.trailing, 8)
+        .frame(minHeight: 44)
+        .glassEffect(.regular, in: .capsule)
+    }
+}
+
+struct HomeAction: View {
+    let title: String
+    var symbol: String?
+    var color: Color = HomeStyle.ink
+    var foreground: Color = HomeStyle.paper
+    var busy = false
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let showIcon = busy || (symbol != nil && !typeSize.isAccessibilitySize)
+        Button(action: action) {
+            Text(title)
+                .font(.callout.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, showIcon ? 44 : 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .overlay(alignment: .leading) {
+                    Group {
+                        if busy { ProgressView().tint(foreground) }
+                        else if let symbol, showIcon { Image(systemName: symbol).font(.title3) }
+                    }
+                    .padding(.leading, 17)
+                }
+                .foregroundStyle(foreground)
+                .contentShape(Capsule())
+                .glassEffect(color == HomeStyle.fill ? .regular.interactive() : .regular.tint(color).interactive(),
+                             in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .opacity(enabled || busy ? 1 : 0.58)
+    }
+}
+
+struct HomeRow: View {
+    let symbol: String
+    let title: String
+    var detail: String?
+    var chevron = true
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 13) {
+            Image(systemName: symbol).font(.title3)
+                .foregroundStyle(.primary.opacity(0.75))
+                .frame(width: 30)
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).font(.body)
+                    if let detail { Text(detail).font(.subheadline).foregroundStyle(HomeStyle.muted) }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
+            } else {
+                Text(title).font(.body).layoutPriority(1)
+                Spacer(minLength: 0)
+                if let detail {
+                    Text(detail).font(.subheadline).foregroundStyle(HomeStyle.muted)
+                        .lineLimit(2).multilineTextAlignment(.trailing)
+                }
+            }
+            if chevron {
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }
+        .foregroundStyle(HomeStyle.ink)
+        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+struct HomeAssistant: View {
+    var model: String?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ChatMark(size: 29)
+            Text("TACHYON AI").font(.subheadline.weight(.bold))
+            if let model { Text(model.mobileModelName).font(.footnote.weight(.medium)).foregroundStyle(HomeStyle.muted).lineLimit(1) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct HomeBubble: View {
+    let text: String
+
+    var body: some View {
+        Text(text).lineSpacing(5).textSelection(.enabled)
+            .padding(.horizontal, 17)
+            .padding(.vertical, 13)
+            .background(HomeStyle.fill, in: .rect(cornerRadius: 23))
+            .padding(.leading, 36)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+struct HomeChoice: View {
+    let title: String
+    var filled = true
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if typeSize.isAccessibilitySize && filled {
+                Image(systemName: "sparkles").font(.system(size: 21)).accessibilityLabel("モデル \(title)")
+            } else {
+                Text(title).lineLimit(1).minimumScaleFactor(0.82).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            }
+        }
+        .font(.subheadline.weight(.medium))
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .foregroundStyle(HomeStyle.ink)
+        .padding(.horizontal, filled ? 11 : 5)
+        .frame(minHeight: 38)
+        .background(filled ? HomeStyle.fill : .clear, in: Capsule())
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}

@@ -3,6 +3,10 @@ import SwiftUI
 struct BotChatView: View {
     @Bindable var chat: BotChat
     let library: BotLibrary
+    #if os(iOS)
+    var dictation: Dictation?
+    @Environment(BotIcons.self) private var icons
+    #endif
     @Environment(\.appearsActive) private var active
     @FocusState private var focused: Bool
     @State private var showingSchedule = false
@@ -17,14 +21,33 @@ struct BotChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if os(iOS)
+            HomeHeader(title: chat.bot.name, subtitle: chat.bot.visibility == "tenant" ? "共有Bot" : "マイBot",
+                       openSubtitle: { library.sheet = .edit(chat.bot) }) {
+                HomeButton(title: "Bot一覧に戻る", symbol: "chevron.left") { library.close() }
+            } trailing: {
+                HomeButton(title: "Botの設定", symbol: "slider.horizontal.3") { library.sheet = .edit(chat.bot) }
+            }
+            BotDevelopmentView(developments: chat.developments)
+            transcript.safeAreaBar(edge: .bottom, spacing: 0) {
+                MobileBotComposer(chat: chat, dictation: dictation, focused: $focused,
+                                  schedule: { showingSchedule = true }, memories: { showingMemories = true },
+                                  friends: { showingFriends = true }, mac: { showingMac = true })
+            }
+            #else
             header
             BotDevelopmentView(developments: chat.developments)
-            transcript
-                .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            transcript.safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            #endif
         }
         .navigationTitle(chat.bot.name)
+        #if os(iOS)
+        .fullScreenCover(isPresented: $showingSchedule) { MobileBotSchedule(chat: chat) { showingSchedule = false } }
+        .fullScreenCover(isPresented: $showingMemories) { MobileBotMemories(chat: chat) { showingMemories = false } }
+        #else
         .sheet(isPresented: $showingSchedule) { BotActivityView(chat: chat) }
         .sheet(isPresented: $showingMemories) { BotMemoriesView(chat: chat) }
+        #endif
         .sheet(isPresented: $showingFriends) {
             if chat.bot.canHaveFriends { BotFriendsView(inbox: chat.friends, name: chat.bot.name) }
         }
@@ -171,7 +194,14 @@ struct BotChatView: View {
                             ProgressView("会話を読み込み中…").frame(maxWidth: .infinity).padding(.top, 50)
                         }
                     } else if chat.log.lines.isEmpty && chat.failedSends.isEmpty {
+                        #if os(iOS)
+                        MobileBotWelcome(bot: chat.bot, created: icons.created == chat.bot.id) { text in
+                            chat.draft = text
+                            focused = true
+                        }
+                        #else
                         welcome
+                        #endif
                     }
                     if chat.before != nil {
                         Button(chat.loadingEarlier ? "読み込み中…" : "以前の会話を読む") {
@@ -206,10 +236,26 @@ struct BotChatView: View {
                         }
                         .foregroundStyle(.secondary)
                     }
+                    #if os(iOS)
+                    if let triggers = chat.triggers, !triggers.paused,
+                       triggers.schedule != nil || !triggers.followUps.isEmpty {
+                        Button { showingSchedule = true } label: {
+                            let next = triggers.nextTask
+                            HomeRow(symbol: "bell", title: next?.title ?? "予定と自動実行",
+                                    detail: next.map { BotClock.display($0.time) })
+                                .padding(.horizontal, 12).padding(.vertical, 4)
+                                .background(HomeStyle.panel, in: .rect(cornerRadius: 18))
+                        }.buttonStyle(.plain)
+                    }
+                    #endif
                     Color.clear.frame(height: 2).id("bot-bottom")
                 }
                 .frame(maxWidth: 780)
+                #if os(iOS)
+                .padding(.horizontal, 24).padding(.vertical, 16)
+                #else
                 .padding(16)
+                #endif
                 .frame(maxWidth: .infinity)
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -252,7 +298,24 @@ struct BotChatView: View {
             } else if !line.message.text.isEmpty || line.message.failure != nil || !line.message.options.isEmpty {
                 let grouped = line.continuesReply(after: previous)
                 VStack(alignment: .leading, spacing: 5) {
+                    #if os(iOS)
+                    if !grouped {
+                        Button { library.sheet = .edit(chat.bot) } label: {
+                            HStack(spacing: 12) {
+                                BotAvatar(icon: icons.value(chat.bot), size: 32)
+                                Text(chat.bot.name).font(.subheadline.bold())
+                                if line.notice != nil { Image(systemName: "bell.fill").foregroundStyle(.blue) }
+                            }.frame(minHeight: 44)
+                        }.buttonStyle(.plain).accessibilityHint("Botの設定を開く")
+                    }
+                    VStack(alignment: .leading, spacing: 8) { row.assistantContent }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contextMenu {
+                            Button("コピー", systemImage: "doc.on.doc") { CopyTextButton.copy(line.message.text) }
+                        }
+                    #else
                     BotReplyBubble(row: row, notice: line.notice != nil, grouped: grouped)
+                    #endif
                     if let notice = line.notice, notice.rateable {
                         HStack(spacing: 12) {
                             rating(notice, value: "good", icon: "hand.thumbsup", label: "役に立った")

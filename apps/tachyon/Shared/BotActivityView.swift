@@ -227,7 +227,7 @@ struct BotActivityView: View {
     }
 }
 
-private struct BotScheduleEditor: View {
+struct BotScheduleEditor: View {
     let chat: BotChat
     let triggers: BotTriggers
     @State private var draft: BotScheduleDraft

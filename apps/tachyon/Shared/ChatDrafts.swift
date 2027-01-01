@@ -10,6 +10,11 @@ struct ChatDrafts {
         var isEmpty: Bool {
             files.isEmpty && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+
+        /// Opening a project and going straight back shouldn't make a new draft.
+        var hasInput: Bool {
+            !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || files.contains { $0.projectFileID == nil }
+        }
     }
 
     struct Unsent: Identifiable {
@@ -42,7 +47,7 @@ struct ChatDrafts {
 
     /// Returning from a Bot must not make a second copy of the active draft.
     func visibleUnsent(includeCurrent: Bool, projectID: String?) -> [Unsent] {
-        guard includeCurrent, !current.isEmpty else { return unsent }
+        guard includeCurrent, current.hasInput else { return unsent }
         return [Unsent(draft: current, projectID: projectID)] + unsent
     }
 
@@ -52,7 +57,7 @@ struct ChatDrafts {
         from old: String?, projectID: String? = nil, to next: String?, resuming draftID: UUID? = nil
     ) {
         if let old, old == next { return }
-        if !current.isEmpty {
+        if current.hasInput {
             if let old {
                 saved[old] = current
             } else {
@@ -79,5 +84,20 @@ struct ChatDrafts {
 
     mutating func remove(_ id: String) {
         saved.removeValue(forKey: id)
+    }
+
+    mutating func removeProjectFiles(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        func cleaned(_ draft: Draft) -> Draft {
+            var copy = draft
+            copy.files.removeAll { $0.projectFileID.map(ids.contains) == true }
+            return copy
+        }
+        current = cleaned(current)
+        saved = saved.mapValues(cleaned).filter { !$0.value.isEmpty }
+        unsent = unsent.compactMap { item in
+            let draft = cleaned(item.draft)
+            return draft.isEmpty ? nil : Unsent(draft: draft, projectID: item.projectID)
+        }
     }
 }

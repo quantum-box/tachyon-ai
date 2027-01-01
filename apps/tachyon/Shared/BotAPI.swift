@@ -9,6 +9,7 @@ struct BotInfo: Decodable, Identifiable, Equatable {
     let model: String?
     let visibility: String
     let canEdit: Bool
+    var updatedAt: String?
 }
 
 struct BotDraft {
@@ -170,6 +171,7 @@ struct BotFollowUp: Identifiable, Decodable, Equatable {
 struct BotMemory: Identifiable, Decodable, Equatable {
     let id: String
     let text: String
+    var createdAt: String?
 }
 
 enum BotChange {

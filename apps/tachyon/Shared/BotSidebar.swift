@@ -97,6 +97,14 @@ private struct BotLibraryModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            #if os(iOS)
+            .fullScreenCover(item: $library.sheet) { sheet in
+                switch sheet {
+                case .create: MobileBotEditor(library: library, models: models, bot: nil)
+                case .edit(let bot): MobileBotEditor(library: library, models: models, bot: bot)
+                }
+            }
+            #else
             .sheet(item: $library.sheet) { sheet in
                 switch sheet {
                 case .create:
@@ -105,6 +113,7 @@ private struct BotLibraryModifier: ViewModifier {
                     BotEditor(library: library, models: models, bot: bot)
                 }
             }
+            #endif
             .task(id: RefreshKey(scope: ObjectIdentifier(library), active: active)) {
                 guard active || !library.loaded else { return }
                 repeat {

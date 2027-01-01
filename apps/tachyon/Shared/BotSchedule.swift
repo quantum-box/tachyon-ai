@@ -17,15 +17,24 @@ enum BotClock {
 }
 
 extension BotTriggers {
+    /// Pick the description and date together. Recurring tasks and one-off
+    /// reminders can arrive in different orders and time zones.
+    var nextTask: (title: String, time: String)? {
+        var candidates = followUps.map { (title: $0.reason, time: $0.dueAt) }
+        if let schedule, let next = schedule.nextAt {
+            candidates.append((schedule.task, next))
+        }
+        return candidates.compactMap { task in
+            BotClock.date(task.time).map { (date: $0, task: task) }
+        }.min { $0.date < $1.date }?.task
+    }
+
     var summary: String {
         if paused {
             if let pausedUntil { return "\(BotClock.display(pausedUntil)) まで停止中" }
             return "自動実行を一時停止中"
         }
-        let times = [schedule?.nextAt, followUps.first?.dueAt].compactMap { $0 }.compactMap(BotClock.date)
-        if let next = times.min() {
-            return "次の予定 \(BotClock.display(ISO8601DateFormatter().string(from: next)))"
-        }
+        if let nextTask { return "次の予定 \(BotClock.display(nextTask.time))" }
         if mailEnabled { return "Gmail の新着を確認" }
         return "予定と自動実行"
     }

@@ -69,6 +69,7 @@ private struct RootView: View {
     var body: some View {
         if account.isLoggedIn {
             ChatScreen(app: app, model: app.chat, dictation: app.dictation, remote: app.remote)
+                .id(account.auth.contextID)
         } else {
             LoginView(account: account) { showingUpdates = true }
                 .sheet(isPresented: $showingUpdates) {

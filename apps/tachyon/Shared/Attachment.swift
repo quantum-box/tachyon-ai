@@ -9,6 +9,9 @@ struct Attachment: Identifiable, Equatable {
     /// A MIME type the agent API accepts.
     let contentType: String
     let data: Data
+    /// A local project file can be withdrawn from pending drafts. An attachment
+    /// the user chose separately (even one with the same name) has no such ID.
+    var projectFileID: UUID?
 
     var isImage: Bool { contentType.hasPrefix("image/") }
 }

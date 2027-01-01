@@ -112,6 +112,8 @@ final class PiRemoteLibrary {
         /// A conversation that starts with its first message.
         case new
         case session(String)
+        case computers
+        case cloud(String)
     }
 
     private(set) var macs: [PiRemoteMac] = []
@@ -119,7 +121,13 @@ final class PiRemoteLibrary {
     /// What the server lists. Nil until it answered.
     private(set) var hosts: [PiRemoteHost]?
     private(set) var error: String?
+    /// Lists are live only while Workspace is visible and unlocked. Only the
+    /// selected Mac subscribes to a session transcript.
+    private(set) var connections: [String: PiRemoteConnection] = [:]
     private(set) var connection: PiRemoteConnection?
+    @ObservationIgnored private var drafts: [String: [String: String]] = [:]
+    @ObservationIgnored private var inBackground = false
+    var signedIn: Bool { api != nil }
     private(set) var pairing: PiRemotePairing?
 
     /// Whether the server and this device can notify at all.
@@ -171,7 +179,8 @@ final class PiRemoteLibrary {
     /// Drops everything of the account before, including open connections.
     func switchAccount() {
         revision += 1
-        closeMac()
+        closeAll()
+        drafts = [:]
         cancelPairing()
         verifier.clear()
         presented = false
@@ -206,6 +215,8 @@ final class PiRemoteLibrary {
             enabled = list.enabled
             hosts = list.hosts
             serverNotifies = list.notices == true
+            follow()
+            for mac in macs where !registered(mac) { drafts[mac.id] = nil }
             error = nil
             await subscribe()
         } catch {
@@ -237,6 +248,8 @@ final class PiRemoteLibrary {
                 throw error
             }
             macs = try store.load()
+            disconnect(mac.id)
+            drafts[mac.id] = nil
             subscribed.remove(mac.id)
             // A Mac holds only a few phones, so the key this one replaced must not stay.
             if let old { try? await Self.unregister(old, api) }
@@ -254,7 +267,8 @@ final class PiRemoteLibrary {
         let current = revision
         try await Self.unregister(mac, api)
         guard current == revision else { return }
-        if connection?.mac.id == mac.id { closeMac() }
+        disconnect(mac.id)
+        drafts[mac.id] = nil
         subscribed.remove(mac.id)
         try store.remove(mac.id)
         macs = try store.load()
@@ -369,7 +383,7 @@ final class PiRemoteLibrary {
 
     /// Asks for the owner once. Tools on a Mac may run without another question.
     func unlock() async {
-        guard presented, !unlocked else { return }
+        guard presented, signedIn, !unlocked, !inBackground else { return }
         let current = revision
         lockProblem = nil
         do {
@@ -378,41 +392,64 @@ final class PiRemoteLibrary {
             if current == revision { lockProblem = PiRemoteVerifier.needsPasscode }
             return
         } catch { return }
-        guard current == revision, presented else { return }
+        guard current == revision, presented, !inBackground else { return }
         unlocked = true
         follow()
-        connection?.start()
     }
 
-    /// Follows the screens: a Mac is connected only while one of its screens is open.
+    /// Keep a single transport per Mac. The overview shows session summaries
+    /// from every registered computer without opening any of the conversations.
     func follow() {
-        // The person went elsewhere before the session was found.
         if let wanted, !presented || path != [.mac(wanted.host)] { self.wanted = nil }
-        if !presented { unlocked = false }
-        guard presented, case .mac(let id)? = path.first, let mac = macs.first(where: { $0.id == id }), let api else {
-            return closeMac()
+        guard presented else {
+            unlocked = false
+            closeAll()
+            return
         }
-        guard unlocked else { return }
-        if connection?.mac != mac {
-            closeMac()
-            connection = PiRemoteConnection(mac: mac, api: api, timing: timing, connect: connect)
-            connection?.start()
+        guard unlocked, !inBackground, let api else { return }
+        let visible = macs.filter { (hosts == nil || enabled) && registered($0) }
+        for (id, current) in connections where !visible.contains(current.mac) {
+            disconnect(id)
+            drafts[id] = nil
+        }
+        for mac in visible {
+            if connections[mac.id] == nil {
+                let next = PiRemoteConnection(mac: mac, api: api, timing: timing, connect: connect)
+                next.drafts = drafts.removeValue(forKey: mac.id) ?? [:]
+                connections[mac.id] = next
+            }
+            connections[mac.id]?.start()
+        }
+        let selected: PiRemoteConnection?
+        if case .mac(let id)? = path.first { selected = connections[id] } else { selected = nil }
+        if connection !== selected {
+            connection?.leave()
+            connection = selected
         }
         if case .session(let session)? = path.last { connection?.open(session) } else { connection?.leave() }
+        openWanted()
     }
 
-    private func closeMac() {
-        connection?.end()
-        connection = nil
+    private func disconnect(_ id: String) {
+        guard let current = connections.removeValue(forKey: id) else { return }
+        if connection === current { connection = nil }
+        if !current.drafts.isEmpty { drafts[id] = current.drafts }
+        current.end()
+    }
+
+    private func closeAll() {
+        for id in Array(connections.keys) { disconnect(id) }
     }
 
     func enteredBackground() {
+        inBackground = true
         verifier.enteredBackground()
-        connection?.pause()
+        for current in connections.values { current.pause() }
     }
 
     func enteredForeground() {
+        inBackground = false
         if verifier.enteredForeground() { unlocked = false }
-        if unlocked { connection?.start() }
+        if unlocked { follow() }
     }
 }

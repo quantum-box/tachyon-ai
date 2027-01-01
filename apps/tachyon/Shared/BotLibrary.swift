@@ -88,6 +88,33 @@ final class BotLibrary {
         previews.removeAll()
     }
 
+    /// The phone's list can show only the same brief, private preview that
+    /// the chat itself is allowed to show before a fresh history response.
+    func previewLines(for bot: BotInfo) -> [BotLine] {
+        guard bot.isPrivateOwner, api.canPreviewHistory(),
+              items.contains(where: { $0.id == bot.id && $0.isPrivateOwner }),
+              let preview = previews.first(where: { $0.id == bot.id && $0.expires > now() }) else { return [] }
+        return preview.log.lines
+    }
+
+    func hasDraft(_ id: String) -> Bool { drafts[id] != nil || failedSends[id]?.isEmpty == false }
+
+    /// Explicit searches use one recent page per private Bot. Reading the
+    /// page here never opens the chat, acknowledges notices or saves the log.
+    func searchRecentMessages(_ id: String, term: String) async throws -> [String] {
+        func allowed() -> Bool {
+            api.canPreviewHistory() && error == nil && chat == nil &&
+                items.contains { $0.id == id && $0.isPrivateOwner }
+        }
+        guard !term.isEmpty, allowed() else { return [] }
+        let page = try await api.history(id)
+        try Task.checkCancellation()
+        guard allowed(), !page.answering else { return [] }
+        return BotLog(page.messages).lines.reversed().lazy
+            .filter { $0.message.text.localizedStandardContains(term) }
+            .prefix(3).map { ChatSearch.snippet($0.message.text, matching: term) }
+    }
+
     func open(_ id: String) {
         guard id != chat?.bot.id, let bot = items.first(where: { $0.id == id }) else { return }
         close()
