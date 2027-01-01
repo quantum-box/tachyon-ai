@@ -34,7 +34,11 @@ final class PiRemoteDemo {
         guard scene != "empty", scene != "pair", let link = try? PiRemoteLink(mac.link) else { return }
         mac.agrees = true
         library.pair(link, label: "iPhone")
-        while library.macs.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        while library.macs.isEmpty {
+            guard !Task.isCancelled, let pairing = library.pairing else { return }
+            if case .failed = pairing.step { return }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         library.cancelPairing()
         mac.agrees = false
         switch scene {

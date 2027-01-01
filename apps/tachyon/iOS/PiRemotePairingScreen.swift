@@ -11,71 +11,136 @@ struct PiRemotePairingScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
+    @State private var enterLink = false
+    @State private var copied = false
+
     var body: some View {
-        NavigationStack {
-            Group {
-                if let pairing = library.pairing { progress(pairing.step) } else { reading }
-            }
-            .navigationTitle("Mac を追加")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+        VStack(spacing: 0) {
+            HomeHeader(title: "Mac を追加") {
+                HomeButton(title: "閉じる", symbol: "xmark") { dismiss() }
+            } trailing: {
                 if case .done = library.pairing?.step {
-                    ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } }
-                } else {
-                    ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+                    HomeButton(title: "完了", symbol: "checkmark") { dismiss() }
                 }
             }
+            if let pairing = library.pairing { progress(pairing.step) } else { reading }
         }
         .piRemotePrivate()
         .interactiveDismissDisabled(library.pairing != nil)
     }
 
     private var reading: some View {
-        Form {
-            Section {
-                switch camera {
-                case .allowed:
-                    PiRemoteScanner(read: use)
-                        .frame(height: 280)
-                        .listRowInsets(EdgeInsets())
-                        .accessibilityLabel("QR コードを読み取るカメラ")
-                case .denied:
-                    Text("カメラを使えません。設定で許可するか、下の欄にリンクを貼り付けてください。")
-                    Button("設定を開く") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+        ScrollView {
+            VStack(spacing: 20) {
+                Text("MacのQRコードを読み取る").font(.title2.bold()).padding(.top, 42)
+                Text("自分のMacに表示したコードを使ってください。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                scanArea.padding(.top, 12)
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Macでの準備").font(.headline)
+                    Text("ターミナルを開いて、次のコマンドを実行するとペアリング用のQRコードが表示されます。")
+                        .font(.subheadline).foregroundStyle(.secondary).lineSpacing(5)
+                    Button {
+                        UIPasteboard.general.string = "pi-remote pair"
+                        copied = true
+                    } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "terminal")
+                            Text("pi-remote pair").font(.subheadline.monospaced())
+                            Spacer()
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc").foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 16).frame(minHeight: 58)
+                        .background(HomeStyle.panel, in: .rect(cornerRadius: 16))
                     }
-                case .missing: Text("このデバイスではカメラを使えません。下の欄にリンクを貼り付けてください。")
-                case .unknown: ProgressView().frame(maxWidth: .infinity)
-                }
-            } footer: {
-                Text("Mac のターミナルで pi-remote pair を実行すると、QR コードが表示されます。自分の Mac に表示したものだけを読み取ってください。")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(copied ? "コピーしました" : "pi-remote pair をコピー")
+                }.padding(.top, 22)
+                if !enterLink, let problem { Text(problem).foregroundStyle(.red).font(.footnote) }
             }
-            if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-            Section("読み取れないとき") {
-                HStack {
-                    Text("コピーしたリンクで登録")
-                    Spacer(minLength: 8)
-                    PasteButton(payloadType: String.self) { texts in
-                        Task { @MainActor in use(texts.first ?? "") }
+            .homeColumn().padding(.bottom, 12)
+        }
+        .safeAreaInset(edge: .bottom) {
+            HomeAction(title: "コピーしたリンクで登録", symbol: "link", color: HomeStyle.fill,
+                       foreground: HomeStyle.ink) { enterLink = true }
+                .homeColumn().padding(.vertical, 12)
+                .background(HomeStyle.paper)
+        }
+        .sheet(isPresented: $enterLink, onDismiss: { pasted = "" }) {
+            NavigationStack {
+                Form {
+                    Section {
+                        PasteButton(payloadType: String.self) { texts in
+                            Task { @MainActor in use(texts.first ?? "") }
+                        }
+                        TextField("tachyon-ai:// で始まるリンク", text: $pasted)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                            .onSubmit { use(pasted) }
+                        Button("このリンクで登録") { use(pasted) }
+                            .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    } footer: {
+                        Text("自分の Mac のターミナルに表示されたリンクだけを使ってください。")
                     }
-                    .labelStyle(.titleAndIcon)
+                    if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
                 }
-                TextField("tachyon-ai:// で始まるリンク", text: $pasted)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(.URL)
-                    .onSubmit { use(pasted) }
-                Button("このリンクで登録") { use(pasted) }
-                    .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .navigationTitle("リンクで登録").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { enterLink = false } } }
             }
+            .presentationDetents([.medium, .large])
+            .piRemotePrivate()
         }
         .task { camera = await PiRemoteScanner.access() }
     }
 
+    private var scanArea: some View {
+        Color(red: 0.13, green: 0.14, blue: 0.16)
+            .aspectRatio(1.1, contentMode: .fit)
+            .overlay {
+                switch camera {
+                case .allowed:
+                    if !enterLink {
+                        PiRemoteScanner(read: use).accessibilityLabel("QR コードを読み取るカメラ")
+                    }
+                case .unknown: ProgressView().tint(.white)
+                case .missing, .denied:
+                    VStack(spacing: 16) {
+                        Image(systemName: "laptopcomputer").font(.system(size: 48))
+                        if camera == .denied {
+                            Button("カメラの設定を開く") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                            }.foregroundStyle(.white)
+                        } else {
+                            Text("カメラが使えない場合は\nリンクで登録できます。")
+                                .font(.footnote).multilineTextAlignment(.center)
+                        }
+                    }.foregroundStyle(.white.opacity(0.8))
+                }
+            }
+            .overlay {
+                GeometryReader { frame in
+                    Path { path in
+                        let w = frame.size.width, h = frame.size.height
+                        for (x, dx): (CGFloat, CGFloat) in [(0, 1), (w, -1)] {
+                            for (y, dy): (CGFloat, CGFloat) in [(0, 1), (h, -1)] {
+                                path.move(to: CGPoint(x: x + dx * 32, y: y))
+                                path.addLine(to: CGPoint(x: x + dx * 12, y: y))
+                                path.addQuadCurve(to: CGPoint(x: x, y: y + dy * 12), control: CGPoint(x: x, y: y))
+                                path.addLine(to: CGPoint(x: x, y: y + dy * 32))
+                            }
+                        }
+                    }.stroke(.white, style: .init(lineWidth: 3, lineCap: .round))
+                }.padding(.horizontal, 54).padding(.vertical, 48).allowsHitTesting(false)
+            }
+            .clipShape(.rect(cornerRadius: 28))
+            .frame(maxWidth: 346)
+    }
+
     private func use(_ text: String) {
+        guard library.unlocked, library.presented, library.pairing == nil else { return }
         do {
             let link = try PiRemoteLink(text)
             problem = nil
+            enterLink = false
             pasted = ""
             library.pair(link, label: UIDevice.current.name)
         } catch PiRemoteLink.Failure.version {

@@ -562,6 +562,30 @@ final class TachyonAPI {
         }
     }
 
+    /// As with Mac control, bind privileged work to a signed-in user and
+    /// tenant. A refresh must never send a pending prompt to a different one.
+    func workspaceCloudAPI() -> WorkspaceCloudAPI? {
+        let context = auth.contextID
+        let settings = Settings.load()
+        guard settings.apiKey == nil,
+              let scope = BotMacScope(endpoint: settings.apiURL, tenant: auth.tenantID,
+                                      accessToken: auth.credentials?.accessToken) else { return nil }
+        return WorkspaceCloudAPI { [self] method, path, query, body in
+            guard auth.contextID == context else { throw CancellationError() }
+            let config = try await auth.config()
+            try Task.checkCancellation()
+            guard auth.contextID == context,
+                  BotMacScope(endpoint: config.apiURL, tenant: config.operatorID,
+                              accessToken: config.bearerToken) == scope else { throw CancellationError() }
+            var request = try makeRequest(config, method, path, query: query, body: body)
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            let (data, response) = try await session.data(for: request, delegate: BotMacRedirectGuard())
+            guard auth.contextID == context else { throw CancellationError() }
+            try Self.check(response, data)
+            return data
+        }
+    }
+
     // MARK: - HTTP
 
     private func makeRequest(

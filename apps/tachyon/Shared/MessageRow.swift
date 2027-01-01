@@ -12,6 +12,7 @@ struct MessageRow: View {
     var onOpenReply: (() -> Void)?
     var onOpenArtifact: ((ArtifactReference) -> Void)?
     var groupLists = false
+    var onRepeat: (() -> Void)?
 
     var body: some View {
         switch message.role {
@@ -36,11 +37,18 @@ struct MessageRow: View {
                 if !message.text.isEmpty {
                     Text(message.text)
                         .textSelection(.enabled)
+                        #if os(iOS)
+                        .lineSpacing(5)
+                        .padding(.horizontal, 17)
+                        .padding(.vertical, 13)
+                        .background(HomeStyle.fill, in: .rect(cornerRadius: 23))
+                        #else
                         .lineSpacing(3)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 15)
                         .padding(.vertical, 11)
                         .background(ChatLayout.blue, in: .rect(cornerRadius: 18))
+                        #endif
                         .contextMenu {
                             Button {
                                 CopyTextButton.copy(message.text)
@@ -145,6 +153,9 @@ struct MessageRow: View {
 
     private var reply: some View {
         VStack(alignment: .leading, spacing: 10) {
+            #if os(iOS)
+            HomeAssistant(model: message.modelName).padding(.bottom, 8)
+            #else
             HStack(spacing: 7) {
                 ChatMark(size: 22)
                 Text("Tachyon AI")
@@ -152,11 +163,23 @@ struct MessageRow: View {
                     .accessibilityAddTraits(.isHeader)
             }
 
+            #endif
             assistantContent
 
             if !isStreaming && !message.text.isEmpty {
                 HStack(spacing: 18) {
                     CopyTextButton(text: message.text)
+                        #if os(iOS)
+                        .labelStyle(.iconOnly).frame(width: 30)
+                        #endif
+                    #if os(iOS)
+                    ShareLink(item: message.text) { Image(systemName: "square.and.arrow.up").frame(width: 32, height: 44) }
+                        .accessibilityLabel("回答を共有")
+                    if let onRepeat {
+                        Button(action: onRepeat) { Image(systemName: "arrow.clockwise").frame(width: 32, height: 44) }
+                            .accessibilityLabel("もう一度質問する")
+                    }
+                    #endif
                     if let onOpenReply {
                         Button(action: onOpenReply) {
                             Label("右で開く", systemImage: "sidebar.right")

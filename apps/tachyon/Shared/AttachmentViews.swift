@@ -56,6 +56,7 @@ struct AttachmentButton: View {
     @State private var pickingFiles = false
     @State private var pickingDraftID: UUID?
     #if os(iOS)
+    var starter: ((ChatStarter) -> Void)?
     @State private var pickingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
     #endif
@@ -98,8 +99,22 @@ struct AttachmentButton: View {
             } label: {
                 Label("ファイルを選ぶ", systemImage: "folder")
             }
+            if let starter {
+                Menu("入力のヒント", systemImage: "lightbulb") {
+                    ForEach(ChatStarter.allCases) { item in
+                        Button(item.title, systemImage: item.symbol) { starter(item) }
+                    }
+                }
+            }
+            if let project = model.currentProject, !project.documents.isEmpty {
+                Menu("プロジェクトのファイル", systemImage: "folder") {
+                    ForEach(project.documents) { document in
+                        Button(document.name) { model.attach([document.attachment]) }
+                    }
+                }
+            }
         } label: {
-            icon
+            HomeIcon(symbol: "plus", surrounded: false)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("写真やファイルを添付")

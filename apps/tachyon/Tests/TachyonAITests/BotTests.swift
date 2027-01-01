@@ -173,6 +173,28 @@ final class BotTests: XCTestCase {
         XCTAssertNotNil(draft.validationError)
     }
 
+    func testNextBotTaskUsesTheTitleAndTimeOfTheEarliestValidEvent() throws {
+        func triggers(next: String) throws -> BotTriggers {
+            try BotAPI.decode(Data("""
+            {
+              "mail_allowed": null, "mail_enabled": false, "mail_available": false,
+              "schedule_available": true, "last_check_items": 0,
+              "schedule": {"cron":"0 9 * * *","timezone":"Asia/Tokyo","task":"朝の予定",
+                           "reads_mail":false,"next_at":"\(next)"},
+              "follow_ups":[{"id":"1","due_at":"2027-01-01T12:00:00Z","reason":"後の予定"},
+                            {"id":"2","due_at":"invalid","reason":"不明"},
+                            {"id":"3","due_at":"2027-01-01T13:50:00+09:00","reason":"定例会議"}]
+            }
+            """.utf8))
+        }
+        let morning = try triggers(next: "2027-01-01T00:00:00Z")
+        XCTAssertEqual(morning.nextTask?.title, "朝の予定")
+        let afternoon = try triggers(next: "2027-01-02T00:00:00Z")
+        XCTAssertEqual(afternoon.nextTask?.title, "定例会議")
+        XCTAssertEqual(afternoon.nextTask?.time, "2027-01-01T13:50:00+09:00")
+        XCTAssertTrue(afternoon.summary.contains(BotClock.display("2027-01-01T13:50:00+09:00")))
+    }
+
     func testCalendarPreservesLocalTimeAndAdvancedSchedule() {
         var draft = BotScheduleDraft(schedule: nil)
         XCTAssertFalse(draft.isValid)
@@ -381,6 +403,29 @@ final class BotTests: XCTestCase {
         XCTAssertNil(changed.before)
         await changed.refresh()
         XCTAssertEqual(fixture.calls.last { $0.path.hasSuffix("/messages") }?.query, ["from": "c-1"])
+    }
+
+    func testBotSearchIsPrivateReadOnlyAndRechecksPermissionAfterTheRead() async throws {
+        let fixture = Fixture()
+        let library = BotLibrary(api: fixture.makeAPI())
+        await library.refresh()
+        fixture.history = """
+            {"messages":[{"type":"user","text":"予定は？"},{"type":"tool_result","text":"非公開の予定"},
+             {"type":"say","text":"今日の予定です。"}],"has_earlier":false,"answering":false}
+            """
+        let results = try await library.searchRecentMessages("b_1", term: "予定")
+        XCTAssertEqual(results, ["今日の予定です。", "予定は？"])
+        let shared = try await library.searchRecentMessages("b_2", term: "予定")
+        XCTAssertTrue(shared.isEmpty)
+        XCTAssertEqual(fixture.calls.map(\.key), ["GET v1/ai/bots", "GET v1/ai/bots/b_1/messages"])
+        XCTAssertTrue(library.unread.contains("b_1"))
+        XCTAssertNil(library.chat)
+        fixture.onCall = { [weak fixture] _ in
+            fixture?.canPreview = false
+            return nil
+        }
+        let result = try await library.searchRecentMessages("b_1", term: "予定")
+        XCTAssertTrue(result.isEmpty)
     }
 
     func testPreviewLifetimeStartsAtSuccessfulReadAndDoesNotCrossContexts() async throws {

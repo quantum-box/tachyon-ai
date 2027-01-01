@@ -76,6 +76,26 @@ struct PiRemoteToolGroup: Equatable, Identifiable, Sendable {
         return order.map { $0.short(counts[$0] ?? 0) }.joined(separator: " · ")
     }
 
+    /// Keep the disclosure short even for mixed, interrupted or rejected runs.
+    var compactTitle: String {
+        let kind = Kind(steps[0].tool.name)
+        guard steps.allSatisfy({ Kind($0.tool.name) == kind }) else {
+            return "\(steps.count)件の操作" + (running ? "を実行中" : "")
+        }
+        if running, steps.count == 1 {
+            switch kind {
+            case .command: return "コマンドを実行中"
+            case .search: return "検索中"
+            case .read: return "ファイルを確認中"
+            case .change: return "ファイルを変更中"
+            case .other: return "ツールを実行中"
+            }
+        }
+        let title = summary
+        if title.isEmpty { return "\(steps.count)件の操作" }
+        return title + (running ? "中" : "")
+    }
+
     var problems: String? {
         let parts = [(count(.failed), "失敗"), (count(.denied), "拒否")].filter { $0.0 > 0 }
         return parts.isEmpty ? nil : parts.map { "\($0.0)件\($0.1)" }.joined(separator: " · ")

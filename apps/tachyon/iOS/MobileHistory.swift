@@ -1,0 +1,341 @@
+import SwiftUI
+
+struct MobileHistory: View {
+    @ObservedObject var model: ChatModel
+    let api: TachyonAPI
+    @Binding var projectID: String?
+    let split: Bool
+    let close: () -> Void
+    let settings: () -> Void
+    let open: (SessionSummary) -> Void
+    let resume: (ChatDrafts.Unsent) -> Void
+    let newChat: (String?) -> Void
+
+    @State private var query = ""
+    @State private var renaming: SessionSummary?
+    @State private var newName = ""
+    @State private var deleting: SessionSummary?
+    @State private var discarding: ChatDrafts.Unsent?
+    @State private var editing: Project?
+    @State private var snippets: [String: String] = [:]
+    @State private var searched: Set<String> = []
+    @State private var searchTask: Task<Void, Never>?
+    @State private var searchError: String?
+
+    private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var project: Project? { projectID.flatMap(model.project) }
+    private var results: [SessionSummary] {
+        model.sessions.filter { item in
+            item.displayTitle.localizedStandardContains(term) || snippets[item.id] != nil ||
+                item.projectID.flatMap(model.project)?.name.localizedStandardContains(term) == true
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let project {
+                ProjectDetails(model: model, project: project, back: { projectID = nil },
+                               edit: { editing = project }, newChat: { newChat(project.id) },
+                               row: { session in row(session) })
+            } else { history }
+        }
+        .fullScreenCover(item: $editing) { entry in
+            ProjectEditor(model: model, project: entry) { saved in
+                editing = nil
+                projectID = saved?.id
+            }
+        }
+        .alert("チャットの名前を変更", isPresented: presented($renaming), presenting: renaming) { item in
+            TextField("チャットの名前", text: $newName)
+            Button("保存") {
+                let title = newName
+                Task { await model.rename(item.id, to: title) }
+            }.disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("キャンセル", role: .cancel) {}
+        }
+        .alert("「\(deleting?.displayTitle ?? "")」を削除しますか？", isPresented: presented($deleting), presenting: deleting) { item in
+            Button("削除", role: .destructive) { Task { await model.delete(item.id) } }
+            Button("キャンセル", role: .cancel) {}
+        } message: { _ in Text("このチャットとメッセージがすべての端末から削除されます。元に戻せません。") }
+        .alert("下書きを破棄しますか？", isPresented: presented($discarding), presenting: discarding) { chat in
+            Button("破棄", role: .destructive) { model.discardUnsent(chat.id) }
+            Button("キャンセル", role: .cancel) {}
+        } message: { chat in Text("「\(chat.title)」の未送信の文章と添付を破棄します。元に戻せません。") }
+        .alert("操作できませんでした", isPresented: presented($model.sessionActionError)) {
+            Button("閉じる", role: .cancel) {}
+        } message: { Text(model.sessionActionError ?? "") }
+        .onChange(of: term) { resetSearch() }
+        .onDisappear { resetSearch(includeCurrent: false) }
+    }
+
+    private func presented<T>(_ item: Binding<T?>) -> Binding<Bool> {
+        Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+    }
+
+    private var history: some View {
+        VStack(spacing: 0) {
+            HomeHeader(title: term.isEmpty ? "会話履歴" : "会話を検索") {
+                if !split || !term.isEmpty {
+                    HomeButton(title: "閉じる", symbol: "xmark") { if term.isEmpty { close() } else { query = "" } }
+                }
+            } trailing: {
+                if term.isEmpty {
+                    HomeButton(title: "新規チャット", symbol: "square.and.pencil") { newChat(nil) }
+                }
+            }
+            HomeSearch(placeholder: "会話を検索", query: $query).homeColumn().padding(.top, 20)
+            List {
+                Group {
+                    if let error = model.sessionsError {
+                        ChatLoadFailure(title: "履歴を更新できませんでした", detail: error) {
+                            Task { await model.refreshSessions() }
+                        }.padding(.vertical, 16)
+                    }
+                    if model.isRefreshingSessions { ProgressView().frame(maxWidth: .infinity).padding(.top, 12) }
+                    drafts
+                    if term.isEmpty { projects; recent } else { matches }
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            }
+            .listStyle(.plain)
+            .listRowSpacing(0)
+            .scrollContentBackground(.hidden)
+            .homeColumn()
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable { await model.refreshSessions() }
+            if term.isEmpty { account }
+            else {
+                HomeAction(title: "会話履歴に戻る", color: HomeStyle.fill, foreground: HomeStyle.ink) { query = "" }
+                    .homeColumn().padding(.vertical, 12)
+            }
+        }
+    }
+
+    private var account: some View {
+        VStack(spacing: 8) {
+            Divider()
+            Button(action: settings) {
+                HStack(spacing: 16) {
+                    Image(systemName: "person").font(.title3)
+                        .frame(width: 46, height: 46).background(HomeStyle.fill, in: Circle())
+                    Text("アカウントと設定").font(.callout.weight(.semibold))
+                    Spacer()
+                    Image(systemName: "slider.horizontal.3").font(.title3)
+                }.frame(minHeight: 64).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        }.homeColumn().padding(.bottom, 10)
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title).font(.subheadline.bold()).frame(minHeight: 44)
+            .padding(.top, 17).accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private var drafts: some View {
+        let filtered = model.unsentChats.filter { term.isEmpty || $0.title.localizedStandardContains(term) }
+        if !filtered.isEmpty {
+            heading("下書き（起動中のみ）")
+            ForEach(filtered) { item in
+                Button { resume(item) } label: {
+                    HomeRow(symbol: "pencil", title: item.title,
+                            detail: item.projectID.flatMap(model.project)?.name, chevron: false)
+                }
+                .buttonStyle(.plain)
+                .contextMenu { discardButton(item) }
+                .swipeActions(allowsFullSwipe: false) { discardButton(item) }
+            }
+        }
+    }
+
+    private func discardButton(_ item: ChatDrafts.Unsent) -> some View {
+        Button("下書きを破棄", systemImage: "trash", role: .destructive) { discarding = item }
+    }
+
+    private var projects: some View {
+        VStack(spacing: 2) {
+            HStack {
+                Text("プロジェクト").font(.subheadline.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                HomeButton(title: "プロジェクトを作成", symbol: "plus", surrounded: false) {
+                    editing = Project(name: "")
+                }.disabled(model.projectError != nil)
+            }.padding(.top, 17)
+            if let error = model.projectError {
+                Button { model.loadProjects() } label: {
+                    Label(error, systemImage: "arrow.clockwise").font(.footnote).multilineTextAlignment(.leading)
+                }.frame(minHeight: 44)
+            }
+            ForEach(model.projects) { item in
+                Button { projectID = item.id } label: {
+                    HStack(spacing: 14) {
+                        ProjectMark(size: 40)
+                        Text(item.name).font(.callout.weight(.semibold))
+                        Spacer()
+                        Text("\(model.sessions.count { $0.projectID == item.id })件").foregroundStyle(.secondary)
+                        Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+                    }.frame(minHeight: 54).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder private var recent: some View {
+        let sections = ConversationSections(sessions: model.sessions, pins: model.pinnedSessionIDs, projects: [], search: "")
+        if !sections.pinned.isEmpty {
+            heading("ピン留め")
+            ForEach(sections.pinned) { row($0) }
+        }
+        let groups = Dictionary(grouping: sections.recent) { item in
+            guard let date = item.updatedAt else { return 3 }
+            if Calendar.current.isDateInToday(date) { return 0 }
+            if Calendar.current.isDateInYesterday(date) { return 1 }
+            let age = Calendar.current.dateComponents([.day], from: date, to: Date()).day ?? 7
+            return age < 7 ? 2 : 3
+        }
+        ForEach(groups.keys.sorted(), id: \.self) { index in
+            heading(["今日", "昨日", "過去7日間", "以前"][index])
+            ForEach(groups[index] ?? []) { row($0) }
+        }
+        if model.sessions.isEmpty && !model.isRefreshingSessions && model.sessionsError == nil {
+            Text("チャットを始めると、ここに履歴が表示されます。")
+                .font(.subheadline).foregroundStyle(.secondary).padding(.top, 32)
+        }
+    }
+
+    private func row(_ item: SessionSummary) -> some View {
+        let pinned = model.isPinned(item.id)
+        let searching = !term.isEmpty && project == nil
+        return Button { open(item) } label: {
+            HStack(alignment: searching ? .top : .center, spacing: 14) {
+                Image(systemName: pinned ? "pin" : "bubble.left")
+                    .font(.title3).foregroundStyle(.primary.opacity(0.75)).frame(width: 26)
+                VStack(alignment: .leading, spacing: 9) {
+                    HStack {
+                        Text(item.displayTitle).lineLimit(2).font(.body.weight(searching ? .semibold : .regular))
+                        Spacer(minLength: 2)
+                        if model.hasDraft(for: item.id) { Text("下書き").foregroundStyle(.orange).font(.caption) }
+                        if let date = item.updatedAt, searching || Calendar.current.isDateInToday(date) {
+                            Text(Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened)
+                                 : date.formatted(.dateTime.month().day()))
+                                .foregroundStyle(.secondary).font(.caption)
+                        }
+                    }
+                    if searching {
+                        if let snippet = snippets[item.id] {
+                            Text(snippet).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        if let project = item.projectID.flatMap(model.project) {
+                            Text(project.name).font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .padding(.vertical, searching ? 14 : 0)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            pinButton(item, pinned: pinned)
+            renameButton(item)
+            if let project = item.projectID.flatMap(model.project) {
+                Button("プロジェクトを開く", systemImage: "folder") { projectID = project.id }
+            }
+            deleteButton(item)
+        }
+        .swipeActions(edge: .leading) { pinButton(item, pinned: pinned).tint(.blue) }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            deleteButton(item)
+            renameButton(item).tint(.indigo)
+        }
+    }
+
+    private func pinButton(_ item: SessionSummary, pinned: Bool) -> some View {
+        Button(pinned ? "ピン留めを外す" : "ピン留め", systemImage: pinned ? "pin.slash" : "pin") {
+            model.togglePin(item.id)
+        }
+    }
+
+    private func renameButton(_ item: SessionSummary) -> some View {
+        Button("名前を変更", systemImage: "pencil") {
+            newName = item.name ?? ""
+            renaming = item
+        }
+    }
+
+    private func deleteButton(_ item: SessionSummary) -> some View {
+        Button("削除", systemImage: "trash", role: .destructive) { deleting = item }
+    }
+
+    @ViewBuilder private var matches: some View {
+        let items = results
+        HStack {
+            heading("検索結果")
+            Spacer()
+            Text("\(items.count)件").font(.subheadline).foregroundStyle(HomeStyle.muted).padding(.top, 17)
+        }
+        ForEach(items) { item in
+            row(item)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(HomeStyle.line).frame(height: 1).padding(.leading, 40)
+                }
+        }
+        if let searchError { Text(searchError).font(.footnote).foregroundStyle(.secondary) }
+        if searchTask != nil { ProgressView("本文を検索中…").padding(.vertical, 16) }
+        else if model.sessions.contains(where: { !searched.contains($0.id) }) {
+            Button(searched.isEmpty ? "会話の本文も検索" : "さらに前の本文を検索", systemImage: "text.magnifyingglass",
+                   action: searchMessages).frame(minHeight: 50)
+        } else if items.isEmpty { ContentUnavailableView.search(text: term) }
+    }
+
+    private func resetSearch(includeCurrent: Bool = true) {
+        searchTask?.cancel()
+        searchTask = nil
+        snippets = [:]
+        searchError = nil
+        searched = []
+        if includeCurrent, !term.isEmpty, let id = model.sessionID, !model.isLoadingHistory, model.historyError == nil {
+            snippets[id] = model.messages.reversed().first { $0.text.localizedStandardContains(term) }.map { snippet($0.text) }
+            searched.insert(id)
+        }
+    }
+
+    /// There is no server-side body search. Look through a bounded page only
+    /// on request and retain just matching lines for the current search.
+    private func searchMessages() {
+        let batch = model.sessions.filter { !searched.contains($0.id) }.prefix(10)
+        let account = model.bots
+        searchTask = Task {
+            defer { if !Task.isCancelled { searchTask = nil } }
+            searchError = nil
+            for session in batch {
+                guard !Task.isCancelled, account === model.bots else { return }
+                do {
+                    let events = try await api.history(sessionID: session.id)
+                    guard !Task.isCancelled, account === model.bots else { return }
+                    var transcript = Transcript()
+                    for event in events {
+                        switch event {
+                        case .user, .text: transcript.apply(event)
+                        default: break
+                        }
+                    }
+                    if let match = transcript.messages.reversed().first(where: { $0.text.localizedStandardContains(term) }) {
+                        snippets[session.id] = snippet(match.text)
+                    }
+                    searched.insert(session.id)
+                } catch {
+                    if !Task.isCancelled { searchError = ChatErrorMessage.describe(error) }
+                    return
+                }
+            }
+        }
+    }
+
+    private func snippet(_ text: String) -> String {
+        ChatSearch.snippet(text, matching: term)
+    }
+}

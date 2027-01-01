@@ -1,5 +1,15 @@
 import Foundation
 
+enum ChatSearch {
+    static func snippet(_ text: String, matching term: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first { String($0).localizedStandardContains(term) }
+            .map(String.init) ?? text
+        guard let found = line.localizedStandardRange(of: term) else { return String(line.prefix(100)) }
+        let start = line.index(found.lowerBound, offsetBy: -24, limitedBy: line.startIndex) ?? line.startIndex
+        return (start == line.startIndex ? "" : "…") + String(line[start...].prefix(100))
+    }
+}
+
 /// Give the reader a next step for common connection failures. Preserve
 /// specific server messages such as a login or billing requirement.
 enum ChatErrorMessage {
@@ -80,6 +90,8 @@ struct ChatMessage: Identifiable {
     var artifacts: [ArtifactReference] = []
     /// What an assistant reply used, summed over its model round trips.
     var usage: TokenUsage?
+    /// Recorded for a live reply. History may not include which model ran.
+    var modelName: String?
 }
 
 /// Builds the on-screen messages from agent events, the same way for a live turn
@@ -249,6 +261,29 @@ struct Transcript {
         messages[index].options = []
     }
 
+    mutating func noteModel(_ name: String) {
+        guard messages.last?.role == .assistant, messages.last?.modelName == nil else { return }
+        messages[messages.count - 1].modelName = name
+    }
+
+    /// Drop the bytes held for retry/repeat without rewriting sent history.
+    mutating func removeProjectFiles(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        for index in messages.indices where !messages[index].files.isEmpty {
+            messages[index].files.removeAll { $0.projectFileID.map(ids.contains) == true }
+            if messages[index].delivery?.canRetry == true {
+                messages[index].attachments = messages[index].files.map(\.filename)
+            }
+        }
+    }
+
+    /// Pair a specific reply with the request it answers, never with an
+    /// unrelated later turn or the draft currently being edited.
+    func request(for reply: UUID) -> ChatMessage? {
+        guard let index = messages.firstIndex(where: { $0.id == reply && $0.role == .assistant }) else { return nil }
+        return messages[..<index].last { $0.role == .user && $0.delivery == nil }
+    }
+
     /// The reply being written: the last message, or a new one after a user message.
     private mutating func replyIndex() -> Int {
         if messages.last?.role != .assistant {
@@ -285,7 +320,7 @@ final class ChatModel: ObservableObject {
     }
 
     var draftID: UUID { drafts.current.id }
-    var hasCurrentDraft: Bool { !drafts.current.isEmpty }
+    var hasCurrentDraft: Bool { drafts.current.hasInput }
 
     var unsentChats: [ChatDrafts.Unsent] {
         // A Bot can cover a new chat before it has a session ID. On
@@ -349,9 +384,55 @@ final class ChatModel: ObservableObject {
 
     // MARK: - Projects
 
+    #if os(iOS)
+    private var projectScope: String?
+    @Published private(set) var projects: [Project] = []
+    @Published private(set) var projectError: String?
+
+    func loadProjects() {
+        projectScope = nil
+        projects = []
+        guard let scope = api.piRemoteAPI()?.scope else {
+            projectError = "プロジェクトの保存には個人アカウントが必要です。"
+            return
+        }
+        do {
+            projects = try ProjectStore.read(scope: scope)
+            projectScope = scope
+            projectError = nil
+        } catch {
+            projectError = "この端末のプロジェクトを読み込めませんでした。"
+        }
+    }
+
+    /// Only publish after the local, protected copy succeeds. Never replace
+    /// an unreadable store with a fresh one, or save into another tenant.
+    func updateProject(_ item: Project, deleting: Bool = false) throws {
+        guard let projectScope, api.piRemoteAPI()?.scope == projectScope else { throw AuthService.AuthError.notLoggedIn }
+        let old = project(item.id)?.documents ?? []
+        var updated = projects
+        if deleting { updated.removeAll { $0.id == item.id } }
+        else if let index = updated.firstIndex(where: { $0.id == item.id }) { updated[index] = item }
+        else { updated.append(item) }
+        try ProjectStore.write(updated, scope: projectScope)
+        projects = updated
+        let remaining = Set(deleting ? [] : item.documents.map(\.id))
+        let removed = Set(old.map(\.id)).subtracting(remaining)
+        drafts.removeProjectFiles(removed)
+        transcript.removeProjectFiles(removed)
+        if newChatProjectID == item.id, sessionID == nil {
+            if deleting { newChatProjectID = nil }
+            else if messages.isEmpty {
+                let original = Set(old.map(\.id))
+                attach(item.documents.filter { !original.contains($0.id) }.map(\.attachment))
+            }
+        }
+    }
+    #else
     @Published private(set) var projects = ProjectStore.load() {
         didSet { ProjectStore.save(projects) }
     }
+    #endif
     /// The project a new chat will start in; the open conversation keeps its own.
     @Published private(set) var newChatProjectID: String?
 
@@ -365,6 +446,7 @@ final class ChatModel: ObservableObject {
         projects.first { $0.id == id }
     }
 
+    #if os(macOS)
     func saveProject(_ project: Project) {
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
             projects[index] = project
@@ -379,6 +461,7 @@ final class ChatModel: ObservableObject {
         projects.removeAll { $0.id == id }
         if newChatProjectID == id { newChatProjectID = nil }
     }
+    #endif
 
     /// Picks the project for the chat that has not been sent yet.
     func setNewChatProject(_ id: String?) {
@@ -467,6 +550,9 @@ final class ChatModel: ObservableObject {
     init(api: TachyonAPI) {
         self.api = api
         bots = BotLibrary(api: api.botAPI())
+        #if os(iOS)
+        loadProjects()
+        #endif
     }
 
     var selection: ConversationSelection? {
@@ -506,10 +592,10 @@ final class ChatModel: ObservableObject {
 
     // MARK: - Sending
 
-    /// Whether there is something to send: text, or files on their own.
+    /// Files attached explicitly can be sent alone. Project context doesn't
+    /// count as a request until the user adds something to the draft.
     var canSend: Bool {
-        !isRunning && !isLoadingHistory && historyError == nil
-            && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
+        !isRunning && !isLoadingHistory && historyError == nil && drafts.current.hasInput
     }
 
     var canRestoreRequest: Bool {
@@ -533,8 +619,15 @@ final class ChatModel: ObservableObject {
         run(user)
     }
 
+    func repeatRequest(for reply: UUID) {
+        guard !isRunning, !isLoadingHistory, historyError == nil,
+              let question = transcript.request(for: reply), question.files.count == question.attachments.count else { return }
+        run(transcript.beginSend(question.text, files: question.files))
+    }
+
     /// Sends the draft and its attachments, or a suggested answer on its own.
     func send(_ text: String? = nil) {
+        guard text != nil || canSend else { return }
         var task = (text ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         // Attachments belong to the draft, not to a tapped suggestion or answer.
         let files = text == nil ? attachments : []
@@ -567,6 +660,7 @@ final class ChatModel: ObservableObject {
 
         let generation = self.generation
         let selectedModel = self.selectedModel
+        let replyModel = selectedModelName
         let effort = self.effort
         turn = Task {
             guard generation == self.generation, !Task.isCancelled else { return }
@@ -614,6 +708,7 @@ final class ChatModel: ObservableObject {
                     } else {
                         activity = nil
                         transcript.apply(event)
+                        if selectedModel != nil { transcript.noteModel(replyModel) }
                     }
                 }
             } catch {
@@ -732,6 +827,10 @@ final class ChatModel: ObservableObject {
         add([{ try AttachmentLoader.load(imageData: imageData, name: name) }])
     }
 
+    func attach(_ files: [Attachment]) {
+        add(files.map { file in { file } })
+    }
+
     func removeAttachment(_ id: Attachment.ID) {
         attachments.removeAll { $0.id == id }
         attachmentError = nil
@@ -798,6 +897,9 @@ final class ChatModel: ObservableObject {
         drafts.switchConversation(from: sessionID, projectID: newChatProjectID, to: nil, resuming: unsent?.id)
         sessionID = nil
         newChatProjectID = project
+        #if os(iOS)
+        if unsent == nil, let files = currentProject?.documents { attach(files.map(\.attachment)) }
+        #endif
     }
 
     /// The new account must not inherit draft text, files or a still-loading history.
@@ -807,6 +909,9 @@ final class ChatModel: ObservableObject {
         #endif
         bots.close()
         bots = BotLibrary(api: api.botAPI())
+        #if os(iOS)
+        loadProjects()
+        #endif
         resetConversation()
         refreshID += 1
         modelRefreshID += 1

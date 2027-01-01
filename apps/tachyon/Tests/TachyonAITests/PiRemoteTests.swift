@@ -295,6 +295,20 @@ final class PiRemoteToolGroupTests: XCTestCase {
         XCTAssertEqual(try group([tool("1", "bash", "a", .denied), tool("2", "bash", "b", .denied)]).summary, "")
     }
 
+    func testCompactTitleDoesNotRevealArgumentsAndTracksProgress() throws {
+        let live = try group([tool("1", "bash", "private argument", .running)])
+        XCTAssertEqual(live.compactTitle, "コマンドを実行中")
+        let commands = try group((1...15).map { tool(String($0), "bash") })
+        XCTAssertEqual(commands.id, live.id)
+        XCTAssertEqual(commands.compactTitle, "15件のコマンドを実行")
+        let mixed = try group([tool("1", "read"), tool("2", "bash", "x", .failed), tool("3", "bash", "y", .running)])
+        XCTAssertEqual(mixed.compactTitle, "3件の操作を実行中")
+        XCTAssertEqual(mixed.problems, "1件失敗")
+        let rejected = try group([tool("1", "edit", "private filename", .denied)])
+        XCTAssertEqual(rejected.compactTitle, "1件の操作")
+        XCTAssertEqual(rejected.problems, "1件拒否")
+    }
+
     func testTitleLeavesOutOnlyTheSessionsFolder() {
         func title(_ text: String, _ name: String = "bash") -> String {
             PiRemoteToolGroup.title(.init(name: name, title: text, status: .done, output: "", diff: nil), folder: "/Users/me/git/pi-rs")
@@ -422,7 +436,7 @@ final class PiRemoteStoreTests: XCTestCase {
         XCTAssertEqual(try a.load().last, again)
 
         var scope: String? = "a"
-        let library = PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier {}, api: {
+        let library = PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier(authenticate: {}), api: {
             scope.map { PiRemoteAPI(scope: $0) { _ in throw URLError(.notConnectedToInternet) } }
         })
         XCTAssertEqual(library.macs.map(\.id), ["two", "one"])
@@ -537,6 +551,62 @@ final class PiRemoteConnectionTests: XCTestCase {
         let connection = try XCTUnwrap(library.connection)
         await eventually("opened") { connection.transcript?.session.id == id }
         return connection
+    }
+
+    func testOverviewNeedsUnlockAndOpensNoTranscript() async throws {
+        try await pair()
+        mac.sessions = [PiRemoteFakeMac.session("s1", "確認待ち", state: "waiting")]
+        library.presented = true
+        library.follow()
+        XCTAssertTrue(library.connections.isEmpty)
+        await library.unlock()
+        let summary = try XCTUnwrap(library.connections[mac.hostID])
+        await eventually("overview") { summary.sessions?.count == 1 }
+        XCTAssertNil(library.connection)
+        XCTAssertNil(summary.transcript)
+        XCTAssertNil(mac.opened)
+        XCTAssertFalse(mac.requests.contains { $0.method == "session.open" })
+
+        library.path = [.mac(mac.hostID), .session("s1")]
+        library.follow()
+        await eventually("selected") { summary.transcript?.session.id == "s1" }
+        XCTAssertTrue(library.connection === summary)
+        library.path = []
+        library.follow()
+        XCTAssertNil(library.connection)
+        XCTAssertNil(summary.transcript)
+        XCTAssertTrue(library.connections[mac.hostID] === summary)
+    }
+
+    func testWorkspaceTabPreservesSessionDraftUntilAccountChange() async throws {
+        let first = try await open()
+        first.drafts["s1"] = "未送信の追記"
+        library.presented = false
+        library.follow()
+        XCTAssertFalse(library.unlocked)
+        XCTAssertTrue(library.connections.isEmpty)
+        XCTAssertTrue(first.drafts.isEmpty)
+        XCTAssertNil(first.transcript)
+
+        let second = try await open()
+        XCTAssertFalse(first === second)
+        XCTAssertEqual(second.drafts["s1"], "未送信の追記")
+        library.switchAccount()
+        XCTAssertTrue(second.drafts.isEmpty)
+        XCTAssertFalse(library.presented)
+        let third = try await open()
+        XCTAssertTrue(third.drafts.isEmpty)
+    }
+
+    func testRemoteRevocationClosesTheVisibleConversation() async throws {
+        let current = try await open()
+        let id = try XCTUnwrap(mac.phones.first?.id)
+        try await mac.api().unpair(host: mac.hostID, client: id)
+        await library.refresh()
+        XCTAssertNil(library.connection)
+        XCTAssertTrue(library.connections.isEmpty)
+        XCTAssertNil(current.openID)
+        XCTAssertNil(current.transcript)
     }
 
     private func text(_ connection: PiRemoteConnection) -> [String] {

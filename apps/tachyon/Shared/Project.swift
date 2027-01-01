@@ -15,6 +15,10 @@ struct Project: Codable, Identifiable, Equatable {
     var folderPath: String?
     /// Lets the agent write files without asking each time.
     var allowsWritesWithoutAsking = false
+    #if os(iOS)
+    /// A local copy, attached only when starting a new project conversation.
+    var documents: [ProjectDocument] = []
+    #endif
 
     var folderName: String? {
         folderPath.map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -62,24 +66,42 @@ struct Project: Codable, Identifiable, Equatable {
     }
 }
 
-/// Projects saved in `Application Support/TachyonAI/projects.json`.
+/// iOS stores project documents under the signed-in user's opaque tenant
+/// scope. The existing Mac bookmark store keeps its original location.
 enum ProjectStore {
-    private static var fileURL: URL? {
+    private static func fileURL(scope: String?) -> URL? {
         guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             return nil
         }
+        if let scope { return base.appendingPathComponent("TachyonAI/projects-\(scope).json") }
         return base.appendingPathComponent("TachyonAI/projects.json")
     }
 
+    static func read(scope: String) throws -> [Project] {
+        guard let url = fileURL(scope: scope) else { throw CocoaError(.fileNoSuchFile) }
+        do {
+            return try JSONDecoder().decode([Project].self, from: Data(contentsOf: url))
+        } catch CocoaError.fileReadNoSuchFile { return [] }
+    }
+
+    static func write(_ projects: [Project], scope: String?) throws {
+        guard let fileURL = fileURL(scope: scope) else { throw CocoaError(.fileWriteUnknown) }
+        let data = try JSONEncoder().encode(projects)
+        try FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #if os(iOS)
+        try data.write(to: fileURL, options: [.atomic, .completeFileProtection])
+        #else
+        try data.write(to: fileURL, options: .atomic)
+        #endif
+    }
+
+    #if os(macOS)
     static func load() -> [Project] {
-        guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return [] }
+        guard let url = fileURL(scope: nil), let data = try? Data(contentsOf: url) else { return [] }
         return (try? JSONDecoder().decode([Project].self, from: data)) ?? []
     }
 
-    static func save(_ projects: [Project]) {
-        guard let fileURL, let data = try? JSONEncoder().encode(projects) else { return }
-        try? FileManager.default.createDirectory(
-            at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: fileURL, options: .atomic)
-    }
+    static func save(_ projects: [Project]) { try? write(projects, scope: nil) }
+    #endif
 }

@@ -10,6 +10,10 @@ struct ChatTranscript: View {
     var onOpenSharedFile: ((SharedFile) -> Void)?
     var onOpenReply: ((ChatMessage) -> Void)?
     var onOpenArtifact: ((ArtifactReference) -> Void)?
+    var onRepeat: ((ChatMessage) -> Void)?
+    #if os(iOS)
+    var dismissInput: (() -> Void)?
+    #endif
 
     var body: some View {
         Group {
@@ -28,11 +32,18 @@ struct ChatTranscript: View {
             } else if let first = model.messages.first {
                 messages.id(first.id)
             } else {
+                #if os(iOS)
+                MobileWelcome(project: model.currentProject,
+                              fileCount: model.attachments.filter { $0.projectFileID != nil }.count)
+                    .contentShape(Rectangle())
+                    .onTapGesture { dismissInput?() }
+                #else
                 ChatWelcome { starter in
                     model.draft = starter.inserting(into: model.draft)
                     focusInput()
                 }
                 .disabled(!canChoose)
+                #endif
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -41,13 +52,23 @@ struct ChatTranscript: View {
         .clipped()
         .padding(.vertical, 1)
         .background {
+            #if os(iOS)
+            HomeStyle.paper
+            #else
             ChatBackdrop(welcoming: model.messages.isEmpty && !model.isLoadingHistory && model.historyError == nil)
+            #endif
         }
     }
 
     private var messages: some View {
         TranscriptScrollView(sending: model.isRunning) {
             LazyVStack(alignment: .leading, spacing: 20) {
+                #if os(iOS)
+                if let date = model.sessions.first(where: { $0.id == model.sessionID })?.updatedAt {
+                    Text(date, format: .dateTime.month().day().hour().minute())
+                        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                }
+                #endif
                 ForEach(model.messages) { message in
                     let last = message.id == model.messages.last?.id
                     MessageRow(
@@ -65,7 +86,8 @@ struct ChatTranscript: View {
                         onOpenSharedFile: onOpenSharedFile,
                         onOpenReply: onOpenReply.map { show in { show(message) } },
                         onOpenArtifact: onOpenArtifact,
-                        groupLists: true)
+                        groupLists: true,
+                        onRepeat: last && !model.isRunning && canChoose ? onRepeat.map { ask in { ask(message) } } : nil)
                 }
                 if let status {
                     HStack(spacing: 10) {
@@ -76,7 +98,11 @@ struct ChatTranscript: View {
                 }
             }
             .frame(maxWidth: ChatLayout.columnWidth, alignment: .leading)
+            #if os(iOS)
+            .padding(.horizontal, 24)
+            #else
             .padding(.horizontal, ChatLayout.inset + 4)
+            #endif
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity)
         }

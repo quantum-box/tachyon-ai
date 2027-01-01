@@ -1,19 +1,51 @@
 import SwiftUI
 
-/// Operates pi on the person's own Macs. Separate from the chats with Tachyon.
+/// The lock protects the overview, all presentations and incoming notices alike.
 struct PiRemoteScreen: View {
     @Bindable var library: PiRemoteLibrary
+    @State private var workspace: WorkspaceState
+    let dictation: Dictation?
     @Environment(\.scenePhase) private var phase
+
+    init(library: PiRemoteLibrary, workspace: WorkspaceState? = nil, dictation: Dictation? = nil) {
+        self.library = library
+        _workspace = State(initialValue: workspace ?? WorkspaceState())
+        self.dictation = dictation
+    }
 
     var body: some View {
         Group {
-            if library.unlocked { screens } else { PiRemoteLock(library: library) }
+            if !library.signedIn {
+                ContentUnavailableView("Workspace", systemImage: "lock", description: Text("個人アカウントでログインすると利用できます。"))
+            } else if library.unlocked {
+                screens
+                    .fullScreenCover(isPresented: $workspace.pairing, onDismiss: library.cancelPairing) {
+                        PiRemotePairingScreen(library: library)
+                    }
+                    .task(id: phase == .active) {
+                        if phase == .active { await library.refresh() }
+                    }
+                    .task(id: phase == .active) {
+                        if phase == .active { await workspace.cloud.refresh() }
+                    }
+            } else {
+                PiRemoteLock(library: library)
+            }
         }
+        .foregroundStyle(HomeStyle.ink)
+        .background(HomeStyle.paper)
         .piRemotePrivate()
-        .onChange(of: library.path, initial: true) { library.follow() }
+        .onChange(of: library.path, initial: true) {
+            if case .mac = library.path.first { workspace.pairing = false }
+            if workspace.reviewPath != library.path { workspace.reviewPath = nil }
+            library.follow()
+        }
         .onChange(of: library.connection?.sessions) { library.openWanted() }
-        .onDisappear { library.follow() }
-        .onChange(of: phase) {
+        .onDisappear {
+            library.follow()
+            dictation?.cancel()
+        }
+        .onChange(of: phase, initial: true) {
             switch phase {
             case .background: library.enteredBackground()
             case .active: library.enteredForeground()
@@ -22,20 +54,29 @@ struct PiRemoteScreen: View {
         }
     }
 
-    private var screens: some View {
-        NavigationStack(path: $library.path) {
-            PiRemoteMacList(library: library)
-                .navigationDestination(for: PiRemoteLibrary.Route.self) { route in
-                    if let connection = library.connection {
-                        switch route {
-                        case .mac: PiRemoteSessionList(library: library, connection: connection)
-                        case .new: PiRemoteNewSessionScreen(library: library, connection: connection)
-                        case .session: PiRemoteSessionScreen(library: library, connection: connection)
-                        }
-                    } else {
-                        ProgressView()
-                    }
+    @ViewBuilder private var screens: some View {
+        switch library.path.last {
+        case .computers:
+            PiRemoteMacList(library: library, workspace: workspace)
+        case .new:
+            PiRemoteNewSessionScreen(library: library, workspace: workspace, draft: workspace.request, dictation: dictation)
+                .id(workspace.request.id)
+        case .session(let id):
+            if let current = library.connection, case .mac(current.mac.id)? = library.path.first {
+                PiRemoteSessionScreen(library: library, connection: current, dictation: dictation,
+                                      reviewOnOpen: workspace.reviewPath == library.path)
+                    .id([current.mac.id, id])
+            } else {
+                VStack {
+                    HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { library.path = [] }
+                    Text("この Mac に接続できません。").foregroundStyle(.secondary)
                 }
+            }
+        case .cloud(let id):
+            CloudSessionScreen(library: library, cloud: workspace.cloud, jobID: id, dictation: dictation)
+                .id(id)
+        default:
+            WorkspaceHome(library: library, workspace: workspace, voiceEnabled: dictation != nil)
         }
     }
 }
@@ -48,8 +89,8 @@ private struct PiRemoteLock: View {
         NavigationStack {
             VStack(spacing: 14) {
                 Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
-                Text("Mac の操作はロックされています").font(.headline)
-                Text(library.lockProblem ?? "開いている間は、Mac でコマンドを実行できます。はじめに本人か確かめます。")
+                Text("Workspace はロックされています").font(.headline)
+                Text(library.lockProblem ?? "Mac やクラウドで作業を始めるために、本人確認が必要です。")
                     .font(.callout).foregroundStyle(.secondary)
                 Button { Task { await library.unlock() } } label: { Text("ロックを解除").frame(minWidth: 160, minHeight: 30) }
                     .buttonStyle(.borderedProminent)
@@ -58,7 +99,7 @@ private struct PiRemoteLock: View {
             .multilineTextAlignment(.center)
             .padding(32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("Mac")
+            .navigationTitle("Workspace")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("閉じる") { library.presented = false } }
@@ -94,52 +135,70 @@ private struct PiRemotePrivate: ViewModifier {
 
 private struct PiRemoteMacList: View {
     @Bindable var library: PiRemoteLibrary
-    @State private var adding = false
+    let workspace: WorkspaceState
     @State private var removing: PiRemoteMac?
     @State private var busy = false
     @State private var failure: String?
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        List {
-            if let error = failure ?? library.error {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-            }
-            if library.macs.isEmpty {
-                PiRemoteEmpty(symbol: "laptopcomputer.and.iphone", title: "まだ Mac がありません",
-                              text: "Mac で動いている pi に、この iPhone から指示を出せます。Mac のターミナルで pi-remote pair を実行し、表示された QR コードを読み取ってください。")
-                Button { adding = true } label: { Label("Mac を追加", systemImage: "qrcode.viewfinder") }
+        VStack(spacing: 0) {
+            HomeHeader(title: "コンピュータ") {
+                HomeButton(title: "戻る", symbol: "chevron.left") { library.path = Array(library.path.dropLast()) }
+            } trailing: {
+                HomeButton(title: "Mac を追加", symbol: "plus") { workspace.pairing = true }
                     .disabled(!library.enabled)
             }
-            Section {
-                ForEach(library.macs) { mac in
-                    NavigationLink(value: PiRemoteLibrary.Route.mac(mac.id)) { row(mac) }
-                        .swipeActions(allowsFullSwipe: false) { removeButton(mac) }
-                        .contextMenu { removeButton(mac) }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if let error = failure ?? library.error {
+                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                    }
+                    Text("登録済みのMac").font(.subheadline.bold()).padding(.top, 30)
+                    ForEach(library.macs) { mac in
+                        row(mac).contextMenu { removeButton(mac) }
+                    }
+                    if library.enabled {
+                        HomeAction(title: "Mac を追加", symbol: "plus", color: HomeStyle.fill,
+                                   foreground: HomeStyle.ink) { workspace.pairing = true }
+                    } else if library.hosts != nil {
+                        Text("このテナントでは現在 Mac の操作を使えません。").foregroundStyle(.secondary)
+                    }
+                    if library.canNotify && !library.macs.isEmpty { notices }
+                    if workspace.cloud.api != nil {
+                        Text("クラウド").font(.subheadline.bold()).padding(.top, 24)
+                        Button {
+                            workspace.filter = .cloud
+                            library.path = []
+                        } label: {
+                            HStack(spacing: 14) {
+                                Image(systemName: "cloud").font(.title3).foregroundStyle(.blue)
+                                    .frame(width: 48, height: 48).background(.blue.opacity(0.10), in: Circle())
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Workspace").font(.headline)
+                                    Text(workspace.cloud.problem ?? "\(workspace.cloud.sessions.count) 件のセッション")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if workspace.cloud.loading { ProgressView() }
+                                else { Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
+                            }.contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Divider()
+                    Text("新しいセッションを始めるときに、作業するコンピュータを選べます。")
+                        .font(.subheadline).foregroundStyle(.secondary).lineSpacing(5)
                 }
-            } footer: {
-                if library.hosts != nil && !library.enabled {
-                    Text("このテナントでは、いま Mac の操作を使えません。登録の削除はできます。")
-                }
+                .homeColumn().padding(.bottom, 24)
             }
-            if library.canNotify && !library.macs.isEmpty { notices }
+            .refreshable { await library.refresh(); await workspace.cloud.refresh() }
+            HomeAction(title: "新しいセッション", symbol: "square.and.pencil") {
+                workspace.prepare(library)
+            }
+            .homeColumn().padding(.vertical, 12)
         }
         .disabled(busy)
-        .navigationTitle("Mac")
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("閉じる") { library.presented = false }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button { adding = true } label: { Label("Mac を追加", systemImage: "plus") }
-                    .disabled(!library.enabled)
-            }
-        }
-        .refreshable { await library.refresh() }
-        .task { await library.refresh() }
-        .sheet(isPresented: $adding, onDismiss: library.cancelPairing) {
-            PiRemotePairingScreen(library: library)
-        }
         .confirmationDialog("「\(removing?.label ?? "")」を削除しますか？", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), titleVisibility: .visible, presenting: removing) { mac in
@@ -151,7 +210,7 @@ private struct PiRemoteMacList: View {
     }
 
     private var notices: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 8) {
             Toggle(isOn: Binding(get: { library.wantsNotices }, set: { on in Task { await library.setNotices(on) } })) {
                 Label("通知", systemImage: "bell")
             }
@@ -165,29 +224,59 @@ private struct PiRemoteMacList: View {
                       systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
             case nil: EmptyView()
             }
-        } footer: {
-            Text("この iPhone から頼んだ作業が終わった時と、確認を待っている時に知らせます。通知に出るのは Mac の名前だけで、会話の内容は出ません。")
+            Text("作業の終了と確認待ちを Mac の名前だけで通知します。会話の内容は表示しません。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
     private func row(_ mac: PiRemoteMac) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "laptopcomputer").font(.title3).foregroundStyle(.tint).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(mac.label)
-                Group {
-                    if !library.registered(mac) {
-                        Text("登録が解除されています。削除して登録し直してください。")
-                    } else if let date = library.host(mac)?.lastConnected {
-                        Text("最後の接続: \(date, format: .relative(presentation: .named))")
-                    }
+        let connection = library.connections[mac.id]
+        let sessions = connection?.sessions ?? []
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Button {
+                    workspace.filter = .mac(mac.id)
+                    library.path = []
+                } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "laptopcomputer").font(.title3)
+                            .frame(width: 48, height: 48).background(HomeStyle.paper, in: Circle())
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(mac.label).font(.headline)
+                            if !library.registered(mac) {
+                                Text("登録解除済み").foregroundStyle(.secondary)
+                            } else if connection?.online == true {
+                                Label("接続中", systemImage: "circle.fill").foregroundStyle(.green)
+                            } else if let date = library.host(mac)?.lastConnected {
+                                Text("最終接続 \(date, format: .relative(presentation: .named))").foregroundStyle(.secondary)
+                            }
+                        }.font(.footnote)
+                        Spacer(minLength: 0)
+                        if let power = connection?.power { PiRemoteBattery(power: power).font(.caption) }
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Menu { removeButton(mac) } label: { HomeIcon(symbol: "ellipsis", surrounded: false) }
+                    .accessibilityLabel("\(mac.label) の管理")
+            }
+            if let connection {
+                PiRemoteStatus(connection: connection)
+                if connection.online {
+                    Divider()
+                    LabeledContent("作業フォルダ", value: "\(connection.folders.count)件")
+                    Button {
+                        workspace.filter = .mac(mac.id)
+                        library.path = []
+                    } label: {
+                        LabeledContent("進行中の作業") {
+                            Text("実行中 \(sessions.filter { $0.state == .running }.count)件・承認待ち \(sessions.filter { $0.state == .waiting }.count)件")
+                        }.frame(minHeight: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
+        .font(.subheadline)
+        .padding(20)
+        .background(HomeStyle.panel, in: .rect(cornerRadius: 22))
     }
 
     private func removeButton(_ mac: PiRemoteMac) -> some View {
@@ -278,106 +367,6 @@ struct PiRemoteBattery: View {
         .foregroundStyle(power.low ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(power.spoken)
-    }
-}
-
-// MARK: - Sessions
-
-private struct PiRemoteSessionList: View {
-    @Bindable var library: PiRemoteLibrary
-    let connection: PiRemoteConnection
-
-    var body: some View {
-        List {
-            if !connection.online {
-                PiRemoteStatus(connection: connection)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-            }
-            if let power = connection.power {
-                HStack {
-                    Text("Mac の電池")
-                    Spacer()
-                    PiRemoteBattery(power: power, explains: true)
-                }
-                .font(.subheadline)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(power.spoken)
-            }
-            if connection.online && !connection.supportsAIReview {
-                PiRemoteUpdateNeeded()
-            }
-            if let error = connection.sessionsError {
-                Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-            }
-            if let sessions = connection.sessions {
-                if sessions.isEmpty && connection.supportsAIReview {
-                    PiRemoteEmpty(symbol: "text.bubble", title: "まだ会話がありません",
-                                  text: "右上のボタンから、フォルダを選んで始められます。")
-                }
-                Section {
-                    ForEach(sessions) { session in
-                        NavigationLink(value: PiRemoteLibrary.Route.session(session.id)) { PiRemoteSessionRow(session: session) }
-                    }
-                }
-            } else if connection.online {
-                ProgressView("会話を読み込んでいます…")
-            }
-        }
-        .navigationTitle(connection.mac.label)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button { library.path = [.mac(connection.mac.id), .new] } label: { Label("新しい会話", systemImage: "square.and.pencil") }
-                    .disabled(!connection.online || !connection.supportsAIReview)
-            }
-        }
-        .refreshable { await connection.refreshSessions() }
-    }
-}
-
-/// A list gives the icons of its labels a wide column of their own.
-private struct PiRemoteTightLabel: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) {
-            configuration.icon
-            configuration.title
-        }
-    }
-}
-
-private struct PiRemoteSessionRow: View {
-    let session: PiRemoteSession
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(PiRemoteText.line(session.title.isEmpty ? "名前のない会話" : session.title)).lineLimit(2)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { details }
-                VStack(alignment: .leading, spacing: 4) { details }
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            if session.bot != nil {
-                Label("Botの依頼", systemImage: "bubble.left.and.text.bubble.right").font(.footnote).foregroundStyle(.tint)
-            }
-            if session.inTerminal {
-                Label("ターミナルで使用中", systemImage: "terminal").font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-        .labelStyle(PiRemoteTightLabel())
-        .padding(.vertical, 3)
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder private var details: some View {
-        switch session.state {
-        case .idle: EmptyView()
-        case .running: Label("作業中", systemImage: "circle.dotted").foregroundStyle(.tint)
-        case .waiting: Label("確認待ち", systemImage: "hand.raised.fill").foregroundStyle(.orange)
-        }
-        Label(PiRemoteText.line(session.folderName), systemImage: "folder").lineLimit(1)
-        Text(session.updated, format: .relative(presentation: .named)).lineLimit(1)
     }
 }
 
