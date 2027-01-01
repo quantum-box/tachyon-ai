@@ -51,6 +51,7 @@ struct MobileBotSchedule: View {
         }
         .disabled(chat.changing)
         .task { await chat.readTriggers() }
+        .homeSwipeBack(openChat)
         .sheet(isPresented: $editor) {
             if let triggers = chat.triggers { BotScheduleEditor(chat: chat, triggers: triggers) }
         }
@@ -192,6 +193,7 @@ struct MobileBotMemories: View {
             }.refreshable { await load() }
             OpenBotChat(chat: chat, action: openChat)
         }
+        .homeSwipeBack(openChat)
         .disabled(busy)
         .task { await load() }
         .confirmationDialog("この記憶を忘れさせますか？", isPresented: Binding(

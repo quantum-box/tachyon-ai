@@ -81,6 +81,17 @@ internal fun Message(text: String, user: Boolean, author: String, failed: Boolea
     }
 }
 
+/** Opens the keyboard once the screen has arrived. */
+@Composable
+internal fun rememberOpeningFocus(): FocusRequester {
+    val request = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(300)
+        request.requestFocus()
+    }
+    return request
+}
+
 @Composable
 internal fun MessageBar(
     chat: Chat, value: String, change: (String) -> Unit, hint: String,

@@ -123,11 +123,11 @@ struct MobileBots: View {
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        Group {
+        HomeStack(showsTop: library.chat != nil, back: library.close) { list } top: {
             if let chat = library.chat {
                 BotChatView(chat: chat, library: library, dictation: dictation)
                     .id(ObjectIdentifier(chat))
-            } else { list }
+            }
         }
         .botLibrary(library, models: models)
         .environment(icons)
@@ -139,7 +139,7 @@ struct MobileBots: View {
                 if !term.isEmpty || searching {
                     HomeButton(title: "検索を閉じる", symbol: "xmark") { query = ""; searching = false }
                 } else {
-                    HomeButton(title: "設定", symbol: "line.3.horizontal", action: settings)
+                    HomeButton(title: "設定", symbol: "gearshape", action: settings)
                 }
             } trailing: {
                 HomeButton(title: "Botを作成", symbol: "plus") { library.sheet = .create }
@@ -174,7 +174,7 @@ struct MobileBots: View {
             .refreshable { await library.refresh() }
             .scrollDismissesKeyboard(.interactively)
         }
-        .onAppear { icons.created = nil }
+        .onChange(of: library.chat == nil) { if library.chat == nil { icons.created = nil } }
     }
 
     @ViewBuilder private func section(_ title: String, bots: [BotInfo]) -> some View {

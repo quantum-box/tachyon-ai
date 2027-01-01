@@ -160,6 +160,22 @@ struct HomeHeader<Leading: View, Trailing: View>: View {
     }
 }
 
+extension View {
+    /// Keeps a title readable over text that scrolls beneath it. The system's
+    /// soft edge alone leaves that text legible behind the title.
+    func homeTitleBackdrop() -> some View {
+        background {
+            LinearGradient(stops: [.init(color: HomeStyle.paper.opacity(0.94), location: 0),
+                                   .init(color: HomeStyle.paper.opacity(0.94), location: 0.78),
+                                   .init(color: HomeStyle.paper.opacity(0), location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+                .padding(.bottom, -14)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 struct HomeSearch: View {
     let placeholder: String
     @Binding var query: String
@@ -185,7 +201,7 @@ struct HomeSearch: View {
         .padding(.leading, 15)
         .padding(.trailing, 8)
         .frame(minHeight: 44)
-        .glassEffect(.regular, in: .capsule)
+        .background(HomeStyle.fill, in: .capsule)
     }
 }
 

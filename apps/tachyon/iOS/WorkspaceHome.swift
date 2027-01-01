@@ -10,10 +10,15 @@ private struct WorkProject: Identifiable {
     }
     let id: Key
     let name: String
+    let computer: String
     let location: String
     var local: [PiRemoteSession] = []
     var remote: [CloudSession] = []
     var canStart = true
+
+    var active: Bool { local.contains { $0.state != .idle } || remote.contains { $0.latest.active } }
+    /// Left by scripts and checks. One that is working stays with the others.
+    var temporary: Bool { WorkspaceFolder.temporary(id.path) && !active }
 
     var updated: Date {
         local.first?.updated ?? (remote.first.flatMap { TachyonAPI.parseDate($0.latest.updatedAt) } ?? .distantPast)
@@ -27,6 +32,11 @@ struct WorkspaceHome: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var compactFilters = false
+    /// Projects that show every session, and whether the temporary folders do.
+    @State private var expanded: Set<WorkProject.Key> = []
+    @State private var showsTemporary = false
+    /// Sessions of a project before "もっと見る".
+    private static let few = 5
 
     private var cloud: WorkspaceCloud { workspace.cloud }
     private var macs: [PiRemoteMac] {
@@ -44,14 +54,15 @@ struct WorkspaceHome: View {
                 let folder = connection.folders.first { $0.path == path }
                 let location = mac.label + " · " + (folder?.shortPath ?? (sessions.allSatisfy { $0.bot != nil } ? name : path))
                 groups.append(WorkProject(id: .init(computer: .mac(mac.id), path: path),
-                                           name: PiRemoteText.line(name), location: PiRemoteText.line(location),
+                                           name: PiRemoteText.line(name), computer: PiRemoteText.line(mac.label),
+                                           location: PiRemoteText.line(location),
                                            local: sessions.sorted { $0.updatedAt > $1.updatedAt },
                                            canStart: folder != nil && connection.online && connection.supportsAIReview))
             }
         }
         if includesCloud {
             for (url, sessions) in Dictionary(grouping: cloud.sessions, by: { $0.repository ?? "" }) {
-                groups.append(WorkProject(id: .init(computer: .cloud, path: url), name: sessions[0].project,
+                groups.append(WorkProject(id: .init(computer: .cloud, path: url), name: sessions[0].project, computer: "クラウド",
                                           location: "クラウド · " + url.replacingOccurrences(of: "https://github.com/", with: ""),
                                           remote: sessions, canStart: cloud.permissions?.canStart == true && CloudRepository.valid(url)))
             }
@@ -62,19 +73,25 @@ struct WorkspaceHome: View {
     var body: some View {
         VStack(spacing: 0) {
             HomeHeader(title: "Workspace") {
-                HomeButton(title: "コンピュータ", symbol: "line.3.horizontal", action: manage)
+                EmptyView()
             } trailing: {
-                HomeButton(title: "コンピュータを管理", symbol: "ellipsis", action: manage)
+                HomeButton(title: "コンピュータを管理", symbol: "laptopcomputer", action: manage)
             }
             filterBar.padding(.top, 16)
                 .onGeometryChange(for: Bool.self) { $0.size.width < 405 } action: { compactFilters = $0 }
             ScrollView {
                 let list = projects
-                let repeated = Dictionary(grouping: list, by: \.name)
-                LazyVStack(alignment: .leading, spacing: 15) {
-                    Text("プロジェクト").font(.subheadline.bold()).padding(.top, 32)
-                    ForEach(list) { project in
-                        projectGroup(project, disambiguate: (repeated[project.name]?.count ?? 0) > 1)
+                let temporary = list.filter(\.temporary)
+                let named = Dictionary(grouping: list.filter { !$0.temporary }, by: \.name)
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    Text("プロジェクト").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                        .padding(.top, 24).accessibilityAddTraits(.isHeader)
+                    ForEach(list.filter { !$0.temporary }) { project in
+                        projectGroup(project, note: note(project, among: named[project.name] ?? []))
+                    }
+                    if !temporary.isEmpty {
+                        temporaryHeader(temporary.count)
+                        if showsTemporary { ForEach(temporary) { projectGroup($0, note: nil) } }
                     }
                     if list.isEmpty && !cloud.loading && !macs.contains(where: { library.connections[$0.id]?.sessions == nil }) {
                         PiRemoteEmpty(symbol: "folder", title: "まだセッションがありません",
@@ -101,11 +118,19 @@ struct WorkspaceHome: View {
                 workspace.filter = nil
             }
         }
-        .task(id: phase == .active && includesCloud && cloud.sessions.contains(where: { $0.latest.active })) {
-            while phase == .active && includesCloud && cloud.sessions.contains(where: { $0.latest.active }) {
+        .task(id: polls) {
+            while polls {
                 do { try await Task.sleep(for: .seconds(8)) } catch { return }
                 await cloud.refresh(polling: true)
             }
+        }
+    }
+
+    /// An open session covers this list and follows its own progress.
+    private var polls: Bool {
+        switch library.path.last {
+        case nil, .mac: phase == .active && includesCloud && cloud.sessions.contains { $0.latest.active }
+        default: false
         }
     }
 
@@ -143,15 +168,53 @@ struct WorkspaceHome: View {
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func projectGroup(_ project: WorkProject, disambiguate: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "folder").font(.title3)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(project.name).font(.headline).lineLimit(2)
-                    if disambiguate { Text(project.location).font(.caption).foregroundStyle(.secondary) }
+    /// Tells projects with the same name apart, without a path.
+    private func note(_ project: WorkProject, among same: [WorkProject]) -> String? {
+        guard same.count > 1 else { return nil }
+        guard same.count(where: { $0.id.computer == project.id.computer }) > 1 else { return project.computer }
+        let parent = ((project.id.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        return PiRemoteText.line(parent)
+    }
+
+    /// Stays inside its column, so that large text does not run into the name.
+    private var folderIcon: some View {
+        Image(systemName: "folder").font(.body).dynamicTypeSize(...DynamicTypeSize.xLarge).frame(width: 24)
+    }
+
+    private func temporaryHeader(_ count: Int) -> some View {
+        Button { withAnimation(.snappy) { showsTemporary.toggle() } } label: {
+            HStack(spacing: 12) {
+                folderIcon
+                Text("一時フォルダ").font(.callout)
+                Text("\(count)").font(.footnote).monospacedDigit()
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    .rotationEffect(.degrees(showsTemporary ? 90 : 0)).frame(width: 44)
+            }
+            .foregroundStyle(.secondary).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("一時フォルダ、\(count)件")
+        .accessibilityValue(showsTemporary ? "表示中" : "非表示")
+    }
+
+    private func projectGroup(_ project: WorkProject, note: String?) -> some View {
+        let all = expanded.contains(project.id)
+        // A session that is working is never behind "もっと見る".
+        let local = project.local.enumerated().filter { all || $0.offset < Self.few || $0.element.state != .idle }.map(\.element)
+        let remote = project.remote.enumerated().filter { all || $0.offset < Self.few || $0.element.latest.active }.map(\.element)
+        let hidden = project.local.count + project.remote.count - local.count - remote.count
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                folderIcon
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(project.name).font(.headline).lineLimit(1).layoutPriority(1)
+                    if let note { Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
                 }
-                Spacer()
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityHint(project.location)
+                Spacer(minLength: 0)
                 if project.canStart {
                     HomeButton(title: "\(project.name) で新しいセッション", symbol: "square.and.pencil", surrounded: false) {
                         workspace.prepare(library, computer: project.id.computer, folder: project.id.path, branch: project.remote.first?.branch)
@@ -159,50 +222,76 @@ struct WorkspaceHome: View {
                 }
             }
             .frame(minHeight: 44)
-            .accessibilityHint(project.location)
             if case .mac(let id) = project.id.computer {
-                ForEach(project.local) { session in
-                    let title = session.title.isEmpty ? "名前のないセッション" : PiRemoteText.line(session.title)
-                    let status = session.state == .waiting ? "承認待ち" : session.state == .running ? "実行中" : nil
-                    sessionRow(title, status, waiting: session.state == .waiting, bot: session.bot != nil) {
+                ForEach(local) { session in
+                    sessionRow(session.title.isEmpty ? "名前のないセッション" : PiRemoteText.line(session.title),
+                               session.state == .waiting ? .waiting : session.state == .running ? .running("実行中")
+                                   : session.bot != nil ? .bot : nil,
+                               bot: session.bot != nil && session.state != .idle) {
                         workspace.open(session, host: id, in: library)
                     }
                 }
             }
-            ForEach(project.remote) { session in
-                sessionRow(session.title, session.latest.active ? session.latest.state : nil) {
+            ForEach(remote) { session in
+                sessionRow(session.title, session.latest.active ? .running(session.latest.state)
+                           : session.latest.status == "failed" ? .failed : nil) {
                     library.path = [.cloud(session.latest.id)]
                 }
+            }
+            if hidden > 0 || (all && project.local.count + project.remote.count > Self.few) {
+                Button {
+                    withAnimation(.snappy) {
+                        if all { expanded.remove(project.id) } else { expanded.insert(project.id) }
+                    }
+                } label: {
+                    Text(all ? "少なく表示" : "もっと見る").font(.subheadline).foregroundStyle(.secondary)
+                        .padding(.leading, 36).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(all ? "\(project.name) を少なく表示" : "\(project.name) をもっと見る、残り\(hidden)件")
             }
         }
     }
 
-    private func sessionRow(_ name: String, _ status: String?, waiting: Bool = false,
-                            bot: Bool = false, open: @escaping () -> Void) -> some View {
+    private enum Mark {
+        case running(String), waiting, failed, bot
+
+        var label: String {
+            switch self {
+            case .running(let state): state
+            case .waiting: "承認待ち"
+            case .failed: "失敗"
+            case .bot: "Botの依頼"
+            }
+        }
+    }
+
+    /// One line for each session. Its state is only a mark at the end of the line.
+    private func sessionRow(_ name: String, _ mark: Mark?, bot: Bool = false, open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(name).font(.callout).lineLimit(2).multilineTextAlignment(.leading)
-                    if bot {
-                        Label("Botの依頼", systemImage: "bubble.left.and.text.bubble.right")
-                            .font(.footnote).foregroundStyle(.tint)
-                    }
-                }
+                Text(name).font(.callout).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                if let status {
-                    HStack(spacing: 6) {
-                        Circle().frame(width: 7, height: 7)
-                        Text(status).font(.caption.weight(.medium))
+                Group {
+                    switch mark {
+                    case .running: ProgressView().controlSize(.small)
+                    case .waiting: Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+                    case .failed: Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
+                    case .bot: Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(.secondary)
+                    case nil: EmptyView()
                     }
-                    .foregroundStyle(waiting ? .orange : .blue)
-                    .fixedSize(horizontal: true, vertical: false)
-                }
+                }.font(.footnote).frame(width: 44)
             }
-            .padding(.leading, 34).padding(.trailing, 8)
-            .padding(.vertical, typeSize.isAccessibilitySize || bot ? 9 : 0)
-            .frame(minHeight: 48)
+            .padding(.leading, 36)
+            .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityValue([mark?.label, bot ? "Botの依頼" : nil].compactMap { $0 }.joined(separator: "、"))
     }
 
     @ViewBuilder private var problems: some View {
@@ -264,7 +353,8 @@ struct WorkspaceHome: View {
                 HomeButton(title: "新しいセッション", symbol: "plus", surrounded: false) { workspace.prepare(library) }
                 Button { workspace.prepare(library) } label: {
                     Text("作業を依頼する").foregroundStyle(.secondary).font(.callout)
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                        .padding(.leading, 4)
                         .contentShape(Rectangle())
                 }
                 if voiceEnabled {

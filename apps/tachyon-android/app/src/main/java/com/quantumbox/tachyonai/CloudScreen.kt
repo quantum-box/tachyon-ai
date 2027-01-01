@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import kotlinx.coroutines.*
 
@@ -94,7 +95,7 @@ internal fun ColumnScope.CloudScreen(chat: Chat, cloud: WorkspaceCloud, work: Wo
     if (!enabled) LinearProgressIndicator(Modifier.fillMaxWidth())
     (notice ?: cloud.error)?.let { Text(it, Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium) }
     if (work.newCloud) {
-        if (cloud.permissions?.canStart == true) NewCloud(chat, cloud, enabled) { repo, branch, agent, text ->
+        if (cloud.permissions?.canStart == true) NewCloud(chat, cloud, work, enabled, busy) { repo, branch, agent, text ->
             confirm("クラウドで作業を開始しました。") {
                 cloud.submit(text, repo, branch, agent).also { if (drafts.cloud == text) drafts.cloud = "" }
             }
@@ -162,36 +163,61 @@ internal fun ColumnScope.CloudScreen(chat: Chat, cloud: WorkspaceCloud, work: Wo
         }, dismissButton = { TextButton(onClick = { warning = null }) { Text("キャンセル") } })
 }
 
+/** The chat before its first message, like the one of a Mac. */
 @Composable
-private fun NewCloud(chat: Chat, cloud: WorkspaceCloud, enabled: Boolean,
-                     start: (CloudRepo, String, String, String) -> Unit) {
-    var selected by remember { mutableStateOf<CloudRepo?>(null) }
-    var branch by remember { mutableStateOf("") }
+private fun ColumnScope.NewCloud(chat: Chat, cloud: WorkspaceCloud, work: Workspace, enabled: Boolean, starting: Boolean,
+                                 start: (CloudRepo, String, String, String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val focus = LocalFocusManager.current
+    val selected = work.cloudRepo
+    var branch by remember(selected) { mutableStateOf(selected?.branch.orEmpty()) }
+    var naming by remember { mutableStateOf(false) }
     var agent by remember { mutableStateOf("pi") }
     var choosing by remember { mutableStateOf(false) }
     val drafts = chat.workDrafts
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text("作業先", fontWeight = FontWeight.Bold)
-        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = enabled, onClick = { choosing = true }) {
-            Text(selected?.name ?: "リポジトリを選択")
-        }
-        OutlinedTextField(branch, { branch = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = enabled,
-            label = { Text("ブランチ") })
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (name in listOf("pi", "codex")) FilterChip(selected = name == agent, enabled = enabled,
-                onClick = { agent = name }, label = { Text(if (name == "pi") "Pi" else "Codex") })
-        }
-        OutlinedTextField(drafts.cloud, { drafts.cloud = it }, Modifier.fillMaxWidth(), minLines = 5, maxLines = 10,
-            label = { Text("依頼内容") }, enabled = enabled)
-        Text("自動でプッシュや PR 作成は行いません。上限は20ターン、予算は10米ドルです。利用料が発生します。",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Button(onClick = { selected?.let { start(it, branch, agent, drafts.cloud) } }, modifier = Modifier.fillMaxWidth(),
-            enabled = enabled && selected != null && drafts.cloud.isNotBlank()) { Text("クラウドで開始") }
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 22.dp),
+        verticalArrangement = if (starting) Arrangement.Top else Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        if (starting) {
+            Message(visible(drafts.cloud), true, "")
+            Text("クラウドで始めています…", Modifier.align(Alignment.End).padding(top = 6.dp),
+                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+        } else Text("何を頼みますか？", fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
+    Text("自動でプッシュや PR 作成は行いません。上限は20ターン、予算は10米ドルです。利用料が発生します。",
+        Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlacePicker(work, Place.Cloud, canCloud = true, enabled)
+        Picker(Modifier.weight(1f, fill = false), R.drawable.ic_folder, selected?.name?.substringAfterLast('/') ?: "リポジトリを選択",
+            "リポジトリ", enabled, false) { choosing = true }
+        if (selected != null) Picker(Modifier.weight(1f, fill = false), R.drawable.ic_diff, branch.ifBlank { "既定のブランチ" },
+            "ブランチ", enabled, false) { naming = true }
+    }
+    val request = rememberOpeningFocus()
+    Box(Modifier.padding(top = 4.dp, bottom = 10.dp)) {
+        MessageBar(chat, if (starting) "" else drafts.cloud, { drafts.cloud = it }, "作業を依頼する", actionLabel = "クラウドで開始",
+            enabled = enabled && selected != null && drafts.cloud.isNotBlank(),
+            action = {
+                focus.clearFocus()
+                selected?.let { start(it, branch, agent, drafts.cloud) }
+            },
+            dictate = { text -> drafts.cloud = listOf(drafts.cloud, text).filter(String::isNotBlank).joinToString("\n") },
+            voiceEnabled = enabled, request = request) {
+            var open by remember { mutableStateOf(false) }
+            Box {
+                Picker(Modifier, R.drawable.ic_sparkles, if (agent == "pi") "Pi" else "Codex", "エージェント", enabled, true) { open = true }
+                DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.surface) {
+                    for (name in listOf("pi", "codex")) DropdownMenuItem({ Text(if (name == "pi") "Pi" else "Codex") },
+                        { agent = name; open = false }, trailingIcon = { if (name == agent) Icon(Icons.Default.Check, "選択中") })
+                }
+            }
+        }
+    }
+    if (naming) AlertDialog(onDismissRequest = { naming = false }, title = { Text("ブランチ") },
+        text = { OutlinedTextField(branch, { branch = it }, singleLine = true, label = { Text("既定のブランチ") }) },
+        confirmButton = { TextButton(onClick = { naming = false }) { Text("完了") } })
     if (choosing) RepositoryDialog(cloud, chat::expire, { choosing = false }) {
-        selected = it
-        branch = it.branch
+        work.cloudRepo = it
         choosing = false
     }
 }
