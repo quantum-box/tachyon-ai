@@ -96,7 +96,7 @@ internal class RemoteNoise(
             } else {
                 // Verify the QR key before disclosing the phone's identity and label.
                 val learned = state.open(response.copyOfRange(32, 80))
-                require(MessageDigest.isEqual(learned, macKey)) { "登録しようとした Mac と接続先が異なります。" }
+                require(MessageDigest.isEqual(learned, macKey)) { "登録しようとしたコンピュータと接続先が異なります。" }
                 state.agree(ephemeral, macKey)
                 state.open(response.copyOfRange(80, response.size))
 

@@ -67,7 +67,7 @@ internal class MacController(
                 when (e) {
                     is AuthExpired -> expire()
                     is ApiError -> problem = e.message
-                    else -> problem = "Mac と通信できませんでした。操作を繰り返す前に Mac 側の状態を確認してください。"
+                    else -> problem = "コンピュータと通信できませんでした。操作を繰り返す前にコンピュータ側の状態を確認してください。"
                 }
             } finally {
                 if (isActive) busy = false
@@ -113,7 +113,7 @@ internal class MacController(
     }
 
     private suspend fun call(method: String, params: JSONObject = JSONObject()): JSONObject {
-        val socket = peer ?: throw ApiError("Mac に接続してください。")
+        val socket = peer ?: throw ApiError("コンピュータに接続してください。")
         val id = UUID.randomUUID().toString()
         val answer = CompletableDeferred<JSONObject>()
         waiting[id] = answer
@@ -142,7 +142,7 @@ internal class MacController(
         opening = null
         val pending = waiting.values.toList()
         waiting.clear()
-        pending.forEach { it.completeExceptionally(ApiError("接続が切れました。操作結果を Mac で確認してください。")) }
+        pending.forEach { it.completeExceptionally(ApiError("接続が切れました。操作結果をコンピュータで確認してください。")) }
     }
 
     fun close() {
@@ -230,7 +230,7 @@ internal class MacController(
             } catch (e: Exception) {
                 if (isActive) {
                     if (e is AuthExpired) expire()
-                    else problem = "接続できないか、接続が切れました。Mac 側の状態を確認してから再接続してください。"
+                    else problem = "接続できないか、接続が切れました。コンピュータ側の状態を確認してから再接続してください。"
                 }
             } finally {
                 if (connection == coroutineContext.job || isActive) clearConnection()
@@ -239,9 +239,9 @@ internal class MacController(
     }
 
     private fun refusal(error: JSONObject?) = when (error?.optString("code")) {
-        "chatgpt_login" -> "Mac で ChatGPT のログインを確かめられませんでした。Mac でログインし直すか、別のモデルを選んでください。"
+        "chatgpt_login" -> "コンピュータで ChatGPT のログインを確かめられませんでした。コンピュータでログインし直すか、別のモデルを選んでください。"
         "model_unavailable" -> "このモデルは使えませんでした。別のモデルを選んでください。"
-        else -> "Mac が操作を受け付けませんでした。状態を更新してください。"
+        else -> "コンピュータが操作を受け付けませんでした。状態を更新してください。"
     }
 
     fun refreshSessions() = perform { sessions = call("sessions.list").objects("sessions") }
@@ -268,12 +268,12 @@ internal class MacController(
                verified: Boolean = false) {
         if (busy) return
         perform {
-            if (!supportsAiReview) throw ApiError("新規作成には Mac の pi-remote を更新してください。")
+            if (!supportsAiReview) throw ApiError("新規作成にはコンピュータの pi-remote を更新してください。")
             require(folders.any { it.getString("path") == folder } && text.isNotBlank())
             val params = turn(text).put("folder", folder)
             // An older Mac would ignore the choice.
             if ((model != null && !supportsModelChoice) || (mode != MacMode.AiReview && !supportsModeChoice)) {
-                throw ApiError("始める前に選ぶには、Mac の pi-remote を更新してください。")
+                throw ApiError("始める前に選ぶには、コンピュータの pi-remote を更新してください。")
             }
             if (mode == MacMode.Auto && !verified) return@perform
             if (supportsModeChoice) params.put("mode", mode.value).put("verified", verified)
@@ -295,7 +295,7 @@ internal class MacController(
     fun listModels(folder: String) = perform {
         val result = call("models.forFolder", JSONObject().put("folder", folder))
         val found = result.objects("models")
-        if (found.isEmpty()) throw ApiError("Mac でモデルの一覧を取得できませんでした。もう一度お試しください。")
+        if (found.isEmpty()) throw ApiError("コンピュータでモデルの一覧を取得できませんでした。もう一度お試しください。")
         models = found
     }
 

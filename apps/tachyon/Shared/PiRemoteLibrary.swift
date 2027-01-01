@@ -35,7 +35,7 @@ final class PiRemotePairing {
                 self?.step = .confirm(Self.digits(wire.hash))
                 let name = try await Self.verdict(wire, timing)
                 try Task.checkCancellation()
-                let mac = PiRemoteMac(id: link.host, label: Self.label(name, fallback: "Mac"),
+                let mac = PiRemoteMac(id: link.host, label: Self.label(name, fallback: "コンピュータ"),
                                       macKey: link.key, privateKey: own.rawRepresentation)
                 try await save(mac)
                 self?.step = .done(mac)
@@ -84,20 +84,20 @@ final class PiRemotePairing {
 
     private static func text(_ error: Error) -> String {
         switch error {
-        case is Refused: return "Mac で登録が断られました。"
+        case is Refused: return "コンピュータで登録が断られました。"
         case PiRemoteWire.Failure.wrongMac:
-            return "QR コードを表示した Mac とは別の相手につながったため、中止しました。"
+            return "QR コードを表示したコンピュータとは別の相手につながったため、中止しました。"
         case PiRemoteWire.Failure.handshake:
-            return "この QR コードは使えません。Mac で新しいコードを表示して、もう一度読み取ってください。"
+            return "この QR コードは使えません。コンピュータで新しいコードを表示して、もう一度読み取ってください。"
         case let closed as PiRemoteClosed where closed.status == 409 || closed.code == 4001:
-            return "Mac につながりません。QR コードを表示したまま、もう一度お試しください。"
+            return "コンピュータにつながりません。QR コードを表示したまま、もう一度お試しください。"
         case let closed as PiRemoteClosed where closed.status == 429:
-            return "この Mac につないでいる端末が多すぎます。ほかの端末で画面を閉じてからお試しください。"
+            return "このコンピュータにつないでいる端末が多すぎます。ほかの端末で画面を閉じてからお試しください。"
         case is PiRemoteClosed:
-            return "登録が終わる前に接続が切れました。Mac で新しいコードを表示して、もう一度読み取ってください。"
+            return "登録が終わる前に接続が切れました。コンピュータで新しいコードを表示して、もう一度読み取ってください。"
         case is PiRemoteKeychain.Failure: return "この iPhone に登録を保存できませんでした。もう一度お試しください。"
         case TachyonAPI.APIError.http(404, _, _), TachyonAPI.APIError.http(403, _, _):
-            return "この Mac は登録できません。Mac とこのアプリで、同じアカウントとテナントを使っているか確かめてください。"
+            return "このコンピュータは登録できません。コンピュータとこのアプリで、同じアカウントとテナントを使っているか確かめてください。"
         default: return error.localizedDescription
         }
     }
@@ -140,6 +140,8 @@ final class PiRemoteLibrary {
     var presented = false
     /// The owner of this phone was verified for the screens that are open now.
     private(set) var unlocked = false
+    /// Whether opening Workspace asks for the owner. Answers to a computer ask in any case.
+    private(set) var asksOwner = true
     private(set) var lockProblem: String?
     var path: [Route] = []
 
@@ -182,6 +184,7 @@ final class PiRemoteLibrary {
     func switchAccount() {
         revision += 1
         // Nil when the app starts. Whoever signs in next is asked.
+        let wasSignedIn = signedIn
         if let entryKey { defaults.removeObject(forKey: entryKey) }
         closeAll()
         drafts = [:]
@@ -201,13 +204,15 @@ final class PiRemoteLibrary {
         pushToken = nil
         subscribed = []
         api = makeAPI()
+        if wasSignedIn, !signedIn { defaults.removeObject(forKey: Self.openKey) }
+        asksOwner = !defaults.bool(forKey: Self.openKey)
         load()
         wantsNotices = noticesKey.map(defaults.bool) ?? false
         followNotices()
     }
 
     private func load() {
-        do { macs = try store?.load() ?? [] } catch { self.error = "登録した Mac を読み出せませんでした。" }
+        do { macs = try store?.load() ?? [] } catch { self.error = "登録したコンピュータを読み出せませんでした。" }
     }
 
     func refresh() async {
@@ -385,6 +390,19 @@ final class PiRemoteLibrary {
 
     // MARK: - The open Mac
 
+    private static let openKey = "piRemoteOpensWithoutOwner"
+
+    /// Only the owner can turn the question off.
+    func setAsksOwner(_ asks: Bool) async {
+        guard signedIn, asks != asksOwner else { return }
+        let current = revision
+        if !asks {
+            guard (try? await verifier.verify(fresh: true)) != nil, current == revision else { return }
+        }
+        defaults.set(!asks, forKey: Self.openKey)
+        asksOwner = asks
+    }
+
     private var entryKey: String? { api.map { "piRemoteEntry.\($0.scope)" } }
 
     private var entered: Bool {
@@ -393,12 +411,12 @@ final class PiRemoteLibrary {
         return entry.opens(at: moment())
     }
 
-    /// Asks for the owner once in 8 hours. Tools on a Mac may run without another question.
+    /// Asks for the owner once in 8 hours, unless the owner turned that off. Tools on a Mac may run without another question.
     func unlock() async {
         guard presented, signedIn, !unlocked, !inBackground else { return }
         let current = revision
         lockProblem = nil
-        if entered {
+        if !asksOwner || entered {
             unlocked = true
             return follow()
         }
@@ -466,7 +484,7 @@ final class PiRemoteLibrary {
 
     func enteredForeground() {
         inBackground = false
-        if verifier.enteredForeground(), !entered { unlocked = false }
+        if verifier.enteredForeground(), asksOwner, !entered { unlocked = false }
         if unlocked { follow() }
     }
 }

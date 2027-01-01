@@ -71,14 +71,14 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
             val host = mac.active ?: continue
             if (!mac.online) item {
                 Text(visible(host.name), fontWeight = FontWeight.SemiBold)
-                if (mac.problem == null) Text("Mac に接続中…", color = colors.onSurfaceVariant)
+                if (mac.problem == null) Text("コンピュータに接続中…", color = colors.onSurfaceVariant)
                 else {
                     Text(mac.problem.orEmpty(), color = colors.error)
                     OutlinedButton(onClick = { mac.connect(host) }) { Text("再接続") }
                 }
             } else if (mac.problem != null || !mac.supportsAiReview || (filter != null && mac.power != null)) item {
                 mac.problem?.let { Text(it, color = colors.error) }
-                if (!mac.supportsAiReview) Text("新規作成には Mac の pi-remote を更新してください。",
+                if (!mac.supportsAiReview) Text("新規作成にはコンピュータの pi-remote を更新してください。",
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 if (filter != null) mac.power?.let {
                     Text(it.description, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -164,7 +164,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                     else -> "まだセッションがありません"
                 }, Modifier.padding(vertical = 14.dp), color = colors.onSurfaceVariant)
                 if (query.isEmpty() && filter != Place.Cloud && directory.enabled && hosts.isEmpty()) {
-                    OutlinedButton(onClick = { work.management = true }) { Text("Mac を登録") }
+                    OutlinedButton(onClick = { work.management = true }) { Text("コンピュータを登録") }
                 }
             }
         }
@@ -189,7 +189,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
 internal fun PlacePicker(work: Workspace, current: Place, canCloud: Boolean, enabled: Boolean, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     val macs = work.computers.values.filter { it.online && it.supportsAiReview && it.folders.isNotEmpty() }.mapNotNull { it.active }
-    val name = (current as? Place.Mac)?.let { place -> macs.find { it.id == place.id }?.name ?: "Mac" } ?: "クラウド"
+    val name = (current as? Place.Mac)?.let { place -> macs.find { it.id == place.id }?.name ?: "コンピュータ" } ?: "クラウド"
     Box(modifier) {
         Picker(Modifier, if (current == Place.Cloud) R.drawable.ic_layers else R.drawable.ic_mac, visible(name), "コンピュータ", enabled, true) { open = true }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = MaterialTheme.colorScheme.surface) {

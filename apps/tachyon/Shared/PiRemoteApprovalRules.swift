@@ -34,7 +34,7 @@ final class PiRemoteVerifier {
     enum Failure: Error { case cancelled, noPasscode }
 
     static let lifetime: Duration = .seconds(300)
-    static let needsPasscode = "Mac を操作するには、この iPhone にパスコードを設定してください。"
+    static let needsPasscode = "コンピュータを操作するには、この iPhone にパスコードを設定してください。"
 
     private let now: () -> ContinuousClock.Instant
     private let authenticate: () async throws -> Void
@@ -81,7 +81,7 @@ final class PiRemoteVerifier {
         let context = LAContext()
         do {
             guard try await context.evaluatePolicy(.deviceOwnerAuthentication,
-                                                   localizedReason: "Mac での操作を許可します") else {
+                                                   localizedReason: "コンピュータでの操作を許可します") else {
                 throw Failure.cancelled
             }
         } catch let error as LAError where error.code == .passcodeNotSet {

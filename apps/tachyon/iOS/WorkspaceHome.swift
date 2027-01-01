@@ -146,7 +146,7 @@ struct WorkspaceHome: View {
                 }.padding(.leading, 2)
             }
             if library.enabled {
-                HomeButton(title: "Mac を追加", symbol: "plus", surrounded: false) { workspace.pairing = true }
+                HomeButton(title: "コンピュータを追加", symbol: "plus", surrounded: false) { workspace.pairing = true }
             }
         }
         .homeColumn(inset: 20)

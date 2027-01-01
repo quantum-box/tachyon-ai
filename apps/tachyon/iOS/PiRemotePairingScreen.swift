@@ -16,7 +16,7 @@ struct PiRemotePairingScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HomeHeader(title: "Mac を追加") {
+            HomeHeader(title: "コンピュータを追加") {
                 HomeButton(title: "閉じる", symbol: "xmark") { dismiss() }
             } trailing: {
                 if case .done = library.pairing?.step {
@@ -32,12 +32,12 @@ struct PiRemotePairingScreen: View {
     private var reading: some View {
         ScrollView {
             VStack(spacing: 20) {
-                Text("MacのQRコードを読み取る").font(.title2.bold()).padding(.top, 42)
-                Text("自分のMacに表示したコードを使ってください。")
+                Text("コンピュータのQRコードを読み取る").font(.title2.bold()).padding(.top, 42)
+                Text("自分のMacやLinuxサーバーに表示したコードを使ってください。")
                     .font(.subheadline).foregroundStyle(.secondary)
                 scanArea.padding(.top, 12)
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Macでの準備").font(.headline)
+                    Text("コンピュータでの準備").font(.headline)
                     Text("ターミナルを開いて、次のコマンドを実行するとペアリング用のQRコードが表示されます。")
                         .font(.subheadline).foregroundStyle(.secondary).lineSpacing(5)
                     Button {
@@ -79,7 +79,7 @@ struct PiRemotePairingScreen: View {
                         Button("このリンクで登録") { use(pasted) }
                             .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     } footer: {
-                        Text("自分の Mac のターミナルに表示されたリンクだけを使ってください。")
+                        Text("自分のコンピュータのターミナルに表示されたリンクだけを使ってください。")
                     }
                     if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
                 }
@@ -156,9 +156,9 @@ struct PiRemotePairingScreen: View {
                 switch step {
                 case .connecting:
                     ProgressView().controlSize(.large)
-                    Text("Mac に接続しています…").font(.headline)
+                    Text("コンピュータに接続しています…").font(.headline)
                 case .confirm(let digits):
-                    Text("Mac にも同じ数字が出ていますか？").font(.title3.weight(.semibold))
+                    Text("コンピュータにも同じ数字が出ていますか？").font(.title3.weight(.semibold))
                     Text(digits.prefix(3) + " " + digits.suffix(3))
                         .font(.system(.largeTitle, design: .monospaced, weight: .bold))
                         .minimumScaleFactor(0.5)
@@ -167,14 +167,14 @@ struct PiRemotePairingScreen: View {
                         .padding(.vertical, 14)
                         .background(.quaternary, in: .rect(cornerRadius: 16))
                         .accessibilityLabel(digits.map(String.init).joined(separator: " "))
-                    Text("同じなら、Mac で許可してください。違うときは、Mac で断ってこの画面をキャンセルしてください。")
+                    Text("同じなら、コンピュータで許可してください。違うときは、コンピュータで断ってこの画面をキャンセルしてください。")
                         .foregroundStyle(.secondary)
-                    ProgressView("Mac での許可を待っています…").font(.callout).padding(.top, 8)
+                    ProgressView("コンピュータでの許可を待っています…").font(.callout).padding(.top, 8)
                 case .done(let mac):
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 52)).foregroundStyle(.green)
                         .accessibilityHidden(true)
                     Text("「\(mac.label)」を追加しました").font(.title3.weight(.semibold))
-                    Text("一覧から選ぶと、Mac の pi を操作できます。").foregroundStyle(.secondary)
+                    Text("一覧から選ぶと、コンピュータの pi を操作できます。").foregroundStyle(.secondary)
                 case .failed(let reason):
                     Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 44)).foregroundStyle(.orange)
                         .accessibilityHidden(true)
