@@ -44,6 +44,7 @@ final class WorkRequest: Identifiable {
 @Observable @MainActor
 final class WorkspaceState {
     let cloud: WorkspaceCloud
+    let archivedCloud: WorkspaceCloud
     var filter: WorkComputer?
     var pairing = false
     var microphone = false
@@ -53,6 +54,7 @@ final class WorkspaceState {
 
     init(api: WorkspaceCloudAPI? = nil) {
         cloud = WorkspaceCloud(api: api)
+        archivedCloud = WorkspaceCloud(api: api, archived: true)
     }
 
     func open(_ session: PiRemoteSession, host: String, in library: PiRemoteLibrary) {

@@ -197,6 +197,32 @@ final class WorkspaceCloudTests: XCTestCase {
         XCTAssertFalse(cloud.loading)
     }
 
+    func testArchivingMovesACloudSessionBetweenTheLists() async throws {
+        var away = false
+        var calls: [String] = []
+        let api = WorkspaceCloudAPI { method, path, query, body in
+            if method == "PATCH" {
+                calls.append(path)
+                away = try XCTUnwrap((body as? [String: Bool])?["archived"])
+                return Data("{}".utf8)
+            }
+            let listed = self.job("01", session: "a")
+            return try self.page((query["archived"] == "true") == away ? [listed, self.job("02", session: "a")] : [])
+        }
+        let cloud = WorkspaceCloud(api: api), archive = WorkspaceCloud(api: api, archived: true)
+        await cloud.refresh()
+        await archive.refresh()
+        XCTAssertTrue(archive.sessions.isEmpty)
+        try await cloud.move(XCTUnwrap(cloud.sessions.first))
+        XCTAssertTrue(away)
+        XCTAssertTrue(cloud.sessions.isEmpty)
+        await archive.refresh()
+        try await archive.move(XCTUnwrap(archive.sessions.first))
+        XCTAssertFalse(away)
+        XCTAssertTrue(archive.sessions.isEmpty)
+        XCTAssertEqual(calls, Array(repeating: "v1/agent/cloud-coding-jobs/02/session", count: 2))
+    }
+
     func testManualRefreshRestartsPollingForLateAndResumedCloudTurns() async throws {
         var jobs: [Object] = []
         let cloud = WorkspaceCloud(api: WorkspaceCloudAPI { _, _, _, _ in try self.page(jobs) })
@@ -273,6 +299,7 @@ final class WorkspaceCloudTests: XCTestCase {
         for name in ["", "..", "../../another", "a?job=other", "a#fragment"] {
             do { _ = try await api.turn(name); XCTFail("Unexpected success") } catch {}
             do { try await api.cancel(name); XCTFail("Unexpected success") } catch {}
+            do { try await api.setArchived(true, name); XCTFail("Unexpected success") } catch {}
         }
         let denied = CloudCapabilities(canCreate: false, canCancel: false, canSelectRepository: false,
                                        canClonePrivateRepositories: false)

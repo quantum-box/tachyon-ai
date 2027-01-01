@@ -3,6 +3,7 @@ package com.quantumbox.tachyonai
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.espresso.Espresso
 import org.junit.Rule
 import org.junit.Test
 
@@ -102,6 +103,38 @@ class MacScreenTest {
         ui.onNodeWithText("Reply with OK").assertIsDisplayed()
         ui.onNodeWithText("一時フォルダ").performClick()
         ui.onNodeWithText("Reply with OK").assertDoesNotExist()
+    }
+
+    @Test fun aLongPressArchivesRestoresAndDeletesAfterAQuestion() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        val title = "テストの結果を確認"
+        ui.onNodeWithText("README に起動手順を追加").performTouchInput { longClick() }
+        ui.onNodeWithText("アーカイブ").assertIsNotEnabled()
+        ui.onNodeWithText("削除").assertIsNotEnabled()
+        Espresso.pressBack()
+        ui.onNodeWithText("ログイン画面の文言を直す").performTouchInput { longClick() }
+        ui.onNodeWithText("アーカイブ").assertIsEnabled()
+        ui.onNodeWithText("削除").assertDoesNotExist()
+        Espresso.pressBack()
+        ui.onNodeWithText(title).performTouchInput { longClick() }
+        ui.onNodeWithText("アーカイブ").performClick()
+        ui.onNodeWithText(title).assertDoesNotExist()
+        ui.onNodeWithContentDescription("アーカイブ済み").performClick()
+        ui.onNodeWithText(title).performClick()
+        ui.onNodeWithText("デモのテストはすべて成功しました。").assertIsDisplayed()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithContentDescription("$title を一覧に戻す").performClick()
+        ui.onNodeWithText("アーカイブした会話はありません").assertIsDisplayed()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText(title).performTouchInput { longClick() }
+        ui.onNodeWithText("削除").performClick()
+        ui.onNodeWithText("作業フォルダやコードは消えません", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("キャンセル").performClick()
+        ui.onNodeWithText(title).performTouchInput { longClick() }
+        ui.onNodeWithText("削除").performClick()
+        ui.onNodeWithText("削除する").performClick()
+        ui.onNodeWithText(title).assertDoesNotExist()
     }
 
     @Test fun newWorkOpensAsAChatFromTheBarOrFromItsProject() {

@@ -97,6 +97,8 @@ struct PiRemoteScreen: View {
                     Text("このコンピュータに接続できません。").foregroundStyle(.secondary)
                 }
             }
+        case .archive:
+            WorkspaceArchive(library: library, workspace: workspace)
         case .cloud(let id):
             CloudSessionScreen(library: library, cloud: workspace.cloud, jobID: id, dictation: dictation)
                 .id(id)

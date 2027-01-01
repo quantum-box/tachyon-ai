@@ -1353,6 +1353,44 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertNil(mac.requests.last { $0.method == "session.createWithModel" }?.params["mode"])
     }
 
+    func testArchivingAndDeletingMoveOnlyWhatTheMacAccepted() async throws {
+        let connection = try await open()
+        mac.sessions.append(PiRemoteFakeMac.session("junk", "Reply with OK"))
+        mac.sessions.append(PiRemoteFakeMac.session("busy", "作業中", state: "running"))
+        await connection.refreshSessions()
+        let before = connection.sessions?.map(\.id).sorted()
+        XCTAssertNil(connection.archived)
+        try await connection.setArchived(true, "junk")
+        XCTAssertEqual(connection.sessions?.contains { $0.id == "junk" }, false)
+        try await connection.refreshArchive()
+        XCTAssertEqual(connection.archived?.map(\.id), ["junk"])
+        try await connection.setArchived(false, "junk")
+        XCTAssertEqual(connection.archived, [])
+        await connection.refreshSessions()
+        XCTAssertEqual(connection.sessions?.map(\.id).sorted(), before)
+
+        for body in [{ try await connection.setArchived(true, "busy") }, { try await connection.delete("busy") }]
+            as [@MainActor () async throws -> Void] {
+            do { try await body(); XCTFail("a running session") } catch PiRemoteFailure.refused(let code, _) {
+                XCTAssertEqual(code, "busy")
+            }
+        }
+        XCTAssertEqual(connection.sessions?.contains { $0.id == "busy" }, true)
+        try await connection.delete("junk")
+        XCTAssertEqual(connection.sessions?.contains { $0.id == "junk" }, false)
+        XCTAssertFalse(mac.sessions.contains { $0["id"] as? String == "junk" })
+    }
+
+    func testAnOlderMacIsNotAskedToArchive() async throws {
+        mac.supportsArchive = false
+        let connection = try await open()
+        for body in [{ try await connection.setArchived(true, "s1") }, { try await connection.delete("s1") },
+                     { try await connection.refreshArchive() }] as [@MainActor () async throws -> Void] {
+            do { try await body(); XCTFail("an older Mac") } catch { XCTAssertEqual(error as? PiRemoteFailure, .version) }
+        }
+        XCTAssertEqual(count("session.archive") + count("session.delete"), 0)
+    }
+
     func testAnOlderMacIsNeverSentAChoiceItWouldIgnore() async throws {
         mac.supportsModelChoice = false
         mac.supportsModeChoice = false

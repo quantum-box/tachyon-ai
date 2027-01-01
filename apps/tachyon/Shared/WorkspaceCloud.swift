@@ -151,8 +151,8 @@ struct WorkspaceCloudAPI {
         let nextCursor: String?
     }
 
-    func list(cursor: String? = nil) async throws -> Page {
-        var query = ["limit": "50", "archived": "false"]
+    func list(cursor: String? = nil, archived: Bool = false) async throws -> Page {
+        var query = ["limit": "50", "archived": String(archived)]
         query["cursor"] = cursor
         return try BotAPI.decode(await request("GET", Self.jobs, query, nil))
     }
@@ -180,6 +180,12 @@ struct WorkspaceCloudAPI {
     func cancel(_ id: String) async throws {
         try check(id)
         _ = try await request("POST", "\(Self.jobs)/\(id)/cancel", [:], nil)
+    }
+
+    /// Any job of a session stands for all of its jobs.
+    func setArchived(_ on: Bool, _ id: String) async throws {
+        try check(id)
+        _ = try await request("PATCH", "\(Self.jobs)/\(id)/session", [:], ["archived": on])
     }
 
     enum Action {
@@ -215,6 +221,8 @@ struct WorkspaceCloudAPI {
 @Observable @MainActor
 final class WorkspaceCloud {
     let api: WorkspaceCloudAPI?
+    /// Whether this lists what the person put away, or everything else.
+    let archived: Bool
     private(set) var permissions: CloudCapabilities?
     private(set) var sessions: [CloudSession] = []
     private(set) var loading = false
@@ -224,8 +232,9 @@ final class WorkspaceCloud {
     @ObservationIgnored private var pages: [WorkspaceCloudAPI.Page] = []
     var drafts: [String: String] = [:]
 
-    init(api: WorkspaceCloudAPI?) {
+    init(api: WorkspaceCloudAPI?, archived: Bool = false) {
         self.api = api
+        self.archived = archived
     }
 
     static func message(_ error: Error) -> String {
@@ -239,6 +248,14 @@ final class WorkspaceCloud {
         default:
             return BotLibrary.message(error)
         }
+    }
+
+    /// Moves a session between this list and the other one.
+    func move(_ session: CloudSession) async throws {
+        guard let api, !session.latest.active else { return }
+        try await api.setArchived(!archived, session.latest.id)
+        sessions.removeAll { $0.id == session.id }
+        await refresh()
     }
 
     func session(containing job: String) -> CloudSession? {
@@ -266,7 +283,7 @@ final class WorkspaceCloud {
                    !pages[index].jobs.contains(where: \.active) {
                     page = pages[index]
                 } else {
-                    page = try await api.list(cursor: after)
+                    page = try await api.list(cursor: after, archived: archived)
                     guard mine == revision, !Task.isCancelled else { return }
                     permissions = page.capabilities
                 }

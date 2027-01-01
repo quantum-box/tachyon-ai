@@ -27,6 +27,7 @@ private class DemoSession(val id: String, val folder: String, val title: String,
     var change = ""
     var approval: JSONObject? = null
     var job: Job? = null
+    var archived = false
     val items = mutableListOf<JSONObject>()
     fun add(kind: String, text: String): JSONObject {
         val row = obj("id" to items.size.toString(), "kind" to kind, "text" to text)
@@ -145,12 +146,13 @@ private class DemoMac : Macs {
             val result = JSONObject()
             when (method) {
                 "hello" -> {
-                    result.put("protocol", 1).put("aiReview", true).put("model_selection", true).put("mode_selection", true).put("folders", JSONArray(listOf(PROJECT, PI).map {
+                    result.put("protocol", 1).put("aiReview", true).put("model_selection", true).put("mode_selection", true).put("session_archive", true).put("folders", JSONArray(listOf(PROJECT, PI).map {
                         obj("path" to it, "name" to it.substringAfterLast('/'))
                     }))
                     update(obj("type" to "power", "power" to obj("percent" to 78, "plugged" to false)))
                 }
-                "sessions.list" -> result.put("sessions", JSONArray(sessions.map { it.summary() }))
+                "sessions.list" -> result.put("sessions", JSONArray(sessions
+                    .filter { it.archived == params.optBoolean("archived") }.map { it.summary() }))
                 "session.create", "session.createWithModel" -> {
                     val text = params.getString("text")
                     val session = DemoSession((sessions.size + 1).toString(), params.getString("folder"), text.take(32))
@@ -192,6 +194,14 @@ private class DemoMac : Macs {
                                 }
                             } else line("notice", "作業を停止しました。")
                             status("idle")
+                        }
+                        "session.archive" -> {
+                            archived = params.getBoolean("archived")
+                            update(obj("type" to "sessions"))
+                        }
+                        "session.delete" -> {
+                            sessions.remove(this)
+                            update(obj("type" to "sessions"))
                         }
                         "session.close" -> Unit
                         else -> error("Unknown demo method")

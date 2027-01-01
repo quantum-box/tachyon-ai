@@ -99,6 +99,7 @@ final class PiRemoteConnection {
 
     private enum Method: String {
         case hello, list = "sessions.list", open = "session.open", close = "session.close"
+        case archive = "session.archive", delete = "session.delete"
         case create = "session.create", createWithModel = "session.createWithModel", prompt = "session.prompt", abort = "session.abort"
         case models = "models.list", folderModels = "models.forFolder", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff"
 
@@ -110,7 +111,7 @@ final class PiRemoteConnection {
             switch self {
             case .hello, .list, .open, .close: .fresh
             case .models, .folderModels, .diff: .read
-            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer: .act
+            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete: .act
             }
         }
     }
@@ -133,12 +134,15 @@ final class PiRemoteConnection {
     /// What can be chosen before a session starts.
     private(set) var supportsModelChoice = false
     private(set) var supportsModeChoice = false
+    private(set) var supportsArchive = false
     var modes: [PiRemoteMode] { supportsAIReview ? PiRemoteMode.allCases : [.confirm, .auto] }
     /// As of now, so only while connected. Nil for an older Mac, or one without a battery.
     var power: PiRemotePower? { online ? lastPower : nil }
     private var lastPower: PiRemotePower?
     private(set) var sessions: [PiRemoteSession]?
     private(set) var sessionsError: String?
+    /// What the person put away. Nil until it was asked for.
+    private(set) var archived: [PiRemoteSession]?
 
     /// The session on screen.
     private(set) var openID: String?
@@ -211,6 +215,7 @@ final class PiRemoteConnection {
         openID = nil
         transcript = nil
         sessions = nil
+        archived = nil
         folders = []
         drafts = [:]
         sending = [:]
@@ -306,6 +311,7 @@ final class PiRemoteConnection {
         supportsAIReview = hello.aiReview == true
         supportsModelChoice = hello.modelSelection == true
         supportsModeChoice = hello.modeSelection == true
+        supportsArchive = hello.sessionArchive == true
         gaps = 0
         status = .online
         let now = ContinuousClock.now
@@ -390,6 +396,30 @@ final class PiRemoteConnection {
 
     // MARK: - Sessions
 
+    private struct SessionList: Decodable, Sendable { let sessions: [PiRemoteSession] }
+
+    func refreshArchive() async throws {
+        guard supportsArchive else { throw PiRemoteFailure.version }
+        let list: SessionList = try await call(.list, ["archived": true])
+        archived = list.sessions
+    }
+
+    /// Only the list changes. The Mac says so to every phone, which brings a restored session back.
+    func setArchived(_ on: Bool, _ id: String) async throws {
+        guard supportsArchive else { throw PiRemoteFailure.version }
+        let _: Nothing = try await call(.archive, ["session": id, "archived": on])
+        if on { sessions?.removeAll { $0.id == id } } else { archived?.removeAll { $0.id == id } }
+    }
+
+    /// Removes the conversation from the Mac for good. Its folder stays.
+    func delete(_ id: String) async throws {
+        guard supportsArchive else { throw PiRemoteFailure.version }
+        let _: Nothing = try await call(.delete, ["session": id])
+        sessions?.removeAll { $0.id == id }
+        archived?.removeAll { $0.id == id }
+        drafts[id] = nil
+    }
+
     func refreshSessions() async {
         guard !listing else {
             listAgain = true
@@ -397,11 +427,10 @@ final class PiRemoteConnection {
         }
         listing = true
         defer { listing = false }
-        struct List: Decodable, Sendable { let sessions: [PiRemoteSession] }
         repeat {
             listAgain = false
             do {
-                let list: List = try await call(.list)
+                let list: SessionList = try await call(.list)
                 sessions = list.sessions
                 sessionsError = nil
             } catch PiRemoteFailure.disconnected {

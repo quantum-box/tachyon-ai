@@ -59,6 +59,8 @@ struct PiRemoteHello: Decodable, Sendable {
     let modelSelection: Bool?
     /// The mode too.
     let modeSelection: Bool?
+    /// Sessions can be archived and deleted.
+    let sessionArchive: Bool?
 }
 
 struct PiRemotePower: Decodable, Equatable, Sendable {

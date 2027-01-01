@@ -104,6 +104,8 @@ class ChatTest {
             }
         }
         val chat = Chat(login, api, backgroundScope) {}
+        // Sending needs the model, which loads in the background.
+        runCurrent()
         chat.book.load(null)
         assertTrue(chat.book.save(project))
         chat.open(null, project.id)
