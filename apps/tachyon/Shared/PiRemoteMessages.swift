@@ -118,6 +118,16 @@ struct PiRemoteSession: Decodable, Equatable, Identifiable, Sendable {
     let updatedAt: Double
     var state: State
     let inTerminal: Bool
+    /// Work that a Tachyon Bot asked the Mac to do. Only the Bot continues it.
+    var bot: Bot?
+
+    struct Bot: Decodable, Equatable, Sendable {
+        let pullRequest: String?
+
+        var link: URL? {
+            pullRequest.flatMap(URL.init).flatMap { $0.scheme == "https" && $0.host() == "github.com" ? $0 : nil }
+        }
+    }
 
     var updated: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
 }

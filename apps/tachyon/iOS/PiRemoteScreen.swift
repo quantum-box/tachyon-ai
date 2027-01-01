@@ -358,6 +358,9 @@ private struct PiRemoteSessionRow: View {
             }
             .font(.footnote)
             .foregroundStyle(.secondary)
+            if session.bot != nil {
+                Label("Botの依頼", systemImage: "bubble.left.and.text.bubble.right").font(.footnote).foregroundStyle(.tint)
+            }
             if session.inTerminal {
                 Label("ターミナルで使用中", systemImage: "terminal").font(.footnote).foregroundStyle(.secondary)
             }

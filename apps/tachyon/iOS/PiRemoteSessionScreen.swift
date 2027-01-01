@@ -24,6 +24,10 @@ struct PiRemoteSessionScreen: View {
     }
 
     private var session: PiRemoteSession? { connection.transcript?.session }
+    /// The list hears of a pull request that was made after this opened.
+    private var bot: PiRemoteSession.Bot? {
+        session?.bot.map { opened in connection.sessions?.first { $0.id == id }?.bot ?? opened }
+    }
     private var id: String { connection.openID ?? "" }
     private var running: Bool { session.map { $0.state != .idle } ?? false }
 
@@ -40,8 +44,10 @@ struct PiRemoteSessionScreen: View {
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button("変更を見る", systemImage: "plus.forwardslash.minus") { sheet = .diff }
-                        Button(running ? "モデル（作業が終わると変更できます）" : "モデルを変更", systemImage: "cpu") { sheet = .models }
-                            .disabled(running)
+                        if bot == nil {
+                            Button(running ? "モデル（作業が終わると変更できます）" : "モデルを変更", systemImage: "cpu") { sheet = .models }
+                                .disabled(running)
+                        }
                     } label: { Label("この会話のメニュー", systemImage: "ellipsis") }
                         .disabled(session == nil || !connection.online)
                 }
@@ -68,7 +74,7 @@ struct PiRemoteSessionScreen: View {
                 if let power = connection.power { PiRemoteBattery(power: power).font(.footnote) }
             }
             if let session {
-                Text(PiRemoteText.line(session.folder))
+                Text(PiRemoteText.line(bot == nil ? session.folder : session.folderName))
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(typeSize.isAccessibilitySize ? 3 : 2)
@@ -151,7 +157,7 @@ struct PiRemoteSessionScreen: View {
             }
             .frame(maxWidth: ChatLayout.columnWidth)
             .padding(.horizontal, ChatLayout.inset)
-            if session != nil { composer }
+            if let bot { botNote(bot) } else if session != nil { composer }
         }
         .padding(.top, 6)
     }
@@ -181,6 +187,19 @@ struct PiRemoteSessionScreen: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint("内容を見て、許可か拒否を選びます")
+    }
+
+    /// Takes the place of the composer.
+    private func botNote(_ bot: PiRemoteSession.Bot) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Botの依頼", systemImage: "bubble.left.and.text.bubble.right").font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+            Text("ここでは内容を見られます。続きの指示は Bot の会話から送ってください。").font(.callout)
+            if let link = bot.link {
+                Link(destination: link) { Label("PR を開く", systemImage: "arrow.up.right.square") }.font(.callout)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(ComposerPanel(focused: false))
     }
 
     private var composer: some View {
