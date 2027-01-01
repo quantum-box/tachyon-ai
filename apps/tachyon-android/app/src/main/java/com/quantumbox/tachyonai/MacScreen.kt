@@ -167,10 +167,14 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             } else if (event == Lifecycle.Event.ON_START) access.comeBack { directory.refresh() }
         }
         lifecycle.addObserver(observer)
+        // As on iPhone, the app switcher hides the Workspace; the user's own screen captures still work.
+        val hidesRecents = !chat.isDemo && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        if (hidesRecents) activity.setRecentsScreenshotEnabled(false)
         onDispose {
             lifecycle.removeObserver(observer)
             access.lock()
             work.close()
+            if (hidesRecents) activity.setRecentsScreenshotEnabled(true)
         }
     }
     LaunchedEffect(Unit) { access.enter { directory.refresh() } }
