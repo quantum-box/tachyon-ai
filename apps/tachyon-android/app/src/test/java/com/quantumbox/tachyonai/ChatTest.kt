@@ -13,14 +13,14 @@ class ChatTest {
 
     private class OfflineAfterCreation : ChatApi {
         var requests = 0
-        override suspend fun create() = "new"
+        override suspend fun create(projectId: String?) = "new"
         override suspend fun sessions() = emptyList<Session>()
         override suspend fun models() = listOf(Model("openai/gpt-6", "GPT-6"))
         override suspend fun history(id: String) = listOf(
             Event.User("質問"), Event.Text("ひと"), Event.Text("こと"),
             Event.Text("結論", completion = true), Event.Options(listOf("続ける"))
         )
-        override fun execute(id: String, task: String, model: String, effort: String?) = flow {
+        override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?) = flow {
             requests++
             emit(Event.User(task))
             emit(Event.Text("途中"))
@@ -49,6 +49,41 @@ class ChatTest {
         assertEquals(listOf("質問", "ひとこと\n\n結論"), chat.messages.map { it.text })
         assertEquals(listOf("続ける"), chat.messages.last().options)
         assertEquals(1, api.requests)
+    }
+
+    @Test fun newChatAndEachProjectKeepSeparateDraftsAndFileSelections() = runTest {
+        val chat = Chat(login, OfflineAfterCreation(), backgroundScope) {}
+        val file = ProjectText("a.txt", "context")
+        val one = ChatProject("one", "Android", files = listOf(file))
+        val two = one.copy(id = "two")
+        var stored: String? = null
+        val vault = object : AuthVault {
+            override fun write(value: String?) { stored = value }
+            override fun read() = stored
+        }
+        chat.book.load(vault)
+        assertTrue(chat.book.save(one))
+        assertTrue(chat.book.save(two))
+        assertEquals(listOf(two, one), ChatProject.decode(requireNotNull(stored)))
+        chat.draft = "ホーム"
+        chat.open(null, one.id)
+        assertEquals("", chat.draft)
+        chat.draft = "最初"
+        chat.includeFile(file, false)
+        chat.open(null, two.id)
+        assertEquals("", chat.draft)
+        assertEquals(listOf(file), chat.activeFiles)
+        chat.draft = "別"
+        chat.open(null, one.id)
+        assertEquals("最初", chat.draft)
+        assertTrue(chat.activeFiles.isEmpty())
+        chat.open(null)
+        assertEquals("ホーム", chat.draft)
+        assertNull(chat.currentProject)
+        chat.open(null, two.id)
+        assertEquals("別", chat.draft)
+        assertEquals(listOf(file), chat.activeFiles)
+        chat.close()
     }
 
     @Test fun sharedChatsHideFieldMetadataAndUnfinishedToolCalls() {

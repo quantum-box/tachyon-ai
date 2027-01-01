@@ -22,14 +22,10 @@ private const val PREVIEW = 24
 /** Consecutive tools as one quiet line, which opens into the tools and then into each output. */
 @Composable
 internal fun ToolRows(group: MacRow.Tools, folder: String) {
-    if (group.steps.size == 1) {
-        ToolRow(group.steps.single(), folder)
-        return
-    }
     var open by rememberSaveable(group.id) { mutableStateOf(false) }
     val rule = MaterialTheme.colorScheme.outlineVariant
     Column(Modifier.fillMaxWidth()) {
-        ToolLine(group.icon, group.summary, group.problems, group.running, open) { open = !open }
+        ToolLine(group.icon, group.compactTitle, group.problems, group.running, open) { open = !open }
         if (open) Column(Modifier.fillMaxWidth().padding(start = 10.dp)
             .drawBehind { drawLine(rule, Offset.Zero, Offset(0f, size.height), 1.dp.toPx()) }
             .padding(start = 14.dp)) {
@@ -48,9 +44,9 @@ private fun ToolLine(
     val turn by animateFloatAsState(if (open) 90f else 0f, label = "開閉")
     val state = (if (running) "実行中、" else "") + if (open) "開いています" else "閉じています"
     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = toggle)
-        .semantics { stateDescription = state }.heightIn(min = 40.dp),
+        .semantics { stateDescription = state }.heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Glyph(icon, size = 20.dp, tint = if (running) colors.primary else colors.onSurfaceVariant)
+        Glyph(icon, size = 17.dp, tint = if (running) colors.primary else colors.onSurfaceVariant)
         if (title.isNotEmpty()) Text(title, Modifier.weight(1f, fill = false), color = colors.onSurfaceVariant,
             style = if (monospaced) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
             fontFamily = if (monospaced) FontFamily.Monospace else null,

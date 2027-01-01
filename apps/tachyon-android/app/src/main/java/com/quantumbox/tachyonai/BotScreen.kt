@@ -63,6 +63,7 @@ internal class BotWork(private val scope: CoroutineScope, private val expired: (
 fun BotScreen(chat: Chat, back: () -> Unit) {
     val library = chat.bots
     val bot = library.selected
+    var search by remember { mutableStateOf("") }
     var panel by remember { mutableStateOf(BotPanel.Main) }
     var menu by remember { mutableStateOf(false) }
     fun goBack() {
@@ -81,7 +82,13 @@ fun BotScreen(chat: Chat, back: () -> Unit) {
                 .safeDrawingPadding().imePadding().wrapContentWidth().widthIn(max = 760.dp).padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (panel == BotPanel.Main && bot == null) {
+                MobileHeader("Bot", if (chat.isDemo) "オフラインデモ" else chat.login.selected.name, leading = {
+                    MobileIcon(!work.busy, { work.run { library.list() } }) { Icon(Icons.Default.Refresh, "Bot を更新") }
+                }, trailing = {
+                    MobileIcon(action = { panel = BotPanel.Create }) { Icon(Icons.Default.Add, "Bot を作る") }
+                })
+            } else Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = ::goBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
                 Column(Modifier.weight(1f)) {
                     Text(when {
@@ -94,14 +101,7 @@ fun BotScreen(chat: Chat, back: () -> Unit) {
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (panel == BotPanel.Main && bot == null) {
-                    IconButton(enabled = !work.busy, onClick = { work.run { library.list() } }) {
-                        Icon(Icons.Default.Refresh, "Bot を更新")
-                    }
-                    IconButton(onClick = { panel = BotPanel.Create }) {
-                        Icon(Icons.Default.Add, "Bot を作る")
-                    }
-                } else if (panel == BotPanel.Main && bot != null) {
+                if (panel == BotPanel.Main && bot != null) {
                     Box {
                         IconButton(onClick = { menu = true }, enabled = !work.busy) {
                             Icon(Icons.Default.MoreVert, "Bot の設定")
@@ -135,7 +135,14 @@ fun BotScreen(chat: Chat, back: () -> Unit) {
             }
             when {
                 panel == BotPanel.Create || panel == BotPanel.Edit -> BotEditor(chat, bot, work) { panel = BotPanel.Main }
-                bot == null -> BotList(chat, work) { panel = BotPanel.Create }
+                bot == null -> {
+                    Spacer(Modifier.height(12.dp))
+                    SearchField(search, "Bot を検索") { search = it }
+                    Box(Modifier.weight(1f)) {
+                        BotList(chat, work, search) { panel = BotPanel.Create }
+                    }
+                    MobileTabs(chat)
+                }
                 panel == BotPanel.Main -> BotConversation(chat, bot, work)
                 else -> BotSettings(chat, bot, panel, work)
             }
@@ -144,13 +151,23 @@ fun BotScreen(chat: Chat, back: () -> Unit) {
 }
 
 @Composable
-private fun BotList(chat: Chat, work: BotWork, create: () -> Unit) {
+private fun BotList(chat: Chat, work: BotWork, search: String, create: () -> Unit) {
     val library = chat.bots
     LaunchedEffect(Unit) { work.run { library.list() } }
     val colors = MaterialTheme.colorScheme
     LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxWidth(), contentPadding = PaddingValues(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(library.bots, key = { it.id }) { bot ->
+        val query = search.trim()
+        val results = library.bots.filter { it.name.contains(query, true) || it.description.contains(query, true) }
+            .sortedBy { it.shared }
+        if (results.isEmpty() && query.isNotEmpty() && !work.busy) item {
+            Text("一致する Bot はありません。", Modifier.padding(12.dp), color = colors.onSurfaceVariant)
+        }
+        itemsIndexed(results, key = { _, bot -> bot.id }) { index, bot ->
+            if (index == 0 || results[index - 1].shared != bot.shared) {
+                Text(if (bot.shared) "共有の Bot" else "自分の Bot", Modifier.padding(bottom = 10.dp),
+                    style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
+            }
             Surface(onClick = { library.selected = bot }, shape = RoundedCornerShape(22.dp),
                 border = BorderStroke(1.dp, colors.outlineVariant)) {
                 Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically,

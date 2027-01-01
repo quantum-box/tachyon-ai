@@ -35,6 +35,7 @@ internal class MacController(
         private set
     /** The empty chat of a session that starts with its first message. */
     var creating by mutableStateOf(false)
+    var draftFolder by mutableStateOf<String?>(null)
     /** The first message while the Mac starts its session. */
     var starting by mutableStateOf<String?>(null)
         private set
@@ -91,7 +92,7 @@ internal class MacController(
 
     fun refresh() = perform { reloadHosts() }
 
-    fun pair(text: String) = perform {
+    fun pair(text: String, connectAfterPairing: Boolean = true) = perform {
         val link = try {
             RemoteLink.parse(text)
         } catch (_: Exception) {
@@ -99,7 +100,8 @@ internal class MacController(
         }
         try {
             macs.pair(link) { digits = it }
-            reloadHosts().singleOrNull { it.id == link.host }?.let(::startConnection)
+            val paired = reloadHosts().singleOrNull { it.id == link.host }
+            if (connectAfterPairing && paired != null) startConnection(paired)
         } finally {
             digits = null
         }
@@ -154,6 +156,7 @@ internal class MacController(
         sessions = emptyList()
         folders = emptyList()
         drafts.clear()
+        draftFolder = null
         digits = null
         problem = null
         busy = false
@@ -280,6 +283,7 @@ internal class MacController(
                 val result = call(if (model == null) "session.create" else "session.createWithModel", params)
                 val id = result.optJSONObject("session")?.getString("id") ?: result.getString("session")
                 drafts.remove(NEW_DRAFT)
+                draftFolder = null
                 load(id)
                 creating = false
             } finally {

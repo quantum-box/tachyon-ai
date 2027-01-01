@@ -49,12 +49,35 @@ class Chat(
     val isDemo: Boolean = false,
     private val expired: () -> Unit,
 ) {
+    internal var tab by mutableStateOf(MobileTab.Chat)
+    internal val workDrafts = WorkDrafts()
+
     val tenantApi = (api as? TachyonApi)?.tenant
     internal val bots by lazy { BotLibrary(tenantApi) }
     fun expire() { if (scope.isActive) expired() }
 
     internal val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
-    private val drafts = mutableMapOf<String?, String>()
+    private data class DraftKey(val sessionId: String?, val projectId: String?)
+    private val drafts = mutableMapOf<DraftKey, String>()
+    internal val book = ProjectBook()
+    private var projectId by mutableStateOf<String?>(null)
+    private val excluded = mutableStateMapOf<String, Set<ProjectText>>()
+    internal val currentProject get() = book.projects.find { it.id == projectId }
+    internal val activeFiles get() = currentProject?.files.orEmpty().filterNot { excluded[projectId]?.contains(it) == true }
+
+    internal fun includeFile(file: ProjectText, include: Boolean) {
+        val id = projectId ?: return
+        val files = excluded[id].orEmpty()
+        excluded[id] = if (include) files - file else files + file
+    }
+
+    internal fun loadProjects(context: android.content.Context) {
+        val tenant = tenantApi ?: return
+        runRequest({ book.unavailable(it) }) {
+            val key = accountPartition(tenant, tenant.bearer())
+            book.load(KeystoreVault(context.applicationContext, "chat_projects_" + key))
+        }
+    }
     private var turnJob: Job? = null
     private var listJob: Job? = null
     var session by mutableStateOf<Session?>(null)
@@ -76,6 +99,7 @@ class Chat(
     var effort by mutableStateOf<String?>(null)
 
     init {
+        if (isDemo) scope.launch { book.load(null) }
         refreshSessions()
         refreshModels()
     }
@@ -103,7 +127,7 @@ class Chat(
             val result = api.sessions()
             currentCoroutineContext().ensureActive()
             val pending = sessions.filter { local ->
-                (local.id == session?.id || local.id in drafts) && result.none { it.id == local.id }
+                (local.id == session?.id || drafts.keys.any { it.sessionId == local.id }) && result.none { it.id == local.id }
             }
             sessions = pending + result
             result.find { it.id == session?.id }?.let { session = it }
@@ -126,12 +150,13 @@ class Chat(
         if (!next.supportsEffort) effort = null
     }
 
-    fun open(next: Session?) {
+    fun open(next: Session?, project: String? = next?.projectId) {
         if (turn is Turn.Streaming) return
         turnJob?.cancel()
-        val key = session?.id
+        val key = DraftKey(session?.id, projectId)
         if (draft.isBlank()) drafts.remove(key) else drafts[key] = draft
-        draft = drafts.remove(next?.id).orEmpty()
+        draft = drafts.remove(DraftKey(next?.id, project)).orEmpty()
+        projectId = project
         session = next
         messages.clear()
         turn = Turn.Ready
@@ -149,6 +174,9 @@ class Chat(
         val selected = model ?: return
         val task = draft.trim()
         if (task.isEmpty() || (turn !is Turn.Ready && turn !is Turn.Interrupted)) return
+        val source = projectId
+        val first = session == null
+        val project = currentProject?.copy(files = if (first) activeFiles else emptyList())
         val reasoning = effort.takeIf { selected.supportsEffort }
         draft = ""
         messages.add(Message(task, user = true))
@@ -157,13 +185,13 @@ class Chat(
             turn = Turn.Interrupted(it, task)
             if (session != null) refreshSessions()
         }) {
-            val id = session?.id ?: api.create().also {
+            val id = session?.id ?: api.create(source).also {
                 currentCoroutineContext().ensureActive()
-                val created = Session(it, task.take(36))
+                val created = Session(it, task.take(36), source)
                 session = created
                 sessions = listOf(created) + sessions.filterNot { old -> old.id == created.id }
             }
-            api.execute(id, task, selected.id, reasoning).collect { event ->
+            api.execute(id, task, selected.id, reasoning, project).collect { event ->
                 currentCoroutineContext().ensureActive()
                 when (event) {
                     is Event.User -> Unit
@@ -175,6 +203,7 @@ class Chat(
                 }
             }
             if (messages.last().user) throw ApiError("返答がありませんでした。")
+            if (first && source != null) excluded.remove(source)
             turn = Turn.Ready
             refreshSessions()
         }

@@ -15,7 +15,7 @@ private fun String.supportsReasoning() =
     startsWith("openai/gpt-5") || startsWith("openai/gpt-6") ||
         startsWith("openai:gpt-5") || startsWith("openai:gpt-6")
 
-data class Session(val id: String, val name: String)
+data class Session(val id: String, val name: String, val projectId: String? = null)
 
 sealed interface Event {
     data class User(val text: String) : Event
@@ -32,9 +32,9 @@ class ConnectionLost(message: String) : ApiError(message)
 interface ChatApi {
     suspend fun sessions(): List<Session>
     suspend fun models(): List<Model>
-    suspend fun create(): String
+    suspend fun create(projectId: String? = null): String
     suspend fun history(id: String): List<Event>
-    fun execute(id: String, task: String, model: String, effort: String?): Flow<Event>
+    fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject? = null): Flow<Event>
 }
 
 class TachyonApi(
@@ -54,7 +54,8 @@ class TachyonApi(
     override suspend fun sessions(): List<Session> =
         tenant.fetch(url("sessions").query("limit=50&offset=0").build()) { body ->
             body.items("sessions").map { item ->
-                Session(item.required("id"), item.string("name")?.trim().orEmpty().ifEmpty { "新規チャット" })
+                Session(item.required("id"), item.string("name")?.trim().orEmpty().ifEmpty { "新規チャット" },
+                    item.optJSONObject("metadata")?.string("project_id"))
             }
         }
 
@@ -66,22 +67,26 @@ class TachyonApi(
             }
         }
 
-    override suspend fun create(): String =
-        tenant.fetch(url("sessions").build(), JSONObject()) { body ->
+    override suspend fun create(projectId: String?): String {
+        val fields = JSONObject()
+        if (projectId != null) fields.put("metadata", JSONObject().put("project_id", projectId))
+        return tenant.fetch(url("sessions").build(), fields) { body ->
             JSONObject(body.string()).required("session_id")
         }
+    }
 
     override suspend fun history(id: String): List<Event> =
         tenant.fetch(session(id).addPathSegment("messages").query("limit=500&offset=0").build()) { body ->
             body.items("messages").flatMap { it.events(live = false) }
         }
 
-    override fun execute(id: String, task: String, model: String, effort: String?): Flow<Event> {
+    override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?): Flow<Event> {
         val tools = JSONArray()
         for (name in listOf("web_search", "url_fetch")) {
             tools.put(JSONObject().put("type", "builtin").put("name", name))
         }
         val payload = JSONObject().put("task", task).put("model", model).put("tool_access", tools)
+        project?.applyTo(payload)
         if (model.supportsReasoning() && effort in listOf("low", "medium", "high")) {
             payload.put("reasoning_effort", effort)
         }

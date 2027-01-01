@@ -46,6 +46,31 @@ class ChatApiTest {
         assertEquals("{}", create.body.readUtf8())
     }
 
+    @Test fun projectContextStaysOutOfSessionMetadataAndIsSentOnlyWithTheTurn() = runBlocking {
+        val project = ChatProject("mobile", "Android", "日本語で", listOf(ProjectText("計画.txt", "対象は端末")))
+        server.enqueue(MockResponse().setBody("""{"sessions":[{"id":"s","name":"予定","metadata":{"project_id":"mobile"}}]}"""))
+        server.enqueue(MockResponse().setBody("""{"session_id":"s"}"""))
+        server.enqueue(MockResponse().setBody("data: {\"type\":\"done\"}\n\n"))
+        assertEquals(Session("s", "予定", "mobile"), api.sessions().single())
+        server.takeRequest()
+        val id = api.create(project.id)
+        val create = JSONObject(server.takeRequest().body.readUtf8())
+        assertEquals(setOf("metadata"), create.keys().asSequence().toSet())
+        val metadata = create.getJSONObject("metadata")
+        assertEquals("mobile", metadata.getString("project_id"))
+        assertEquals(1, metadata.length())
+
+        api.execute(id, "質問", "m", null, project).toList()
+        val request = server.takeRequest()
+        assertEquals("tn_one", request.getHeader("x-operator-id"))
+        val body = JSONObject(request.body.readUtf8())
+        assertEquals("日本語で", body.getString("user_custom_instructions"))
+        val file = body.getJSONArray("attachments").getJSONObject(0)
+        assertEquals("計画.txt", file.getString("filename"))
+        assertEquals("text/plain", file.getString("content_type"))
+        assertEquals("対象は端末", java.util.Base64.getDecoder().decode(file.getString("data")).decodeToString())
+    }
+
     @Test fun historyOmitsProgressAndSubagentsButKeepsTurnsAfterAnError() = runBlocking {
         server.enqueue(MockResponse().setBody("""
             {"messages":[

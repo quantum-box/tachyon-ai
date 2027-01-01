@@ -13,16 +13,20 @@ private class Demo : ChatApi {
         )
     )
 
+    private val projects = mutableMapOf<String, String?>()
     override suspend fun sessions() = conversations.mapNotNull { (id, events) ->
         val first = events.firstOrNull() as? Event.User ?: return@mapNotNull null
-        Session(id, first.text.take(28))
+        Session(id, first.text.take(28), projects[id])
     }.reversed()
 
     override suspend fun models() = listOf(Model("demo", "デモ"))
-    override suspend fun create() = conversations.size.toString().also { conversations[it] = mutableListOf() }
+    override suspend fun create(projectId: String?) = conversations.size.toString().also {
+        conversations[it] = mutableListOf()
+        projects[it] = projectId
+    }
     override suspend fun history(id: String) = conversations.getValue(id).toList()
 
-    override fun execute(id: String, task: String, model: String, effort: String?) = flow {
+    override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?) = flow {
         val events = conversations.getValue(id)
         events.add(Event.User(task))
         val reply = when {
