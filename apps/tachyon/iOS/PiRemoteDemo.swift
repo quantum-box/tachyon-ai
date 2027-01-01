@@ -64,8 +64,9 @@ final class PiRemoteDemo {
             PiRemoteFakeMac.session("s1", "リモート操作の再接続を直す", state: "waiting", ago: 60),
             PiRemoteFakeMac.session("s2", "README の手順を最新にする", folder: "/Users/me/git/tachyon-ai/apps/tachyon",
                                     state: "running", terminal: true, ago: 900)
-                .merging(["repository": "quantum-box/tachyon-ai"]) { $1 },
-            PiRemoteFakeMac.session("s3", "遅いテストを探す", ago: 90_000),
+                .merging(["repository": "quantum-box/tachyon-ai", "agent": "claude-code"]) { $1 },
+            PiRemoteFakeMac.session("s3", "遅いテストを探す", ago: 90_000).merging(["agent": "codex"]) { $1 },
+            PiRemoteFakeMac.session("s5", "一覧の余白をそろえる", ago: 95_000).merging(["agent": "antigravity"]) { $1 },
             PiRemoteFakeMac.session("s4", "ログイン画面の文言を直す", folder: "/Users/me/.tachyon/own-worker/mac/workspaces/W1/work", ago: 300)
                 .merging(["folder_name": "tachyon-ai", "repository": "quantum-box/tachyon-ai", "bot": ["job": "W1", "pull_request": "https://github.com/quantum-box/tachyon-ai/pulls"]]) { $1 },
         ]

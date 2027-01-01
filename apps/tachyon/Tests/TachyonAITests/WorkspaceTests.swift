@@ -384,6 +384,23 @@ final class WorkspaceStateTests: XCTestCase {
         XCTAssertTrue(workspace.drafts.isEmpty)
     }
 
+    func testTheAgentOfASessionIsReadAndAnUnknownOneIsLeftOut() throws {
+        func agent(_ word: String?) throws -> WorkAgent? {
+            var row: [String: Any] = ["id": "s", "title": "", "folder": "/a", "folder_name": "a", "updated_at": 0,
+                                      "state": "idle", "in_terminal": false]
+            row["agent"] = word
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let session = try decoder.decode(PiRemoteSession.self, from: JSONSerialization.data(withJSONObject: row))
+            return WorkAgent(session.agent ?? "pi")
+        }
+        XCTAssertEqual(try agent(nil), .pi)
+        XCTAssertEqual(try agent("claude-code"), .claudeCode)
+        XCTAssertEqual(try agent("codex"), .codex)
+        XCTAssertEqual(try agent("antigravity"), .antigravity)
+        XCTAssertNil(try agent("another"))
+    }
+
     func testARepositoryIsOneGroupOnEveryComputer() {
         func place(_ computer: String, _ path: String, _ repository: String?) -> WorkspaceFolder.Place {
             .init(computer: computer, path: path, name: (path as NSString).lastPathComponent, repository: repository)

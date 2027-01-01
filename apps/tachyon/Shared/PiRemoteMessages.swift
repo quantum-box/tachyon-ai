@@ -124,6 +124,8 @@ struct PiRemoteSession: Decodable, Equatable, Identifiable, Sendable {
     let inTerminal: Bool
     /// Work that a Tachyon Bot asked the Mac to do. The server takes what continues it.
     var bot: Bot?
+    /// Left out for pi-rs.
+    var agent: String?
 
     struct Bot: Decodable, Equatable, Sendable {
         /// The job it started with. Nil from a Mac before 0.6.5.
