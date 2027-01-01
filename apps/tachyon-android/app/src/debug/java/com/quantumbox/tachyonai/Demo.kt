@@ -14,10 +14,10 @@ private class Demo : ChatApi {
     )
 
     private val projects = mutableMapOf<String, String?>()
-    override suspend fun sessions() = conversations.mapNotNull { (id, events) ->
+    override suspend fun sessions(offset: Int) = conversations.mapNotNull { (id, events) ->
         val first = events.firstOrNull() as? Event.User ?: return@mapNotNull null
         Session(id, first.text.take(28), projects[id])
-    }.reversed()
+    }.reversed().drop(offset).take(SESSION_PAGE_SIZE)
 
     override suspend fun models() = listOf(Model("demo", "デモ"))
     override suspend fun create(projectId: String?) = conversations.size.toString().also {

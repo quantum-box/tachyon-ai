@@ -29,6 +29,21 @@ class ConversationTest {
         ui.onNode(hasSetTextAction() and hasText("お礼メール", substring = true)).assertIsDisplayed()
     }
 
+    @Test fun archiveHidesTheRowUntilRestoredWithoutDeletingItsMessages() {
+        enter()
+        ui.onNodeWithContentDescription("チャット履歴").performClick()
+        ui.onNodeWithContentDescription("アーカイブ").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("アーカイブ済み").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("京都", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("アーカイブ済み").performClick()
+        ui.onNodeWithText("京都", substring = true).assertIsDisplayed()
+        ui.onNodeWithContentDescription("履歴に戻す").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("京都", substring = true).fetchSemanticsNodes().isEmpty() }
+        ui.onNodeWithContentDescription("チャット履歴に戻る").performClick()
+        ui.onNodeWithText("京都", substring = true).performClick()
+        ui.onNodeWithText("哲学の道", substring = true).assertIsDisplayed()
+    }
+
     @Test fun projectDraftSurvivesGoingHomeAndSwitchingTabs() {
         enter()
         ui.onNode(hasText("Chat") and isSelectable()).assertIsSelected()

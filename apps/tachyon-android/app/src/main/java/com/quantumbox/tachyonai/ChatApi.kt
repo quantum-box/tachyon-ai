@@ -31,8 +31,10 @@ open class ApiError(message: String, val status: Int? = null) : Exception(messag
 /** The connection stalled or dropped before an answer arrived. */
 class ConnectionLost(message: String) : ApiError(message)
 
+internal const val SESSION_PAGE_SIZE = 50
+
 interface ChatApi {
-    suspend fun sessions(): List<Session>
+    suspend fun sessions(offset: Int = 0): List<Session>
     suspend fun models(): List<Model>
     suspend fun create(projectId: String? = null): String
     suspend fun history(id: String): List<Event>
@@ -53,8 +55,8 @@ class TachyonApi(
         return url("sessions").addPathSegment(id).addPathSegment("agent")
     }
 
-    override suspend fun sessions(): List<Session> =
-        tenant.fetch(url("sessions").query("limit=50&offset=0").build()) { body ->
+    override suspend fun sessions(offset: Int): List<Session> =
+        tenant.fetch(url("sessions").query("limit=$SESSION_PAGE_SIZE&offset=$offset").build()) { body ->
             body.items("sessions").map { item ->
                 Session(item.required("id"), item.string("name")?.trim().orEmpty().ifEmpty { "新規チャット" },
                     item.optJSONObject("metadata")?.string("project_id"))

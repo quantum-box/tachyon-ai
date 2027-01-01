@@ -46,6 +46,12 @@ class ChatApiTest {
         assertEquals("{}", create.body.readUtf8())
     }
 
+    @Test fun requestsOlderHistoryUsingServerOffset() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"sessions":[]}"""))
+        assertTrue(api.sessions(50).isEmpty())
+        assertEquals("/v1/llms/sessions?limit=50&offset=50", server.takeRequest().path)
+    }
+
     @Test fun projectContextStaysOutOfSessionMetadataAndIsSentOnlyWithTheTurn() = runBlocking {
         val project = ChatProject("mobile", "Android", "日本語で", listOf(ProjectText("計画.txt", "対象は端末")))
         server.enqueue(MockResponse().setBody("""{"sessions":[{"id":"s","name":"予定","metadata":{"project_id":"mobile"}}]}"""))

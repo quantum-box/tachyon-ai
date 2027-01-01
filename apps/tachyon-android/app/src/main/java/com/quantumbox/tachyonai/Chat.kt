@@ -62,6 +62,7 @@ class Chat(
     // A session can exist before its first execute is accepted. Preserve that
     // session's exact selection, even when another chat starts in the same project.
     private val pendingFiles = mutableMapOf<DraftKey, List<ProjectText>>()
+    internal val archive = ChatArchive()
     internal val book = ProjectBook()
     private var projectId by mutableStateOf<String?>(null)
     private val excluded = mutableStateMapOf<String, Set<ProjectText>>()
@@ -74,13 +75,20 @@ class Chat(
         excluded[id] = if (include) files - file else files + file
     }
 
-    internal fun loadProjects(context: android.content.Context) {
+    internal fun loadLocalData(context: android.content.Context) {
         val tenant = tenantApi ?: return
-        runRequest({ book.unavailable(it) }) {
+        runRequest({ book.unavailable(it); archive.unavailable() }) {
             val key = accountPartition(tenant, tenant.bearer())
+            archive.load(KeystoreVault(context.applicationContext, "chat_archive_" + key))
             book.load(KeystoreVault(context.applicationContext, "chat_projects_" + key))
         }
     }
+
+    internal fun setArchived(item: Session, archived: Boolean) = scope.launch {
+        if (turn is Turn.Streaming && session?.id == item.id) return@launch
+        if (archive.set(item.id, archived) && archived && session?.id == item.id) open(null)
+    }
+
     private var turnJob: Job? = null
     private var listJob: Job? = null
     var session by mutableStateOf<Session?>(null)
@@ -90,6 +98,14 @@ class Chat(
         private set
     var draft by mutableStateOf("")
     var sessions by mutableStateOf(emptyList<Session>())
+        private set
+    internal val visibleSessions get() = if (tenantApi != null && !archive.ready && archive.error == null) {
+        emptyList()
+    } else sessions.filterNot { it.id in archive.ids }
+    internal val archivedSessions get() = sessions.filter { it.id in archive.ids }
+    private var nextOffset by mutableStateOf<Int?>(null)
+    internal val hasOlderSessions get() = nextOffset != null
+    internal var loadingSessions by mutableStateOf(false)
         private set
     var listError by mutableStateOf<String?>(null)
         private set
@@ -102,7 +118,10 @@ class Chat(
     var effort by mutableStateOf<String?>(null)
 
     init {
-        if (isDemo) scope.launch { book.load(null) }
+        if (isDemo) scope.launch {
+            archive.load(null)
+            book.load(null)
+        }
         refreshSessions()
         refreshModels()
     }
@@ -123,17 +142,31 @@ class Chat(
         }
     }
 
-    fun refreshSessions() {
+    fun refreshSessions() = loadSessions(0)
+
+    internal fun loadOlderSessions() {
+        if (!loadingSessions) nextOffset?.let(::loadSessions)
+    }
+
+    private fun loadSessions(offset: Int) {
         listJob?.cancel()
         listError = null
-        listJob = runRequest({ listError = it }) {
-            val result = api.sessions()
+        loadingSessions = true
+        listJob = runRequest({
+            loadingSessions = false
+            listError = it
+        }) {
+            val result = api.sessions(offset)
             currentCoroutineContext().ensureActive()
-            val pending = sessions.filter { local ->
+            // The cursor counts server rows only. Pending local drafts and page overlaps
+            // must not move it or crowd an older archived conversation out of the list.
+            val keep = if (offset > 0) sessions else sessions.filter { local ->
                 (local.id == session?.id || drafts.keys.any { it.sessionId == local.id }) && result.none { it.id == local.id }
             }
-            sessions = pending + result
+            sessions = (keep + result).distinctBy { it.id }
+            nextOffset = if (result.size == SESSION_PAGE_SIZE) offset + result.size else null
             result.find { it.id == session?.id }?.let { session = it }
+            loadingSessions = false
         }
     }
 

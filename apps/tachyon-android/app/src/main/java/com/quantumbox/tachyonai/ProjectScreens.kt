@@ -77,7 +77,7 @@ internal fun ProjectIntro(chat: Chat) {
     val project = chat.currentProject ?: return
     val colors = MaterialTheme.colorScheme
     var edit by remember(project.id) { mutableStateOf(false) }
-    val threads = chat.sessions.filter { it.projectId == project.id }
+    val threads = chat.visibleSessions.filter { it.projectId == project.id }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -105,13 +105,17 @@ internal fun ProjectIntro(chat: Chat) {
             }
         }
         item { Text("チャット", Modifier.padding(top = 12.dp), fontWeight = FontWeight.Bold) }
+        chat.archive.error?.let { item { Text(it, color = colors.error) } }
         if (threads.isEmpty()) item {
             Text("下の入力欄から最初の会話を始められます。", color = colors.onSurfaceVariant)
         }
         items(threads, key = { it.id }) { session ->
             ListItem(modifier = Modifier.clickable { chat.open(session) }, leadingContent = { Glyph(R.drawable.ic_new_message) },
                 headlineContent = { Text(session.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                trailingContent = { Glyph(R.drawable.ic_next, size = 16.dp) })
+                trailingContent = { ArchiveAction(chat, session, archived = false) })
+        }
+        if (chat.hasOlderSessions) item {
+            TextButton(onClick = chat::loadOlderSessions, enabled = !chat.loadingSessions) { Text("さらに前のチャットを読み込む") }
         }
     }
     if (edit) ProjectEditor(chat.book, project, { edit = false }) { saved ->

@@ -79,7 +79,7 @@ class Account(app: Application) : AndroidViewModel(app) {
     private fun signedIn(login: Login) = Page.SignedIn(
         Chat(login, TachyonApi(login.selected.id, auth::token), viewModelScope) {
             logout(expired = true)
-        }.also { it.loadProjects(getApplication()) }
+        }.also { it.loadLocalData(getApplication()) }
     )
 
     fun restore() = change { auth.restore()?.let(::signedIn) ?: Page.SignedOut() }

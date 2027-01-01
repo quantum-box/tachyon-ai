@@ -74,7 +74,7 @@ fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
         if (expanded) {
             Row {
                 Surface(modifier = Modifier.width(312.dp).fillMaxHeight(), color = colors.surface) {
-                    Box(Modifier.safeDrawingPadding()) { History(chat, select, logout) { focus.clearFocus() } }
+                    Box(Modifier.safeDrawingPadding()) { History(chat, select, logout, active = true) { focus.clearFocus() } }
                 }
                 VerticalDivider(color = colors.outlineVariant)
                 Box(Modifier.weight(1f)) { content() }
@@ -84,7 +84,7 @@ fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
                 drawerState = drawer, gesturesEnabled = !streaming && !inThread,
                 drawerContent = {
                     ModalDrawerSheet(drawerState = drawer, drawerContainerColor = colors.surface) {
-                        History(chat, select, logout, closeHistory)
+                        History(chat, select, logout, drawer.isOpen, closeHistory)
                     }
                 }, content = content
             )
@@ -115,39 +115,72 @@ private fun ColumnScope.ChatBody(chat: Chat, input: FocusRequester) {
 
 @Composable
 private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit,
-                    close: () -> Unit) {
+                    active: Boolean, close: () -> Unit) {
     var search by remember { mutableStateOf("") }
     var tenants by remember { mutableStateOf(false) }
+    var archived by remember { mutableStateOf(false) }
+    val archive = chat.archive
+    val focus = LocalFocusManager.current
+    val leaveArchive = { focus.clearFocus(); archived = false; search = "" }
+    BackHandler(enabled = active && archived, onBack = leaveArchive)
+
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Brand(32.dp)
-            Text("チャット履歴", Modifier.weight(1f).padding(start = 12.dp), fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            if (archived) {
+                IconButton(onClick = leaveArchive) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "チャット履歴に戻る") }
+            } else Brand(32.dp)
+            Text(if (archived) "アーカイブ済み" else "チャット履歴", Modifier.weight(1f).padding(start = 12.dp),
+                fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
             IconButton(onClick = chat::refreshSessions) { Icon(Icons.Default.Refresh, "履歴を更新") }
         }
-        SearchField(search, "チャットを検索") { search = it }
-        ProjectMenu(chat, search, close)
-        Spacer(Modifier.height(8.dp))
-        NavigationDrawerItem(
-            shape = RoundedCornerShape(16.dp), label = { Text("新規チャット") }, selected = chat.session == null && chat.currentProject == null,
-            icon = { Icon(Icons.Default.Add, null) }, onClick = { if (chat.turn !is Turn.Streaming) { chat.open(null); close() } }
-        )
-        if (chat.listError != null) Text(chat.listError.orEmpty(), Modifier.padding(12.dp), color = colors.error)
-        LazyColumn(Modifier.weight(1f)) {
-            val results = chat.sessions.filter { session ->
-                session.name.contains(search.trim(), true) || chat.book.projects.any {
-                    it.id == session.projectId && it.name.contains(search.trim(), true)
+        SearchField(search, if (archived) "アーカイブを検索" else "チャットを検索") { search = it }
+        if (archived) {
+            Text("この端末でアーカイブしたチャットです。", Modifier.padding(horizontal = 12.dp, vertical = 16.dp),
+                style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        } else {
+            ProjectMenu(chat, search, close)
+            Spacer(Modifier.height(8.dp))
+            NavigationDrawerItem(
+                shape = RoundedCornerShape(16.dp), label = { Text("新規チャット") },
+                selected = chat.session == null && chat.currentProject == null,
+                icon = { Icon(Icons.Default.Add, null) }, onClick = { if (chat.turn !is Turn.Streaming) { chat.open(null); close() } }
+            )
+            if (archive.ids.isNotEmpty()) NavigationDrawerItem(
+                shape = RoundedCornerShape(16.dp), label = { Text("アーカイブ済み") }, selected = false,
+                icon = { Glyph(R.drawable.ic_archive) }, onClick = { focus.clearFocus(); search = ""; archived = true }
+            )
+        }
+        archive.error?.let { Text(it, Modifier.padding(12.dp), color = colors.error) }
+        chat.listError?.let { Text(it, Modifier.padding(12.dp), color = colors.error) }
+        val source = if (archived) chat.archivedSessions else chat.visibleSessions
+        val results = source.filter { session ->
+            session.name.contains(search.trim(), true) || chat.book.projects.any {
+                it.id == session.projectId && it.name.contains(search.trim(), true)
+            }
+        }
+        val more = chat.hasOlderSessions && (!archived || source.size < archive.ids.size)
+        key(archived) {
+            LazyColumn(Modifier.weight(1f)) {
+                if (results.isEmpty() && !chat.loadingSessions && !more && (search.isNotBlank() || archived)) item {
+                    Text(if (search.isNotBlank()) "一致するチャットはありません" else "アーカイブしたチャットはありません",
+                        Modifier.padding(12.dp), color = colors.onSurfaceVariant)
                 }
-            }
-            if (results.isEmpty() && search.isNotBlank()) item {
-                Text("一致するチャットはありません", Modifier.padding(12.dp), color = colors.onSurfaceVariant)
-            }
-            items(results, key = { it.id }) { session ->
-                NavigationDrawerItem(
-                    shape = RoundedCornerShape(16.dp), icon = { Glyph(R.drawable.ic_new_message, size = 18.dp) },
-                    label = { Text(session.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    selected = chat.session?.id == session.id,
-                    onClick = { if (chat.turn !is Turn.Streaming) { chat.open(session); close() } }
-                )
+                items(results, key = { it.id }) { session ->
+                    NavigationDrawerItem(
+                        shape = RoundedCornerShape(16.dp), icon = { Glyph(R.drawable.ic_new_message, size = 18.dp) },
+                        label = { Text(session.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        selected = chat.session?.id == session.id,
+                        badge = { ArchiveAction(chat, session, archived) },
+                        onClick = { if (chat.turn !is Turn.Streaming) { chat.open(session); close() } }
+                    )
+                }
+                if (chat.loadingSessions) item {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(24.dp))
+                    }
+                } else if (more) item {
+                    TextButton(onClick = chat::loadOlderSessions, modifier = Modifier.fillMaxWidth()) { Text("さらに前のチャットを読み込む") }
+                }
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
@@ -171,6 +204,18 @@ private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit,
             }
             TextButton(onClick = logout) { Text(if (chat.isDemo) "デモを終了" else "ログアウト") }
         }
+    }
+}
+
+@Composable
+internal fun ArchiveAction(chat: Chat, session: Session, archived: Boolean) {
+    val focus = LocalFocusManager.current
+    val enabled = chat.archive.ready && !chat.archive.saving &&
+        !(chat.turn is Turn.Streaming && chat.session?.id == session.id)
+    IconButton(enabled = enabled, onClick = { focus.clearFocus(); chat.setArchived(session, !archived) }) {
+        Glyph(if (archived) R.drawable.ic_unarchive else R.drawable.ic_archive,
+            if (archived) "履歴に戻す" else "アーカイブ", 20.dp,
+            tint = colors.onSurfaceVariant.copy(alpha = if (enabled) .8f else .38f))
     }
 }
 

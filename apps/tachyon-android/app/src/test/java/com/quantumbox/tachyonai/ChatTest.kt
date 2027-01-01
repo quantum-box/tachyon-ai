@@ -14,7 +14,7 @@ class ChatTest {
     private class OfflineAfterCreation : ChatApi {
         var requests = 0
         override suspend fun create(projectId: String?) = "new"
-        override suspend fun sessions() = emptyList<Session>()
+        override suspend fun sessions(offset: Int) = emptyList<Session>()
         override suspend fun models() = listOf(Model("openai/gpt-6", "GPT-6"))
         override suspend fun history(id: String) = listOf(
             Event.User("質問"), Event.Text("ひと"), Event.Text("こと"),
@@ -131,6 +131,91 @@ class ChatTest {
         chat.send()
         runCurrent()
         assertEquals(project.copy(files = emptyList()), attempts[3])
+        chat.close()
+    }
+
+    @Test fun archivingPreservesProjectDraftsAndSurvivesRefreshAndRestart() = runTest {
+        var stored: String? = null
+        val vault = object : AuthVault {
+            override fun write(value: String?) { stored = value }
+            override fun read() = stored
+        }
+        val item = Session("s", "限定公開の計画", "p")
+        val api = object : ChatApi by OfflineAfterCreation() {
+            override suspend fun sessions(offset: Int) = listOf(item)
+        }
+        val chat = Chat(login, api, backgroundScope) {}
+        chat.archive.load(vault)
+        chat.open(item)
+        runCurrent()
+        chat.draft = "未送信"
+        chat.setArchived(item, true).join()
+        chat.refreshSessions()
+        runCurrent()
+        assertNull(chat.session)
+        assertTrue(chat.visibleSessions.isEmpty())
+        assertEquals(listOf(item), chat.archivedSessions)
+        assertEquals("""["s"]""", stored)
+        chat.open(item)
+        runCurrent()
+        assertEquals("未送信", chat.draft)
+        assertTrue(chat.visibleSessions.isEmpty())
+        chat.close()
+
+        val reopened = Chat(login, api, backgroundScope) {}
+        reopened.archive.load(vault)
+        runCurrent()
+        assertEquals(listOf(item), reopened.archivedSessions)
+        reopened.setArchived(item, false).join()
+        assertEquals(listOf(item), reopened.visibleSessions)
+        assertEquals("[]", stored)
+        assertTrue(reopened.archivedSessions.isEmpty())
+        reopened.close()
+    }
+
+    @Test fun archiveWriteOrReadFailureCannotDiscardTheStoredSelection() = runTest {
+        val vault = object : AuthVault {
+            var value = """["saved"]"""
+            override fun read() = value
+            override fun write(value: String?) { error("full") }
+        }
+        val archive = ChatArchive()
+        archive.load(vault)
+        assertFalse(archive.set("saved", false))
+        assertNotNull(archive.error)
+        assertEquals(setOf("saved"), archive.ids)
+        vault.value = "corrupt"
+        val other = ChatArchive()
+        other.load(vault)
+        assertFalse(other.ready)
+        assertFalse(other.set("s", true))
+        assertNotNull(other.error)
+    }
+
+    @Test fun olderArchivedChatsStayReachableWhenSessionPagesOverlap() = runTest {
+        val page = List(SESSION_PAGE_SIZE) { Session("s$it", "会話$it") }
+        val older = Session("older", "以前の会話")
+        val offsets = mutableListOf<Int>()
+        val api = object : ChatApi by OfflineAfterCreation() {
+            override suspend fun sessions(offset: Int): List<Session> {
+                offsets.add(offset)
+                return if (offset == 0) page else listOf(page.last(), older)
+            }
+        }
+        val chat = Chat(login, api, backgroundScope) {}
+        chat.archive.load(null)
+        chat.archive.set(older.id, true)
+        runCurrent()
+        assertTrue(chat.hasOlderSessions)
+        chat.loadOlderSessions()
+        chat.loadOlderSessions()
+        runCurrent()
+        assertEquals(listOf(0, SESSION_PAGE_SIZE), offsets)
+        assertFalse(chat.hasOlderSessions)
+        assertEquals(page, chat.visibleSessions)
+        assertEquals(listOf(older), chat.archivedSessions)
+        chat.setArchived(older, false).join()
+        assertEquals(page + older, chat.visibleSessions)
         chat.close()
     }
 
