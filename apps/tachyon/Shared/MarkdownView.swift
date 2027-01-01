@@ -50,14 +50,14 @@ private struct MarkdownBlockView: View, Equatable {
                 #endif
                 .padding(.top, level <= 2 ? 4 : 0)
         case .list(let indent, let items):
-            Group {
-                if items.count == 1, let item = items.first {
+            // Each item is its own row, so that its further lines start
+            // under its text and not under the marker.
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(item.marker).foregroundStyle(.secondary).monospacedDigit()
                         Text(inline(item.text)).textSelection(.enabled)
                     }
-                } else {
-                    Text(MarkdownInline.list(items, inertLinks: inertLinks)).textSelection(.enabled)
                 }
             }
             .padding(.leading, CGFloat(min(indent, 5)) * 16)
@@ -130,20 +130,6 @@ private struct MarkdownBlockView: View, Equatable {
 }
 
 enum MarkdownInline {
-    /// Parse each item separately so an unmatched delimiter or link in one
-    /// item cannot change the styling or destination of the following item.
-    static func list(_ items: [MarkdownListItem], inertLinks: Bool) -> AttributedString {
-        var result = AttributedString()
-        for item in items {
-            if !result.characters.isEmpty { result += AttributedString("\n") }
-            var marker = AttributedString(item.marker + " ")
-            marker.foregroundColor = .secondary
-            result += marker
-            result += parse(item.text, inertLinks: inertLinks)
-        }
-        return result
-    }
-
     /// Bold, italics, inline code, links.
     static func parse(_ text: String, inertLinks: Bool = false) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -227,8 +213,8 @@ enum MarkdownBlock: Equatable {
                 flush()
                 blocks.append(.rule)
             } else if let (indent, item) = listItem(line) {
-                // One selectable Text per small run keeps a long Bot reply
-                // cheap to lay out and bounds reparsing while it streams.
+                // A small run is one block, which bounds reparsing while a
+                // long Bot reply streams.
                 if !groupLists || list.isEmpty || listIndent != indent || list.count == 16 { flush() }
                 listIndent = indent
                 list.append(item)
