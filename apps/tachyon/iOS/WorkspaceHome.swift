@@ -32,6 +32,12 @@ private struct WorkRow: Identifiable {
         case .cloud(let session): "cloud\n" + session.id
         }
     }
+    var agent: WorkAgent? {
+        switch session {
+        case .local(let session, _): WorkAgent(session.agent ?? "pi")
+        case .cloud(let session): session.latest.agent.flatMap { WorkAgent($0) }
+        }
+    }
     var active: Bool {
         switch session {
         case .local(let session, _): session.state != .idle
@@ -298,7 +304,8 @@ struct WorkspaceHome: View {
                     sessionRow(session.title.isEmpty ? "名前のないセッション" : PiRemoteText.line(session.title),
                                session.state == .waiting ? .waiting : session.state == .running ? .running("実行中")
                                    : session.bot != nil ? .bot : nil,
-                               bot: session.bot != nil && session.state != .idle, place: several ? row.label : nil) {
+                               bot: session.bot != nil && session.state != .idle, agent: row.agent,
+                               place: several ? row.label : nil) {
                         workspace.open(session, host: id, in: library)
                     }
                     .contextMenu {
@@ -308,7 +315,8 @@ struct WorkspaceHome: View {
                     }
                 case .cloud(let session):
                     sessionRow(session.title, session.latest.active ? .running(session.latest.state)
-                               : session.latest.status == "failed" ? .failed : nil, place: several ? row.label : nil) {
+                               : session.latest.status == "failed" ? .failed : nil, agent: row.agent,
+                               place: several ? row.label : nil) {
                         library.path = [.cloud(session.latest.id)]
                     }
                     .contextMenu { CloudSessionMenu(session: session, cloud: cloud, removal: removal) }
@@ -343,8 +351,9 @@ struct WorkspaceHome: View {
         }
     }
 
-    /// One line for each session. Its state is only a mark at the end of the line.
-    private func sessionRow(_ name: String, _ mark: Mark?, bot: Bool = false, place: String? = nil,
+    /// One line for each session. Its state is only a mark at the end of the line, and
+    /// its agent a faint one under the folder, where it takes no room from the title.
+    private func sessionRow(_ name: String, _ mark: Mark?, bot: Bool = false, agent: WorkAgent?, place: String? = nil,
                             open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 10) {
@@ -368,13 +377,19 @@ struct WorkspaceHome: View {
                 }.font(.footnote).frame(width: 44)
             }
             .padding(.leading, 36)
+            .overlay(alignment: .leading) {
+                if let agent {
+                    Image(agent.icon).resizable().scaledToFit().frame(width: 13, height: 13)
+                        .foregroundStyle(.secondary).opacity(0.75).frame(width: 24)
+                }
+            }
             .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(name)
-        .accessibilityValue([mark?.label, bot ? "Botの依頼" : nil, place].compactMap { $0 }.joined(separator: "、"))
+        .accessibilityValue([mark?.label, bot ? "Botの依頼" : nil, agent?.name, place].compactMap { $0 }.joined(separator: "、"))
     }
 
     private func placeLabel(_ place: String) -> some View {

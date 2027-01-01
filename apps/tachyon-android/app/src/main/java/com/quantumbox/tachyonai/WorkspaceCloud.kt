@@ -33,7 +33,8 @@ internal data class CloudRepo(val url: String, val branch: String, val privateRe
 }
 
 internal data class CloudJob(val id: String, val key: String, val status: String, val title: String?, val prompt: String,
-    val created: String, val updated: String, val repository: String?, val branch: String?, val backend: String?) {
+    val created: String, val updated: String, val repository: String?, val branch: String?, val backend: String?,
+    val agent: String? = null) {
     val active get() = status == "running" || status == "queued"
     val resumable get() = status == "succeeded" || (status == "cancelled" && backend == "workspace_runtime")
     val state get() = when (status) {
@@ -52,7 +53,7 @@ internal data class CloudJob(val id: String, val key: String, val status: String
             return CloudJob(id, value("session_key") ?: value("session_pvc_claim") ?: id,
                 row.getString("status"), value("session_title"), value("prompt_preview").orEmpty(),
                 row.getString("created_at"), row.getString("updated_at"),
-                value("repository_url")?.takeIf(::validRepo), value("branch"), value("execution_backend"))
+                value("repository_url")?.takeIf(::validRepo), value("branch"), value("execution_backend"), value("agent"))
         }
     }
 }

@@ -16,7 +16,8 @@ private const val WORKTREE = "/Users/demo/git/worktrees/login-fix"
 private const val PI = "/Users/demo/git/pi-rs"
 private const val PATCH = "--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n # Tachyon AI\n+Run ./gradlew installDebug to install the app."
 
-private class DemoSession(val id: String, val folder: String, val title: String, val bot: JSONObject? = null) {
+private class DemoSession(val id: String, val folder: String, val title: String, val bot: JSONObject? = null,
+    val agent: String? = null) {
     var seq = 0L
     var state = "idle"
     var mode = "ai"
@@ -46,6 +47,7 @@ private class DemoSession(val id: String, val folder: String, val title: String,
         "in_terminal" to false,
     ).apply {
         bot?.let { put("bot", it) }
+        agent?.let { put("agent", it) }
         if (folder == PROJECT || folder == WORKTREE) put("repository", "quantum-box/tachyon-ai")
     }
 }
@@ -57,7 +59,7 @@ private class DemoMac : Macs {
         obj("provider" to "anthropic", "id" to "claude-sonnet-5", "name" to "Claude Sonnet 5"),
     )
     private val sessions = mutableListOf(
-        DemoSession("1", PROJECT, "README に起動手順を追加").apply {
+        DemoSession("1", PROJECT, "README に起動手順を追加", agent = "claude-code").apply {
             add("user", "README に Android の起動手順を追加してください。")
             add("assistant", "変更案を作りました。差分をご確認ください。")
             state = "waiting"
@@ -84,7 +86,7 @@ private class DemoMac : Macs {
             tool("edit", "LoginScreen.kt", "", diff = "@@ -1 +1 @@\n-Sign in\n+ログイン")
             add("assistant", "文言を直しました。")
         },
-        DemoSession("5", WORKTREE, "ログインのテストを追加").apply {
+        DemoSession("5", WORKTREE, "ログインのテストを追加", agent = "codex").apply {
             add("user", "ログインのテストを追加してください。")
             add("assistant", "テストを追加しました。")
         },
