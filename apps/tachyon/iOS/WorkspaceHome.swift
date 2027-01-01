@@ -37,6 +37,7 @@ struct WorkspaceHome: View {
     @State private var showsTemporary = false
     /// Sessions of a project before "もっと見る".
     private static let few = 5
+    @State private var removal = WorkspaceRemoval()
 
     private var cloud: WorkspaceCloud { workspace.cloud }
     private var macs: [PiRemoteMac] {
@@ -84,8 +85,16 @@ struct WorkspaceHome: View {
                 let temporary = list.filter(\.temporary)
                 let named = Dictionary(grouping: list.filter { !$0.temporary }, by: \.name)
                 LazyVStack(alignment: .leading, spacing: 14) {
-                    Text("プロジェクト").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                        .padding(.top, 24).accessibilityAddTraits(.isHeader)
+                    HStack {
+                        Text("プロジェクト").font(.subheadline.weight(.medium)).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if cloud.permissions != nil || library.connections.values.contains(where: \.supportsArchive) {
+                            HomeButton(title: "アーカイブ済み", symbol: "archivebox", surrounded: false) {
+                                library.path = [.archive]
+                            }
+                        }
+                    }
+                    .foregroundStyle(.secondary).frame(minHeight: 44).padding(.top, 12)
                     ForEach(list.filter { !$0.temporary }) { project in
                         projectGroup(project, note: note(project, among: named[project.name] ?? []))
                     }
@@ -113,6 +122,7 @@ struct WorkspaceHome: View {
             .id(workspace.filter)
             .safeAreaBar(edge: .bottom, spacing: 0) { requestBar }
         }
+        .workspaceRemoval(removal)
         .onChange(of: library.macs) {
             if case .mac(let id) = workspace.filter, !library.macs.contains(where: { $0.id == id }) {
                 workspace.filter = nil
@@ -146,7 +156,7 @@ struct WorkspaceHome: View {
                 }.padding(.leading, 2)
             }
             if library.enabled {
-                HomeButton(title: "Mac を追加", symbol: "plus", surrounded: false) { workspace.pairing = true }
+                HomeButton(title: "コンピュータを追加", symbol: "plus", surrounded: false) { workspace.pairing = true }
             }
         }
         .homeColumn(inset: 20)
@@ -230,6 +240,11 @@ struct WorkspaceHome: View {
                                bot: session.bot != nil && session.state != .idle) {
                         workspace.open(session, host: id, in: library)
                     }
+                    .contextMenu {
+                        if let connection = library.connections[id] {
+                            MacSessionMenu(session: session, connection: connection, archived: false, removal: removal)
+                        }
+                    }
                 }
             }
             ForEach(remote) { session in
@@ -237,6 +252,7 @@ struct WorkspaceHome: View {
                            : session.latest.status == "failed" ? .failed : nil) {
                     library.path = [.cloud(session.latest.id)]
                 }
+                .contextMenu { CloudSessionMenu(session: session, cloud: cloud, removal: removal) }
             }
             if hidden > 0 || (all && project.local.count + project.remote.count > Self.few) {
                 Button {

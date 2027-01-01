@@ -104,7 +104,8 @@ internal data class CloudTurn(val prompt: String, val answer: String, val error:
     }
 }
 
-internal class WorkspaceCloud(private val api: TenantApi) {
+/** Lists what the person put away if [archived], or everything else. */
+internal class WorkspaceCloud(private val api: TenantApi, val archived: Boolean = false) {
     var sessions by mutableStateOf(emptyList<CloudSession>())
         private set
     var permissions by mutableStateOf<CloudPermissions?>(null)
@@ -137,7 +138,7 @@ internal class WorkspaceCloud(private val api: TenantApi) {
                     cached
                 } else {
                     val suffix = if (after == null) "" else "&cursor=" + query(after)
-                    val response = api.read("$CLOUD?limit=50&archived=false$suffix")
+                    val response = api.read("$CLOUD?limit=50&archived=$archived$suffix")
                     currentCoroutineContext().ensureActive()
                     capabilities = CloudPermissions.read(response.getJSONObject("capabilities"))
                     JobPage(response.objects("jobs").map(CloudJob::read), response.stringOrNull("next_cursor"))
@@ -165,6 +166,14 @@ internal class WorkspaceCloud(private val api: TenantApi) {
         } finally {
             loading = false
         }
+    }
+
+    /** Moves a session between this list and the other one. Any of its jobs stands for all of them. */
+    suspend fun move(session: CloudSession) {
+        require(!session.latest.active)
+        api.request("$CLOUD/${checkedID(session.latest.id)}/session", JSONObject().put("archived", !archived), "PATCH")
+        sessions = sessions.filterNot { it.latest.key == session.latest.key }
+        refresh()
     }
 
     private fun clearAccess() {

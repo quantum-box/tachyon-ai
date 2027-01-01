@@ -13,21 +13,21 @@ enum PiRemoteFailure: Error, Equatable {
 
     static func text(_ error: Error) -> String {
         switch error as? PiRemoteFailure {
-        case .disconnected, .ended: return "Mac とつながっていません。つながってからもう一度お試しください。"
+        case .disconnected, .ended: return "コンピュータとつながっていません。つながってからもう一度お試しください。"
         case .uncertain:
-            return "Mac に届いたか確認できませんでした。会話の内容を確かめてから、必要ならもう一度送ってください。"
-        case .silent: return "Mac から返事がありません。もう一度お試しください。"
+            return "コンピュータに届いたか確認できませんでした。会話の内容を確かめてから、必要ならもう一度送ってください。"
+        case .silent: return "コンピュータから返事がありません。もう一度お試しください。"
         case .tooLarge: return "文章が長すぎて送れません。"
-        case .version: return "この iPhone と Mac の pi の版が合いません。両方を最新にしてください。"
+        case .version: return "この iPhone とコンピュータの pi の版が合いません。両方を最新にしてください。"
         case .refused("chatgpt_login", _):
-            return "Mac で ChatGPT のログインを確かめられませんでした。Mac でログインし直すか、別のモデルを選んでください。"
+            return "コンピュータで ChatGPT のログインを確かめられませんでした。コンピュータでログインし直すか、別のモデルを選んでください。"
         case .refused("model_unavailable", _): return "このモデルは使えませんでした。別のモデルを選んでください。"
         case .refused("busy", _): return "いまは受け付けられません。作業が終わってからもう一度お試しください。"
-        case .refused("not_found", _): return "Mac で見つかりませんでした。一覧を更新してください。"
+        case .refused("not_found", _): return "コンピュータで見つかりませんでした。一覧を更新してください。"
         case .refused(_, let message):
             let detail = PiRemoteText.line(message)
-            return "Mac で処理できませんでした。" + (detail.isEmpty ? "" : "\n" + detail)
-        case .unreadable, nil: return "Mac からの返事を読めませんでした。アプリと pi を最新にしてください。"
+            return "コンピュータで処理できませんでした。" + (detail.isEmpty ? "" : "\n" + detail)
+        case .unreadable, nil: return "コンピュータからの返事を読めませんでした。アプリと pi を最新にしてください。"
         }
     }
 }
@@ -46,18 +46,18 @@ enum PiRemoteRetry: Equatable {
             case (4001, _), (_, 409): return .offline
             case (4003, _) where wasOnline: return .now
             case (4004, _):
-                return .stop("この iPhone からの操作は許可されていません。Mac で登録が解除された可能性があります。")
-            case (_, 429): return .later("この Mac につないでいる端末が多すぎます。空くのを待っています。")
+                return .stop("この iPhone からの操作は許可されていません。コンピュータで登録が解除された可能性があります。")
+            case (_, 429): return .later("このコンピュータにつないでいる端末が多すぎます。空くのを待っています。")
             default: return .later("接続が切れました。つなぎ直しています。")
             }
         case PiRemoteWire.Failure.handshake, PiRemoteWire.Failure.wrongMac:
-            return .later("登録した Mac だと確認できませんでした。続くときは、この Mac を削除して登録し直してください。")
+            return .later("登録したコンピュータだと確認できませんでした。続くときは、このコンピュータを削除して登録し直してください。")
         case PiRemoteFailure.version, PiRemoteFailure.refused("invalid", _):
             return .stop(PiRemoteFailure.text(PiRemoteFailure.version))
         case AuthService.AuthError.notLoggedIn, TachyonAPI.APIError.http(401, _, _):
             return .stop("ログインし直してください。")
         case TachyonAPI.APIError.http(403, _, _), TachyonAPI.APIError.http(404, _, _):
-            return .stop("この Mac には接続できません。登録が解除されたか、このテナントでは使えない設定です。")
+            return .stop("このコンピュータには接続できません。登録が解除されたか、このテナントでは使えない設定です。")
         case let error as URLError where error.code == .notConnectedToInternet:
             return .later("インターネットに接続できません。つながるのを待っています。")
         default: return .later("接続が切れました。つなぎ直しています。")
@@ -99,6 +99,7 @@ final class PiRemoteConnection {
 
     private enum Method: String {
         case hello, list = "sessions.list", open = "session.open", close = "session.close"
+        case archive = "session.archive", delete = "session.delete"
         case create = "session.create", createWithModel = "session.createWithModel", prompt = "session.prompt", abort = "session.abort"
         case models = "models.list", folderModels = "models.forFolder", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff"
 
@@ -110,7 +111,7 @@ final class PiRemoteConnection {
             switch self {
             case .hello, .list, .open, .close: .fresh
             case .models, .folderModels, .diff: .read
-            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer: .act
+            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete: .act
             }
         }
     }
@@ -133,12 +134,15 @@ final class PiRemoteConnection {
     /// What can be chosen before a session starts.
     private(set) var supportsModelChoice = false
     private(set) var supportsModeChoice = false
+    private(set) var supportsArchive = false
     var modes: [PiRemoteMode] { supportsAIReview ? PiRemoteMode.allCases : [.confirm, .auto] }
     /// As of now, so only while connected. Nil for an older Mac, or one without a battery.
     var power: PiRemotePower? { online ? lastPower : nil }
     private var lastPower: PiRemotePower?
     private(set) var sessions: [PiRemoteSession]?
     private(set) var sessionsError: String?
+    /// What the person put away. Nil until it was asked for.
+    private(set) var archived: [PiRemoteSession]?
 
     /// The session on screen.
     private(set) var openID: String?
@@ -217,6 +221,7 @@ final class PiRemoteConnection {
         openID = nil
         transcript = nil
         sessions = nil
+        archived = nil
         folders = []
         drafts = [:]
         sending = [:]
@@ -314,6 +319,7 @@ final class PiRemoteConnection {
         supportsAIReview = hello.aiReview == true
         supportsModelChoice = hello.modelSelection == true
         supportsModeChoice = hello.modeSelection == true
+        supportsArchive = hello.sessionArchive == true
         gaps = 0
         status = .online
         let now = ContinuousClock.now
@@ -398,6 +404,30 @@ final class PiRemoteConnection {
 
     // MARK: - Sessions
 
+    private struct SessionList: Decodable, Sendable { let sessions: [PiRemoteSession] }
+
+    func refreshArchive() async throws {
+        guard supportsArchive else { throw PiRemoteFailure.version }
+        let list: SessionList = try await call(.list, ["archived": true])
+        archived = list.sessions
+    }
+
+    /// Only the list changes. The Mac says so to every phone, which brings a restored session back.
+    func setArchived(_ on: Bool, _ id: String) async throws {
+        guard supportsArchive else { throw PiRemoteFailure.version }
+        let _: Nothing = try await call(.archive, ["session": id, "archived": on])
+        if on { sessions?.removeAll { $0.id == id } } else { archived?.removeAll { $0.id == id } }
+    }
+
+    /// Removes the conversation from the Mac for good. Its folder stays.
+    func delete(_ id: String) async throws {
+        guard supportsArchive else { throw PiRemoteFailure.version }
+        let _: Nothing = try await call(.delete, ["session": id])
+        sessions?.removeAll { $0.id == id }
+        archived?.removeAll { $0.id == id }
+        drafts[id] = nil
+    }
+
     func refreshSessions() async {
         guard !listing else {
             listAgain = true
@@ -405,11 +435,10 @@ final class PiRemoteConnection {
         }
         listing = true
         defer { listing = false }
-        struct List: Decodable, Sendable { let sessions: [PiRemoteSession] }
         repeat {
             listAgain = false
             do {
-                let list: List = try await call(.list)
+                let list: SessionList = try await call(.list)
                 sessions = list.sessions
                 sessionsError = nil
             } catch PiRemoteFailure.disconnected {

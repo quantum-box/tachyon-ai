@@ -18,7 +18,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: WorkspaceCloud?,
-                                       refresh: () -> Unit, more: () -> Unit) {
+                                       refresh: () -> Unit, more: () -> Unit, archiveCloud: (CloudSession) -> Unit) {
     val directory = work.directory
     val colors = MaterialTheme.colorScheme
     val filter = work.filter
@@ -62,8 +62,15 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
     LaunchedEffect(filter, query) { list.scrollToItem(0) }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(vertical = 16.dp)) {
         item {
-            Text("プロジェクト", color = colors.onSurfaceVariant,
-                fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("プロジェクト", Modifier.weight(1f).semantics { heading() }, color = colors.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+                if (cloud?.permissions != null || work.computers.values.any { it.supportsArchive }) {
+                    IconButton(onClick = { work.archive = true }) {
+                        Glyph(R.drawable.ic_archive, "アーカイブ済み", 20.dp, colors.onSurfaceVariant)
+                    }
+                }
+            }
         }
         var count = 0
         if (filter != Place.Cloud) directory.problem?.let { item { Text(it, color = colors.error) } }
@@ -71,14 +78,14 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
             val host = mac.active ?: continue
             if (!mac.online) item {
                 Text(visible(host.name), fontWeight = FontWeight.SemiBold)
-                if (mac.problem == null) Text("Mac に接続中…", color = colors.onSurfaceVariant)
+                if (mac.problem == null) Text("コンピュータに接続中…", color = colors.onSurfaceVariant)
                 else {
                     Text(mac.problem.orEmpty(), color = colors.error)
                     OutlinedButton(onClick = { mac.connect(host) }) { Text("再接続") }
                 }
             } else if (mac.problem != null || !mac.supportsAiReview || (filter != null && mac.power != null)) item {
                 mac.problem?.let { Text(it, color = colors.error) }
-                if (!mac.supportsAiReview) Text("新規作成には Mac の pi-remote を更新してください。",
+                if (!mac.supportsAiReview) Text("新規作成にはコンピュータの pi-remote を更新してください。",
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 if (filter != null) mac.power?.let {
                     Text(it.description, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
@@ -114,7 +121,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                             val id = row.getString("id")
                             WorkRow(id, visible(row.optString("title").ifBlank { "名前のないセッション" }).oneLine(),
                                 when (row.optString("state")) { "waiting" -> Mark.Waiting; "running" -> Mark.Running; else -> null },
-                                MacBotWork.from(row) != null) { work.selected = mac; mac.open(id) }
+                                MacBotWork.from(row) != null, macActions(work, mac, row, archived = false)) { work.selected = mac; mac.open(id) }
                         }, if (canStart) ({ work.begin(Place.Mac(host.id), folder = path) }) else null))
                 }
             }
@@ -124,7 +131,9 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                     sessions.map { session ->
                         WorkRow(session.latest.key, visible(session.title).oneLine(),
                             if (session.latest.active) Mark.Running else if (session.latest.status == "failed") Mark.Failed else null,
-                            false) { work.cloudKey = session.latest.key }
+                            false, listOf(RowAction("アーカイブ", R.drawable.ic_archive, !session.latest.active) { archiveCloud(session) })) {
+                            work.cloudKey = session.latest.key
+                        }
                     }, if (canCloud && repo != null) ({
                         // It has run there before, and the server checks the access again.
                         work.begin(Place.Cloud, repo = CloudRepo("https://github.com/$repo",
@@ -164,7 +173,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                     else -> "まだセッションがありません"
                 }, Modifier.padding(vertical = 14.dp), color = colors.onSurfaceVariant)
                 if (query.isEmpty() && filter != Place.Cloud && directory.enabled && hosts.isEmpty()) {
-                    OutlinedButton(onClick = { work.management = true }) { Text("Mac を登録") }
+                    OutlinedButton(onClick = { work.management = true }) { Text("コンピュータを登録") }
                 }
             }
         }
@@ -189,7 +198,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
 internal fun PlacePicker(work: Workspace, current: Place, canCloud: Boolean, enabled: Boolean, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     val macs = work.computers.values.filter { it.online && it.supportsAiReview && it.folders.isNotEmpty() }.mapNotNull { it.active }
-    val name = (current as? Place.Mac)?.let { place -> macs.find { it.id == place.id }?.name ?: "Mac" } ?: "クラウド"
+    val name = (current as? Place.Mac)?.let { place -> macs.find { it.id == place.id }?.name ?: "コンピュータ" } ?: "クラウド"
     Box(modifier) {
         Picker(Modifier, if (current == Place.Cloud) R.drawable.ic_layers else R.drawable.ic_mac, visible(name), "コンピュータ", enabled, true) { open = true }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = MaterialTheme.colorScheme.surface) {
@@ -210,7 +219,8 @@ private const val FEW = 5
 
 private enum class Mark(val label: String) { Running("実行中"), Waiting("確認待ち"), Failed("失敗") }
 
-private class WorkRow(val id: String, val title: String, val mark: Mark?, val bot: Boolean, val open: () -> Unit) {
+private class WorkRow(val id: String, val title: String, val mark: Mark?, val bot: Boolean,
+                      val actions: List<RowAction>, val open: () -> Unit) {
     val active get() = mark == Mark.Running || mark == Mark.Waiting
 }
 
@@ -256,15 +266,18 @@ private fun TemporaryHeader(count: Int, open: Boolean, toggle: () -> Unit) {
     }
 }
 
-/** One line for each session. Its state is only a mark at the end of the line. */
+/** One line for each session. Its state is only a mark at the end of the line, and its actions open with a long press. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionRow(row: WorkRow, enabled: Boolean) {
     val colors = MaterialTheme.colorScheme
     val state = listOfNotNull(row.mark?.label, if (row.bot) "Botの依頼" else null).joinToString("、")
+    var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-        .clickable(enabled = enabled, onClick = row.open)
+        .combinedClickable(enabled = enabled, onLongClickLabel = "アーカイブと削除", onLongClick = { menu = true }, onClick = row.open)
         .semantics { if (state.isNotEmpty()) stateDescription = state }
         .padding(start = 34.dp), verticalAlignment = Alignment.CenterVertically) {
+        RowMenu(row.actions, menu) { menu = false }
         Text(row.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             when {

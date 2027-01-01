@@ -21,6 +21,10 @@ class MacControllerTest {
         var aiReview = false
         var modelChoice = false
         var modeChoice = false
+        var archive = false
+        var refuse: String? = null
+        var listed = listOf("s")
+        val away = mutableListOf<String>()
         val creates = mutableListOf<JSONObject>()
         val modes = mutableListOf<JSONObject>()
         val worked = mutableListOf<Triple<String, String, String>>()
@@ -60,6 +64,7 @@ class MacControllerTest {
                     if (aiReview) put("aiReview", true)
                     if (modelChoice) put("model_selection", true)
                     if (modeChoice) put("mode_selection", true)
+                    if (archive) put("session_archive", true)
                 }
                 "session.create", "session.createWithModel" -> {
                     creates.add(message.getJSONObject("params"))
@@ -79,7 +84,21 @@ class MacControllerTest {
                         .put("seq", 1 + modes.size).put("event", event))
                     JSONObject()
                 }
-                "sessions.list" -> JSONObject("""{"sessions":[{"id":"s"}]}""")
+                "sessions.list" -> {
+                    val rows = if (message.getJSONObject("params").optBoolean("archived")) away else listed - away.toSet()
+                    JSONObject().put("sessions", org.json.JSONArray(rows.map { JSONObject().put("id", it) }))
+                }
+                "session.archive", "session.delete" -> {
+                    refuse?.let { code ->
+                        inbox.send(JSONObject().put("id", message.getString("id")).put("error", JSONObject().put("code", code)))
+                        return
+                    }
+                    val params = message.getJSONObject("params")
+                    val id = params.getString("session")
+                    if (method == "session.delete") { listed = listed - id; away.remove(id) }
+                    else if (params.getBoolean("archived")) away.add(id) else away.remove(id)
+                    JSONObject()
+                }
                 "session.open" -> {
                     val first = calls.count { it == method } == 1
                     if (first) append(1, "です")
@@ -188,6 +207,59 @@ class MacControllerTest {
         assertNull(work.selected)
         work.close()
         assertEquals(setOf("two"), drafts.computers.keys)
+    }
+
+    private fun MacController.ids() = sessions.map { it.getString("id") }
+
+    @Test fun archivingAndDeletingMoveOnlyWhatTheMacAccepted() = runTest {
+        val host = Host().apply { archive = true; listed = listOf("s", "junk") }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        assertTrue(mac.supportsArchive)
+        val failures = mutableListOf<String>()
+        host.refuse = "busy"
+        mac.setArchived("junk", true, failures::add)
+        runCurrent()
+        mac.delete("junk", failures::add)
+        runCurrent()
+        assertEquals(2, failures.size)
+        assertTrue(failures.all { "作業中" in it })
+        assertNull(mac.problem)
+        assertEquals(listOf("s", "junk"), mac.ids())
+
+        host.refuse = null
+        mac.setArchived("junk", true, failures::add)
+        runCurrent()
+        assertEquals(listOf("s"), mac.ids())
+        assertNull(mac.loadArchived())
+        assertEquals(listOf("junk"), mac.archived?.map { it.getString("id") })
+        mac.setArchived("junk", false, failures::add)
+        runCurrent()
+        assertEquals(emptyList<JSONObject>(), mac.archived)
+        mac.refreshSessions()
+        runCurrent()
+        assertEquals(listOf("s", "junk"), mac.ids())
+        mac.drafts["junk"] = "下書き"
+        mac.delete("junk", failures::add)
+        runCurrent()
+        assertEquals(listOf("s"), mac.ids())
+        assertTrue(mac.drafts.isEmpty())
+        assertEquals(2, failures.size)
+    }
+
+    @Test fun anOlderMacIsNotAskedToArchive() = runTest {
+        val host = Host()
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        val failures = mutableListOf<String>()
+        mac.setArchived("s", true, failures::add)
+        mac.delete("s", failures::add)
+        runCurrent()
+        assertEquals(2, failures.size)
+        assertFalse(host.calls.any { it == "session.archive" || it == "session.delete" })
+        assertEquals(listOf("s"), mac.ids())
     }
 
     @Test fun enteringOpensTheOnlyPairedHostOnceWithoutRunningAnything() = runTest {

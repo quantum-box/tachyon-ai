@@ -16,8 +16,8 @@ struct PiRemoteEntry: Codable, Equatable {
     }
 
     static let lifetime: TimeInterval = 8 * 60 * 60
-    /// What the system may correct on its clock in that time.
-    private static let drift: TimeInterval = 5
+    /// What the system may correct on its clock in that time. A phone takes longer than this to restart.
+    private static let drift: TimeInterval = 30
 
     let at: Moment
 

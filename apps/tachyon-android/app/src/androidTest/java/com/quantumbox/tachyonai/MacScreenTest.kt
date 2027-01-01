@@ -3,6 +3,7 @@ package com.quantumbox.tachyonai
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.test.espresso.Espresso
 import org.junit.Rule
 import org.junit.Test
 
@@ -43,7 +44,7 @@ class MacScreenTest {
         ui.onNodeWithText("操作を確認する", substring = true).assertIsDisplayed()
         ui.onNodeWithText("GPT-6").assertDoesNotExist()
         ui.onNodeWithText("AI確認").assertDoesNotExist()
-        ui.onNodeWithText("Mac に依頼").performTextInput("残す下書き")
+        ui.onNodeWithText("コンピュータに依頼").performTextInput("残す下書き")
         chooseControl("GPT-6")
         chooseControl("Claude Sonnet 5")
         ui.onNodeWithText("Claude Sonnet 5").assertIsDisplayed()
@@ -88,7 +89,7 @@ class MacScreenTest {
         ui.onNodeWithText("ログイン画面の文言を直す").performClick()
         ui.onNodeWithText("文言を直しました。").assertIsDisplayed()
         ui.onNodeWithText("PR を開く").assertIsDisplayed()
-        ui.onNodeWithText("Mac に依頼").assertDoesNotExist()
+        ui.onNodeWithText("コンピュータに依頼").assertDoesNotExist()
         ui.onNodeWithText("続きの指示を入力").performTextInput("英語の文言も直して")
         ui.onNodeWithContentDescription("続きを送信").performClick()
         ui.onNodeWithText("英語の文言も直して").assertIsDisplayed()
@@ -107,6 +108,38 @@ class MacScreenTest {
         ui.onNodeWithText("Reply with OK").assertDoesNotExist()
     }
 
+    @Test fun aLongPressArchivesRestoresAndDeletesAfterAQuestion() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        val title = "テストの結果を確認"
+        ui.onNodeWithText("README に起動手順を追加").performTouchInput { longClick() }
+        ui.onNodeWithText("アーカイブ").assertIsNotEnabled()
+        ui.onNodeWithText("削除").assertIsNotEnabled()
+        Espresso.pressBack()
+        ui.onNodeWithText("ログイン画面の文言を直す").performTouchInput { longClick() }
+        ui.onNodeWithText("アーカイブ").assertIsEnabled()
+        ui.onNodeWithText("削除").assertDoesNotExist()
+        Espresso.pressBack()
+        ui.onNodeWithText(title).performTouchInput { longClick() }
+        ui.onNodeWithText("アーカイブ").performClick()
+        ui.onNodeWithText(title).assertDoesNotExist()
+        ui.onNodeWithContentDescription("アーカイブ済み").performClick()
+        ui.onNodeWithText(title).performClick()
+        ui.onNodeWithText("デモのテストはすべて成功しました。").assertIsDisplayed()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithContentDescription("$title を一覧に戻す").performClick()
+        ui.onNodeWithText("アーカイブした会話はありません").assertIsDisplayed()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText(title).performTouchInput { longClick() }
+        ui.onNodeWithText("削除").performClick()
+        ui.onNodeWithText("作業フォルダやコードは消えません", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("キャンセル").performClick()
+        ui.onNodeWithText(title).performTouchInput { longClick() }
+        ui.onNodeWithText("削除").performClick()
+        ui.onNodeWithText("削除する").performClick()
+        ui.onNodeWithText(title).assertDoesNotExist()
+    }
+
     @Test fun newWorkOpensAsAChatFromTheBarOrFromItsProject() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()
@@ -115,9 +148,9 @@ class MacScreenTest {
         ui.onNodeWithText("何を頼みますか？").assertIsDisplayed()
         ui.onNodeWithContentDescription("作業フォルダ、pi-rs").assertIsDisplayed()
         ui.waitUntil(5_000) { ui.onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithContentDescription("Mac に送信").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("コンピュータに送信").assertIsNotEnabled()
         ui.onNode(hasSetTextAction()).performTextInput("依頼の下書き")
-        ui.onNodeWithContentDescription("Mac に送信").assertIsEnabled()
+        ui.onNodeWithContentDescription("コンピュータに送信").assertIsEnabled()
         ui.onNodeWithContentDescription("戻る").performClick()
         ui.onNodeWithText("作業を依頼する").performClick()
         // The list has a search field of its own.
@@ -145,11 +178,11 @@ class MacScreenTest {
         chooseControl("GPT-6")
         chooseControl("Claude Sonnet 5")
         ui.onNodeWithText("作業を依頼する").performTextInput("デモを確認")
-        ui.onNodeWithContentDescription("Mac に送信").performClick()
+        ui.onNodeWithContentDescription("コンピュータに送信").performClick()
         ui.onNodeWithContentDescription("作業を停止").performClick()
         ui.onNodeWithText("待機中").assertDoesNotExist()
         ui.onNodeWithContentDescription("作業を停止").assertDoesNotExist()
-        ui.onNodeWithText("Mac に依頼").performClick()
+        ui.onNodeWithText("コンピュータに依頼").performClick()
         ui.onNodeWithText("AI確認").assertIsDisplayed()
         ui.onNodeWithText("Claude Sonnet 5").assertIsDisplayed()
     }

@@ -866,6 +866,7 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertFalse(opens(uptime: -4990, date: 60), "restarted")
         XCTAssertFalse(opens(uptime: 60, date: 180), "restarted, and running longer than before")
         XCTAssertTrue(opens(uptime: 3600, date: 3601), "the system corrected its clock")
+        XCTAssertTrue(opens(uptime: 28_000, date: 28_010), "a clock that runs a little off")
         XCTAssertFalse(opens(uptime: 40_000, date: 60), "the date was set back")
         XCTAssertFalse(opens(uptime: 60, date: -60))
     }
@@ -879,6 +880,43 @@ final class PiRemoteConnectionTests: XCTestCase {
         library.presented = true
         await library.unlock()
         XCTAssertEqual(asked, 2)
+    }
+
+    func testOnlyTheOwnerTurnsTheQuestionOffAndAnswersStillAsk() async throws {
+        var allows = false
+        var signedIn = true
+        let suite = "piRemoteEntry.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func make() -> PiRemoteLibrary {
+            PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier {
+                self.asked += 1
+                if !allows { throw PiRemoteVerifier.Failure.cancelled }
+            }, timing: timing, defaults: defaults, connect: mac.connect, api: { [mac] in signedIn ? mac.api() : nil })
+        }
+        library = make()
+        await library.setAsksOwner(false)
+        XCTAssertTrue(library.asksOwner, "refused")
+        allows = true
+        await library.setAsksOwner(false)
+        XCTAssertFalse(library.asksOwner)
+        XCTAssertEqual(asked, 2)
+
+        library = make()
+        library.presented = true
+        await library.unlock()
+        XCTAssertTrue(library.unlocked, "the app was closed in between")
+        XCTAssertEqual(asked, 2)
+        _ = try await library.verifier.verify()
+        XCTAssertEqual(asked, 3, "a computer still needs the owner")
+
+        library.switchAccount()
+        XCTAssertFalse(library.asksOwner, "another tenant of the same person")
+        signedIn = false
+        library.switchAccount()
+        signedIn = true
+        library.switchAccount()
+        XCTAssertTrue(library.asksOwner, "whoever signs in next is asked")
     }
 
     func testTheModeIsTheMacsAndLeavingConfirmationTakesTheOwner() async throws {
@@ -1351,6 +1389,44 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertEqual(count("session.createWithModel"), 1)
         XCTAssertEqual(count("session.create"), 0)
         XCTAssertNil(mac.requests.last { $0.method == "session.createWithModel" }?.params["mode"])
+    }
+
+    func testArchivingAndDeletingMoveOnlyWhatTheMacAccepted() async throws {
+        let connection = try await open()
+        mac.sessions.append(PiRemoteFakeMac.session("junk", "Reply with OK"))
+        mac.sessions.append(PiRemoteFakeMac.session("busy", "作業中", state: "running"))
+        await connection.refreshSessions()
+        let before = connection.sessions?.map(\.id).sorted()
+        XCTAssertNil(connection.archived)
+        try await connection.setArchived(true, "junk")
+        XCTAssertEqual(connection.sessions?.contains { $0.id == "junk" }, false)
+        try await connection.refreshArchive()
+        XCTAssertEqual(connection.archived?.map(\.id), ["junk"])
+        try await connection.setArchived(false, "junk")
+        XCTAssertEqual(connection.archived, [])
+        await connection.refreshSessions()
+        XCTAssertEqual(connection.sessions?.map(\.id).sorted(), before)
+
+        for body in [{ try await connection.setArchived(true, "busy") }, { try await connection.delete("busy") }]
+            as [@MainActor () async throws -> Void] {
+            do { try await body(); XCTFail("a running session") } catch PiRemoteFailure.refused(let code, _) {
+                XCTAssertEqual(code, "busy")
+            }
+        }
+        XCTAssertEqual(connection.sessions?.contains { $0.id == "busy" }, true)
+        try await connection.delete("junk")
+        XCTAssertEqual(connection.sessions?.contains { $0.id == "junk" }, false)
+        XCTAssertFalse(mac.sessions.contains { $0["id"] as? String == "junk" })
+    }
+
+    func testAnOlderMacIsNotAskedToArchive() async throws {
+        mac.supportsArchive = false
+        let connection = try await open()
+        for body in [{ try await connection.setArchived(true, "s1") }, { try await connection.delete("s1") },
+                     { try await connection.refreshArchive() }] as [@MainActor () async throws -> Void] {
+            do { try await body(); XCTFail("an older Mac") } catch { XCTAssertEqual(error as? PiRemoteFailure, .version) }
+        }
+        XCTAssertEqual(count("session.archive") + count("session.delete"), 0)
     }
 
     func testAnOlderMacIsNeverSentAChoiceItWouldIgnore() async throws {

@@ -94,9 +94,11 @@ struct PiRemoteScreen: View {
             } else {
                 VStack {
                     HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { library.path = [] }
-                    Text("この Mac に接続できません。").foregroundStyle(.secondary)
+                    Text("このコンピュータに接続できません。").foregroundStyle(.secondary)
                 }
             }
+        case .archive:
+            WorkspaceArchive(library: library, workspace: workspace)
         case .cloud(let id):
             CloudSessionScreen(library: library, cloud: workspace.cloud, jobID: id, dictation: dictation)
                 .id(id)
@@ -114,7 +116,7 @@ private struct PiRemoteLock: View {
             VStack(spacing: 14) {
                 Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.secondary).accessibilityHidden(true)
                 Text("Workspace はロックされています").font(.headline)
-                Text(library.lockProblem ?? "Mac やクラウドで作業を始めるために、本人確認が必要です。")
+                Text(library.lockProblem ?? "コンピュータやクラウドで作業を始めるために、本人確認が必要です。")
                     .font(.callout).foregroundStyle(.secondary)
                 HomeAction(title: "ロックを解除", symbol: "lock.open") {
                     Task { await library.unlock() }
@@ -166,13 +168,14 @@ private struct PiRemoteMacList: View {
     @State private var busy = false
     @State private var failure: String?
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 0) {
             HomeHeader(title: "コンピュータ") {
                 HomeButton(title: "戻る", symbol: "chevron.left") { library.path.removeLast() }
             } trailing: {
-                HomeButton(title: "Mac を追加", symbol: "plus") { workspace.pairing = true }
+                HomeButton(title: "コンピュータを追加", symbol: "plus") { workspace.pairing = true }
                     .disabled(!library.enabled)
             }
             ScrollView {
@@ -180,15 +183,15 @@ private struct PiRemoteMacList: View {
                     if let error = failure ?? library.error {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                     }
-                    Text("登録済みのMac").font(.subheadline.bold()).padding(.top, 30)
+                    Text("登録済みのコンピュータ").font(.subheadline.bold()).padding(.top, 30)
                     ForEach(library.macs) { mac in
                         row(mac).contextMenu { removeButton(mac) }
                     }
                     if library.enabled {
-                        HomeAction(title: "Mac を追加", symbol: "plus", color: HomeStyle.fill,
+                        HomeAction(title: "コンピュータを追加", symbol: "plus", color: HomeStyle.fill,
                                    foreground: HomeStyle.ink) { workspace.pairing = true }
                     } else if library.hosts != nil {
-                        Text("このテナントでは現在 Mac の操作を使えません。").foregroundStyle(.secondary)
+                        Text("このテナントでは現在コンピュータの操作を使えません。").foregroundStyle(.secondary)
                     }
                     if library.canNotify && !library.macs.isEmpty { notices }
                     if workspace.cloud.api != nil {
@@ -231,7 +234,7 @@ private struct PiRemoteMacList: View {
             Button("削除", role: .destructive) { remove(mac) }
             Button("キャンセル", role: .cancel) {}
         } message: { _ in
-            Text("この iPhone から操作できなくなります。もう一度使うには、Mac で QR コードを表示して登録し直してください。Mac の会話やファイルは消えません。")
+            Text("この iPhone から操作できなくなります。もう一度使うには、コンピュータで QR コードを表示して登録し直してください。コンピュータの会話やファイルは消えません。")
         }
     }
 
@@ -250,7 +253,7 @@ private struct PiRemoteMacList: View {
                       systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
             case nil: EmptyView()
             }
-            Text("作業の終了と確認待ちを Mac の名前だけで通知します。会話の内容は表示しません。")
+            Text("作業の終了と確認待ちをコンピュータの名前だけで通知します。会話の内容は表示しません。")
                 .font(.footnote).foregroundStyle(.secondary)
         }
     }
@@ -265,8 +268,10 @@ private struct PiRemoteMacList: View {
                     library.path = []
                 } label: {
                     HStack(spacing: 14) {
-                        Image(systemName: "laptopcomputer").font(.title3)
-                            .frame(width: 48, height: 48).background(HomeStyle.paper, in: Circle())
+                        if !typeSize.isAccessibilitySize {
+                            Image(systemName: "laptopcomputer").font(.title3)
+                                .frame(width: 48, height: 48).background(HomeStyle.paper, in: Circle())
+                        }
                         VStack(alignment: .leading, spacing: 6) {
                             Text(mac.label).font(.headline)
                             if !library.registered(mac) {
@@ -276,9 +281,10 @@ private struct PiRemoteMacList: View {
                             } else if let date = library.host(mac)?.lastConnected {
                                 Text("最終接続 \(date, format: .relative(presentation: .named))").foregroundStyle(.secondary)
                             }
+                            if typeSize.isAccessibilitySize, let power = connection?.power { PiRemoteBattery(power: power) }
                         }.font(.footnote)
                         Spacer(minLength: 0)
-                        if let power = connection?.power { PiRemoteBattery(power: power).font(.caption) }
+                        if !typeSize.isAccessibilitySize, let power = connection?.power { PiRemoteBattery(power: power).font(.caption) }
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Menu { removeButton(mac) } label: { HomeIcon(symbol: "ellipsis", surrounded: false) }
@@ -348,9 +354,9 @@ struct PiRemoteStatus: View {
     var body: some View {
         switch connection.status {
         case .online: EmptyView()
-        case .paused, .connecting: bar("Mac に接続しています…", working: true)
+        case .paused, .connecting: bar("コンピュータに接続しています…", working: true)
         case .offline:
-            bar("Mac はオフラインです", detail: "Mac の電源が入っていて、ターミナルで pi を一度開くとつながります。つながるまで待ちます。",
+            bar("コンピュータはオフラインです", detail: "電源が入っていて、ターミナルで pi を一度開くか pi-remote start を実行するとつながります。つながるまで待ちます。",
                 symbol: "wifi.slash")
         case .waiting(let reason): bar(reason, working: true)
         case .stopped(let reason):
@@ -398,7 +404,7 @@ struct PiRemoteBattery: View {
 
 struct PiRemoteUpdateNeeded: View {
     var body: some View {
-        Label("AI確認で会話を始めるには、Mac の pi-remote を更新して再接続してください。",
+        Label("AI確認で会話を始めるには、コンピュータの pi-remote を更新して再接続してください。",
               systemImage: "arrow.down.circle")
             .font(.callout)
             .foregroundStyle(.secondary)

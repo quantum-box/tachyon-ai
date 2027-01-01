@@ -59,6 +59,8 @@ struct PiRemoteHello: Decodable, Sendable {
     let modelSelection: Bool?
     /// The mode too.
     let modeSelection: Bool?
+    /// Sessions can be archived and deleted.
+    let sessionArchive: Bool?
 }
 
 struct PiRemotePower: Decodable, Equatable, Sendable {
@@ -79,7 +81,7 @@ struct PiRemotePower: Decodable, Equatable, Sendable {
         }
     }
 
-    var spoken: String { "Mac の電池 \(percent)パーセント、\(plugged ? "電源に接続中" : "電池で動作中")" }
+    var spoken: String { "コンピュータの電池 \(percent)パーセント、\(plugged ? "電源に接続中" : "電池で動作中")" }
 }
 
 struct PiRemoteModel: Decodable, Hashable, Sendable {
@@ -271,7 +273,7 @@ enum PiRemoteMode: String, CaseIterable, Sendable {
     var detail: String {
         switch self {
         case .confirm: "コマンドやファイル変更の前に自分で確認します"
-        case .ai: "Mac の AI が操作を審査し、必要なときだけ確認を求めます"
+        case .ai: "コンピュータの AI が操作を審査し、必要なときだけ確認を求めます"
         case .auto: "AI の審査も自分の確認も省略します"
         }
     }
@@ -338,9 +340,9 @@ struct PiRemoteOutcome: Equatable, Sendable {
 
     var title: String {
         switch (decision, by) {
-        case (.allowed, .terminal): "Mac のターミナルで許可されました"
+        case (.allowed, .terminal): "コンピュータのターミナルで許可されました"
         case (.allowed, _): "許可しました"
-        case (.denied, .terminal): "Mac のターミナルで拒否されました"
+        case (.denied, .terminal): "コンピュータのターミナルで拒否されました"
         case (.denied, .system): "この操作は取り消されました"
         case (.denied, .phone): "拒否しました"
         case (.expired, _): "この確認は終わっています"

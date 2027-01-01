@@ -42,12 +42,18 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 
-/** Opening Workspace asks once in [ENTRY]. Allowing an operation on the Mac asks again after 5 minutes. */
+/** Opening Workspace asks as [WorkspaceEntry] says. Allowing an operation on the Mac asks again after 5 minutes. */
 private class MacAccess(private val activity: FragmentActivity, private val chat: Chat) {
     private val demo = chat.isDemo
+    private val entry = WorkspaceEntry(activity.applicationContext, chat.login.selected.id)
+    var asks by mutableStateOf(entry.asks)
+        private set
     var open by mutableStateOf(false)
         private set
     var problem by mutableStateOf<String?>(null)
@@ -65,7 +71,7 @@ private class MacAccess(private val activity: FragmentActivity, private val chat
 
     var awaitingCredential = false
         private set
-    private val remembered get() = demo || SystemClock.elapsedRealtime() < chat.workspaceOpenUntil
+    private val remembered get() = demo || entry.opens
     private var left = false
 
     fun enter(action: () -> Unit) {
@@ -76,6 +82,12 @@ private class MacAccess(private val activity: FragmentActivity, private val chat
     }
 
     fun leave() { lock(); left = true }
+
+    /** Only the owner can turn the question off. */
+    fun ask(value: Boolean) {
+        fun save() { entry.asks = value; asks = value }
+        if (value) save() else verify(fresh = true) { save() }
+    }
 
     /** Opens without a question, or leaves the button that asks. */
     fun comeBack(action: () -> Unit) {
@@ -95,7 +107,7 @@ private class MacAccess(private val activity: FragmentActivity, private val chat
         }
         if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         until = SystemClock.elapsedRealtime() + 300_000
-        chat.workspaceOpenUntil = SystemClock.elapsedRealtime() + ENTRY
+        entry.verified()
         open = true
         run()
     }
@@ -126,8 +138,6 @@ private class MacAccess(private val activity: FragmentActivity, private val chat
         prompt = BiometricPrompt(activity, activity.mainExecutor, callback).also { it.authenticate(info) }
     }
 }
-
-private const val ENTRY = 8 * 60 * 60 * 1000L
 
 @Composable
 internal fun MacScreen(chat: Chat, back: () -> Unit) {
@@ -175,6 +185,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             mac?.creating == true -> if (!mac.busy) { mac.models = null; mac.creating = false }
             work.newCloud -> work.newCloud = false
             work.cloudKey != null -> work.cloudKey = null
+            work.archive -> work.archive = false
             work.management -> {
                 if (directory.digits != null) { directory.close(); directory.refresh() }
                 work.management = false
@@ -204,10 +215,25 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
         }
         // The cloud history and all live connections belong to this unlocked composition.
         val cloud = remember { chat.tenantApi?.let(::WorkspaceCloud) }
+        val archivedCloud = remember { chat.tenantApi?.let { WorkspaceCloud(it, archived = true) } }
         val cloudScope = rememberCoroutineScope()
         fun reloadCloud(more: Boolean = false) {
             cloudScope.launch {
                 try { cloud?.refresh(more) } catch (_: AuthExpired) { chat.expire() }
+            }
+        }
+        fun moveCloud(from: WorkspaceCloud, session: CloudSession) {
+            cloudScope.launch {
+                try {
+                    from.move(session)
+                    (if (from === cloud) archivedCloud else cloud)?.refresh()
+                } catch (_: AuthExpired) {
+                    chat.expire()
+                } catch (e: Exception) {
+                    ensureActive()
+                    work.failure = if (e is ApiError && e.status == 409) "作業中の会話はアーカイブできません。"
+                        else "操作できませんでした。一覧を更新して確かめてください。"
+                }
             }
         }
         LaunchedEffect(cloud) { reloadCloud() }
@@ -226,7 +252,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
                     work.computers[host.id]?.connect(host)
                 }) {
                     scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setPrompt("Mac の QR コードを読み取る").setOrientationLocked(false).setBeepEnabled(false))
+                        .setPrompt("コンピュータの QR コードを読み取る").setOrientationLocked(false).setBeepEnabled(false))
                 }
             }
             mac != null && opened != null -> key(mac, opened) { MacChat(chat, mac, opened, access, exit) }
@@ -234,11 +260,28 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             cloud != null && (work.cloudKey != null || work.newCloud) -> {
                 CloudScreen(chat, cloud, work, exit, verify = access::enter)
             }
+            work.archive -> WorkspaceArchive(chat, work, archivedCloud, exit) { moveCloud(requireNotNull(archivedCloud), it) }
             else -> {
-                WorkspaceHome(chat, work, cloud, refresh = { work.refresh(); reloadCloud() }, more = { reloadCloud(true) })
+                WorkspaceHome(chat, work, cloud, refresh = { work.refresh(); reloadCloud() }, more = { reloadCloud(true) },
+                    archiveCloud = { moveCloud(requireNotNull(cloud), it) })
                 MobileTabs(chat)
             }
         }
+        RemovalDialogs(work)
+    }
+}
+
+@Composable
+internal fun OwnerQuestion(asks: Boolean, change: (Boolean) -> Unit) {
+    Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(asks, role = Role.Switch, onValueChange = change),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Workspaceを開く時に本人確認", Modifier.weight(1f), fontWeight = FontWeight.Bold)
+            Switch(asks, null)
+        }
+        Text("オンでは8時間に1回、本人か確かめます。オフでは、ロックを解除したこの端末を持つ人なら、会話を読んで作業を依頼できます。" +
+            "オフでも、コンピュータでの操作の許可と、全自動への切り替えでは本人確認をします。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -248,7 +291,7 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, c
     var removing by remember { mutableStateOf<MacHost?>(null) }
     val digits = mac.digits
     if (digits != null) {
-        Text("Mac と同じ番号であることを確認し、Mac 側で登録を許可してください。")
+        Text("コンピュータと同じ番号であることを確認し、コンピュータ側で登録を許可してください。")
         Text(digits, Modifier.padding(vertical = 20.dp), fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.displayMedium)
         TextButton(onClick = { mac.close(); mac.refresh() }) { Text("キャンセル") }
@@ -285,8 +328,8 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, c
         }
         if (!demo && mac.enabled) item {
             Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Mac を登録", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Mac のターミナルで次のコマンドを実行し、表示された QR コードを読み取ってください。",
+                Text("コンピュータを登録", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("コンピュータのターミナルで次のコマンドを実行し、表示された QR コードを読み取ってください。",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -303,13 +346,14 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, c
                 }
             }
         }
+        if (!demo) item { OwnerQuestion(access.asks, access::ask) }
     }
     if (manual) {
         var link by remember { mutableStateOf("") }
         AlertDialog(onDismissRequest = { manual = false }, title = { Text("登録用リンク") },
             text = {
                 Column {
-                    Text("自分の Mac に表示されたリンクだけを入力してください。")
+                    Text("自分のコンピュータに表示されたリンクだけを入力してください。")
                     OutlinedTextField(link, { link = it.take(514) }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
@@ -347,7 +391,7 @@ internal fun BotLabel() {
 private fun BotWorkNote(work: MacBotWork, running: Boolean) {
     val links = LocalUriHandler.current
     val note = when {
-        work.job == null -> "続きは Bot の会話から送れます。ここから送るには、Mac の pi-remote を 0.6.5 以降にしてください。"
+        work.job == null -> "続きは Bot の会話から送れます。ここから送るには、コンピュータの pi-remote を 0.6.5 以降にしてください。"
         running -> "作業が終わると、続きを送れます。"
         else -> null
     }
@@ -414,7 +458,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
             item {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
                     Message(visible(text), true, "")
-                    Text("受け付けました。Mac で順番が来ると始まります。", Modifier.padding(top = 6.dp),
+                    Text("受け付けました。コンピュータで順番が来ると始まります。", Modifier.padding(top = 6.dp),
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -455,8 +499,8 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
         AutoModeStatus(mac, session)
         val stop = session.state == "running" && draft.isBlank()
         Box(Modifier.padding(vertical = 10.dp)) {
-            MessageBar(chat, draft, { mac.drafts[session.id] = it }, "Mac に依頼",
-                actionLabel = if (stop) "作業を停止" else "Mac に送信",
+            MessageBar(chat, draft, { mac.drafts[session.id] = it }, "コンピュータに依頼",
+                actionLabel = if (stop) "作業を停止" else "コンピュータに送信",
                 enabled = !mac.busy && (stop || draft.isNotBlank()),
                 action = {
                     if (stop) mac.abort() else {
@@ -520,7 +564,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
     val usual = known?.usual
     val name = folder?.let { row -> visible(row.optString("name").ifBlank { row.optString("path") }) }
 
-    MobileHeader("新しいセッション", listOfNotNull(visible(mac.active?.name ?: "Mac"), mac.power?.description).joinToString(" · "),
+    MobileHeader("新しいセッション", listOfNotNull(visible(mac.active?.name ?: "コンピュータ"), mac.power?.description).joinToString(" · "),
         leading = { ScreenBack(back) })
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 22.dp),
         verticalArrangement = if (mac.starting == null) Arrangement.Center else Arrangement.Top,
@@ -528,14 +572,14 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         val starting = mac.starting
         if (starting != null) {
             Message(visible(starting), true, "")
-            Text("Mac で始めています…", Modifier.align(Alignment.End).padding(top = 6.dp),
+            Text("コンピュータで始めています…", Modifier.align(Alignment.End).padding(top = 6.dp),
                 style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         } else {
             Text("何を頼みますか？", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
     }
     if (outdated) {
-        Text("始める前に選ぶには、Mac の pi-remote を更新して再接続してください。始めたあとは、いまのままでも変更できます。",
+        Text("始める前に選ぶには、コンピュータの pi-remote を更新して再接続してください。始めたあとは、いまのままでも変更できます。",
             Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -545,7 +589,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
     }
     val request = rememberOpeningFocus()
     Box(Modifier.padding(top = 4.dp, bottom = 10.dp)) {
-        MessageBar(chat, if (mac.starting == null) draft else "", { mac.drafts[NEW_DRAFT] = it }, "作業を依頼する", actionLabel = "Mac に送信",
+        MessageBar(chat, if (mac.starting == null) draft else "", { mac.drafts[NEW_DRAFT] = it }, "作業を依頼する", actionLabel = "コンピュータに送信",
             request = request,
             enabled = !mac.busy && path != null && draft.isNotBlank() && mac.supportsAiReview,
             action = {
@@ -610,7 +654,7 @@ private fun ModeWarning(target: MacMode, close: () -> Unit, accept: () -> Unit) 
         title = { Text("${target.label}に変更しますか？") },
         text = {
             Text(if (target == MacMode.AiReview)
-                "Mac 上の AI が操作を審査します。許可された操作はそのまま実行し、判断できない場合は承認を求めます。"
+                "コンピュータ上の AI が操作を審査します。許可された操作はそのまま実行し、判断できない場合は承認を求めます。"
             else "このセッションでは AI の審査や操作ごとの承認なしで、コマンドの実行やファイル変更を行います。")
         },
         confirmButton = { TextButton(onClick = {
@@ -673,10 +717,10 @@ private fun Review(mac: MacController, session: MacSession, approval: Approval, 
             now = System.currentTimeMillis()
         }
     }
-    AlertDialog(onDismissRequest = close, title = { Text("Mac での操作") }, text = {
+    AlertDialog(onDismissRequest = close, title = { Text("コンピュータでの操作") }, text = {
         Column(Modifier.verticalScroll(scroll)) {
             Code(listOfNotNull(approval.folder, approval.tool, approval.detail, approval.diff).joinToString("\n\n"))
-            if (!approval.complete) Text("内容が不完全です。Mac で確認してください。")
+            if (!approval.complete) Text("内容が不完全です。コンピュータで確認してください。")
             if (now >= approval.expires) Text("確認の期限が切れました。")
         }
     }, confirmButton = {
