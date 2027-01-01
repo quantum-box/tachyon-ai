@@ -622,7 +622,7 @@ struct PiRemoteApprovalScreen: View {
                             section("実行する内容", content.detail)
                             ForEach(content.diff.files) { DiffFileCard(file: $0) }
                             if !approval.complete {
-                                Label("長すぎて全部を表示できないため、ここでは許可できません。Mac のターミナルで確かめてください。",
+                                Label("長すぎて全部を表示できないため、ここでは許可できません。コンピュータのターミナルで確かめてください。",
                                       systemImage: "exclamationmark.triangle.fill").font(.callout)
                             }
                         }
@@ -710,8 +710,8 @@ struct PiRemoteApprovalScreen: View {
 
     private func hint(expired: Bool) -> String? {
         if let notice = connection.notice { return notice }
-        if !connection.online { return "Mac とつながるのを待っています。" }
-        if connection.answering != nil { return "Mac に送っています…" }
+        if !connection.online { return "コンピュータとつながるのを待っています。" }
+        if connection.answering != nil { return "コンピュータに送っています…" }
         if expired { return "確認の期限が切れました。" }
         if approval.complete && !seenAll { return "最後まで見ると許可できます。" }
         return nil

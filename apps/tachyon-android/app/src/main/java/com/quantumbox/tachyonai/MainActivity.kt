@@ -84,7 +84,10 @@ class Account(app: Application) : AndroidViewModel(app) {
 
     fun restore() = change { auth.restore()?.let(::signedIn) ?: Page.SignedOut() }
 
-    fun login(browser: (String) -> Unit) = change(Page.Authorizing) { signedIn(auth.login(browser)) }
+    fun login(browser: (String) -> Unit) = change(Page.Authorizing) {
+        WorkspaceEntry.forget(getApplication())
+        signedIn(auth.login(browser))
+    }
 
     fun cancel() {
         action?.cancel()
@@ -94,6 +97,7 @@ class Account(app: Application) : AndroidViewModel(app) {
     fun select(tenant: Tenant) {
         val current = (page as? Page.SignedIn)?.chat?.login ?: return
         if (tenant != current.selected) change {
+            WorkspaceEntry.leaveTenant(getApplication())
             auth.select(tenant)
             signedIn(current.copy(selected = tenant))
         }
@@ -104,7 +108,10 @@ class Account(app: Application) : AndroidViewModel(app) {
     private fun logout(expired: Boolean) {
         val demo = (page as? Page.SignedIn)?.chat?.isDemo == true
         change {
-            if (!demo) auth.logout()
+            if (!demo) {
+                WorkspaceEntry.forget(getApplication())
+                auth.logout()
+            }
             Page.SignedOut(if (expired) "もう一度ログインしてください。" else null)
         }
     }

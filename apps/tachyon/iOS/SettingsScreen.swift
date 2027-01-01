@@ -51,6 +51,13 @@ struct SettingsScreen: View {
                         NavigationLink { Form { BackgroundPane() }.navigationTitle("背景情報") } label: {
                             HomeRow(symbol: "note.text", title: "背景情報")
                         }
+                        if app.remote.signedIn {
+                            section("Workspace")
+                            NavigationLink { WorkspaceLockPane(library: app.remote) } label: {
+                                HomeRow(symbol: "faceid", title: "開く時の本人確認",
+                                        detail: app.remote.asksOwner ? "8時間に1回" : "オフ")
+                            }
+                        }
                         section("アプリ")
                         NavigationLink { AppUpdateView().navigationBarTitleDisplayMode(.inline) } label: {
                             HomeRow(symbol: "arrow.clockwise", title: "アップデートを確認", detail: AppUpdates.Installed.current.version)
@@ -75,6 +82,21 @@ struct SettingsScreen: View {
     private func section(_ title: String) -> some View {
         Text(title).font(.subheadline.bold()).padding(.top, 40).padding(.bottom, 12)
             .accessibilityAddTraits(.isHeader)
+    }
+}
+
+private struct WorkspaceLockPane: View {
+    let library: PiRemoteLibrary
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Workspaceを開く時に確認", isOn: Binding(
+                    get: { library.asksOwner }, set: { asks in Task { await library.setAsksOwner(asks) } }))
+            } footer: {
+                Text("オンでは、8時間に1回、Face IDなどで本人か確かめます。オフでは、ロックを解除したこの iPhone を持つ人なら、会話を読んで作業を依頼できます。\n\nオフでも、コンピュータでの操作の許可と、全自動への切り替えでは本人確認をします。")
+            }
+        }.navigationTitle("開く時の本人確認")
     }
 }
 

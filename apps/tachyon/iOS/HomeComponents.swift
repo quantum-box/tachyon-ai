@@ -132,6 +132,7 @@ struct HomeHeader<Leading: View, Trailing: View>: View {
     var openSubtitle: (() -> Void)?
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         GlassEffectContainer(spacing: 8) {
@@ -147,10 +148,13 @@ struct HomeHeader<Leading: View, Trailing: View>: View {
             VStack(spacing: 3) {
                 Text(title).font(.system(subtitle == nil ? .headline : .callout, weight: .bold))
                     .lineLimit(1).truncationMode(.tail).accessibilityAddTraits(.isHeader)
+                    .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.7 : 1)
                 if let subtitle {
                     Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            // Between two buttons the largest sizes would leave a few letters, so they stop here as in a system bar.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
             .onTapGesture { openSubtitle?() }
@@ -253,6 +257,7 @@ struct HomeRow: View {
         HStack(spacing: 13) {
             Image(systemName: symbol).font(.title3)
                 .foregroundStyle(.primary.opacity(0.75))
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 30)
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 6) {
