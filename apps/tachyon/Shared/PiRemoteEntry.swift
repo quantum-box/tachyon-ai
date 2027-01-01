@@ -16,11 +16,15 @@ struct PiRemoteEntry: Codable, Equatable {
     }
 
     static let lifetime: TimeInterval = 8 * 60 * 60
+    /// What the system may correct on its clock in that time.
+    private static let drift: TimeInterval = 5
 
     let at: Moment
 
+    /// Both clocks must have moved alike. After a restart they differ by at least
+    /// the time that the device had been running before it.
     func opens(at now: Moment) -> Bool {
-        let valid = 0..<Self.lifetime
-        return valid.contains(now.uptime - at.uptime) && valid.contains(now.date.timeIntervalSince(at.date))
+        let passed = now.uptime - at.uptime
+        return (0..<Self.lifetime).contains(passed) && abs(now.date.timeIntervalSince(at.date) - passed) < Self.drift
     }
 }

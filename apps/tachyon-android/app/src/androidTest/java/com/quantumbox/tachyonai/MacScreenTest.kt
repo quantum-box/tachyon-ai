@@ -141,6 +141,7 @@ class MacScreenTest {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()
         ui.onNodeWithContentDescription("pi-rs で新しいセッション").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("何を頼みますか？").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("何を頼みますか？").assertIsDisplayed()
         ui.onNodeWithContentDescription("作業フォルダ、pi-rs").assertIsDisplayed()
         ui.waitUntil(5_000) { ui.onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty() }
@@ -149,6 +150,8 @@ class MacScreenTest {
         ui.onNodeWithContentDescription("Mac に送信").assertIsEnabled()
         ui.onNodeWithContentDescription("戻る").performClick()
         ui.onNodeWithText("作業を依頼する").performClick()
+        // The list has a search field of its own.
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("何を頼みますか？").fetchSemanticsNodes().isNotEmpty() }
         ui.onNode(hasSetTextAction()).assertTextContains("依頼の下書き")
         ui.onNodeWithContentDescription("コンピュータ、MacBook Pro（デモ）").assertIsDisplayed()
     }

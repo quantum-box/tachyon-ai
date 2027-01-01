@@ -38,10 +38,12 @@ struct HomeStack<Base: View, Top: View>: View {
                             .ignoresSafeArea()
                     }
                     .overlay(alignment: .leading) {
-                        // The shadow alone can't be seen in Dark Mode.
-                        if dragging {
-                            Rectangle().fill(Color(uiColor: .separator)).frame(width: 1).ignoresSafeArea()
-                        }
+                        // The shadow alone can't be seen in Dark Mode. Keep the line in
+                        // place: one added during the drag could stay behind the edge.
+                        Rectangle().fill(Color(uiColor: .separator)).frame(width: 1)
+                            .ignoresSafeArea(edges: .vertical)
+                            .opacity(dragging ? 1 : 0)
+                            .allowsHitTesting(false).accessibilityHidden(true)
                     }
                     .offset(x: offset)
                     .allowsHitTesting(!dragging)

@@ -186,10 +186,15 @@ struct WorkspaceHome: View {
         return PiRemoteText.line(parent)
     }
 
+    /// Stays inside its column, so that large text does not run into the name.
+    private var folderIcon: some View {
+        Image(systemName: "folder").font(.body).dynamicTypeSize(...DynamicTypeSize.xLarge).frame(width: 24)
+    }
+
     private func temporaryHeader(_ count: Int) -> some View {
         Button { withAnimation(.snappy) { showsTemporary.toggle() } } label: {
             HStack(spacing: 12) {
-                Image(systemName: "folder").font(.body).frame(width: 24)
+                folderIcon
                 Text("一時フォルダ").font(.callout)
                 Text("\(count)").font(.footnote).monospacedDigit()
                 Spacer(minLength: 0)
@@ -211,7 +216,7 @@ struct WorkspaceHome: View {
         let hidden = project.local.count + project.remote.count - local.count - remote.count
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "folder").font(.body).frame(width: 24)
+                folderIcon
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(project.name).font(.headline).lineLimit(1).layoutPriority(1)
                     if let note { Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }

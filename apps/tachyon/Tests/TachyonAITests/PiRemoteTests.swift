@@ -864,6 +864,8 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertTrue(opens(uptime: 28_799, date: 28_799))
         XCTAssertFalse(opens(uptime: 28_800, date: 28_800))
         XCTAssertFalse(opens(uptime: -4990, date: 60), "restarted")
+        XCTAssertFalse(opens(uptime: 60, date: 180), "restarted, and running longer than before")
+        XCTAssertTrue(opens(uptime: 3600, date: 3601), "the system corrected its clock")
         XCTAssertFalse(opens(uptime: 40_000, date: 60), "the date was set back")
         XCTAssertFalse(opens(uptime: 60, date: -60))
     }
