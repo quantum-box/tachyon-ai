@@ -331,7 +331,7 @@ private fun Sessions(mac: MacController) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(visible(row.optString("title")), maxLines = 2, overflow = TextOverflow.Ellipsis,
                         fontWeight = FontWeight.SemiBold)
-                    if (BotWork.from(row) != null) BotLabel()
+                    if (MacBotWork.from(row) != null) BotLabel()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(visible(row.optString("folder_name")), Modifier.weight(1f).padding(end = 8.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
@@ -355,7 +355,7 @@ private fun BotLabel() {
 
 /** Takes the place of the message bar. */
 @Composable
-private fun BotWorkNote(work: BotWork) {
+private fun BotWorkNote(work: MacBotWork) {
     val links = LocalUriHandler.current
     Surface(Modifier.fillMaxWidth().padding(vertical = 10.dp), shape = RoundedCornerShape(18.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
@@ -445,7 +445,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
     if (session.bot != null) {
         // The pull request is made after the phone opened the work.
         val row = mac.sessions.firstOrNull { it.optString("id") == session.id }
-        BotWorkNote(row?.let(BotWork::from) ?: session.bot)
+        BotWorkNote(row?.let(MacBotWork::from) ?: session.bot)
     } else {
         AutoModeStatus(mac, session)
         val stop = session.state == "running" && draft.isBlank()
