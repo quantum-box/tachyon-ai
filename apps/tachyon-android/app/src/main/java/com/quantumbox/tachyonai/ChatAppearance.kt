@@ -59,7 +59,8 @@ internal fun SearchField(value: String, hint: String, change: (String) -> Unit) 
 }
 
 @Composable
-internal fun Message(text: String, user: Boolean, author: String, failed: Boolean = false, bot: Boolean = false) {
+internal fun Message(text: String, user: Boolean, author: String, failed: Boolean = false, bot: Boolean = false,
+    markdown: Boolean = true, inertLinks: Boolean = false) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = if (user) Alignment.End else Alignment.Start) {
         if (user) {
             Surface(Modifier.widthIn(max = 540.dp).fillMaxWidth(.88f).wrapContentWidth(Alignment.End),
@@ -73,9 +74,9 @@ internal fun Message(text: String, user: Boolean, author: String, failed: Boolea
                 Text(author, Modifier.padding(start = 9.dp), style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            SelectionContainer {
-                Text(text, Modifier.padding(top = 9.dp), color = if (failed) palette.error else palette.onSurface,
-                    lineHeight = 26.sp)
+            SelectionContainer(Modifier.padding(top = 9.dp)) {
+                if (markdown && !failed) MarkdownText(text, inertLinks)
+                else Text(text, color = if (failed) palette.error else palette.onSurface, lineHeight = 26.sp)
             }
         }
     }

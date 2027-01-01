@@ -50,6 +50,8 @@ internal data class BotRow(
     val notice: BotNotice? = null,
     val failed: Boolean = false,
     val app: McpAppView? = null,
+    /** Written after the Bot read the person's Field data, so a link could carry that data away. */
+    val inertLinks: Boolean = false,
 ) {
     val text get() = if (user) raw else SharedText.reply(raw)
 }
@@ -66,14 +68,16 @@ internal class BotLog {
                 val final = chunk.getString("type") == "attempt_completion"
                 val content = chunk.getString(if (final) "result" else "text")
                 if (content.isEmpty()) return
+                val fieldRead = chunk.optBoolean("field_read")
                 val notice = chunk.optJSONObject("notice")?.let {
                     BotNotice(botId(it.getString("id")), it.getBoolean("read"), it.optBoolean("rateable"), it.stringOrNull("rating"))
                 }
                 if (notice == null && continuing) {
-                    val last = rows.last()
+                    val last = rows.last().let { if (fieldRead) it.copy(inertLinks = true) else it }
+                    rows[rows.lastIndex] = last
                     if (!final || last.raw.trim() != content.trim()) rows[rows.lastIndex] = last.copy(raw = last.raw + content)
                 } else {
-                    rows.add(BotRow(content, notice = notice))
+                    rows.add(BotRow(content, notice = notice, inertLinks = fieldRead))
                 }
                 continuing = notice == null
                 return
@@ -83,7 +87,7 @@ internal class BotLog {
                 val text = chunk.getString("text")
                 // Never turn data read from Field into a tappable outgoing request.
                 rows.add(if (chunk.optBoolean("field_read")) {
-                    BotRow(text + options.joinToString("") { "\n• $it" })
+                    BotRow(text + options.joinToString("") { "\n• $it" }, inertLinks = true)
                 } else BotRow(text, options = options))
             }
             "error" -> rows.add(BotRow(chunk.stringOrNull("message") ?: "返答を完了できませんでした。", failed = true))

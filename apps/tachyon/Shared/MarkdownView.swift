@@ -7,6 +7,8 @@ import UIKit
 
 /// Renders the Markdown an agent writes: headings, lists, code blocks, quotes, tables.
 ///
+/// The Android app draws the same Markdown in Markdown.kt and MarkdownText.kt: change both together.
+///
 /// SwiftUI's own Markdown support only covers inline styles, so the block structure
 /// is parsed here and each block is laid out as its own view.
 struct MarkdownView: View, Equatable {
@@ -129,16 +131,236 @@ private struct MarkdownBlockView: View, Equatable {
     }
 }
 
+/// Bold, italics, strikethrough, inline code and links inside one block.
+///
+/// Mirrors MarkdownInline in Markdown.kt of the Android app. Foundation's own parser follows
+/// CommonMark, which leaves the marks in **「重要」**です because a letter follows them.
 enum MarkdownInline {
-    /// Bold, italics, inline code, links.
     static func parse(_ text: String, inertLinks: Bool = false) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
-        if inertLinks {
-            parsed.link = nil
-            parsed.imageURL = nil
+        var parsed = AttributedString()
+        for span in spans(Array(text), [], nil) {
+            var run = AttributedString(span.text)
+            if !span.styles.isEmpty { run.inlinePresentationIntent = span.styles }
+            if !inertLinks, let link = span.link, openable(link) { run.link = URL(string: link) }
+            parsed += run
         }
         return parsed
+    }
+
+    /// Only these schemes may leave the app.
+    static func openable(_ url: String) -> Bool {
+        let url = url.lowercased()
+        return ["https://", "http://", "mailto:"].contains { url.hasPrefix($0) }
+    }
+
+    private struct Span {
+        let text: String
+        let styles: InlinePresentationIntent
+        let link: String?
+    }
+
+    private struct Mark {
+        let token: String
+        let style: InlinePresentationIntent
+    }
+
+    private static func spans(_ text: [Character], _ base: InlinePresentationIntent, _ target: String?) -> [Span] {
+        var out: [Span] = []
+        var plain = ""
+        // The marks that are open, outermost first.
+        var open: [Mark] = []
+        // Marks with no partner further on, which need not be looked for again.
+        var alone: Set<String> = []
+        var styles: InlinePresentationIntent { open.reduce(base) { $0.union($1.style) } }
+        func flush() {
+            if !plain.isEmpty { out.append(Span(text: plain, styles: styles, link: target)) }
+            plain = ""
+        }
+        var at = 0
+        while at < text.count {
+            let c = text[at]
+            if c == "\\", at + 1 < text.count, "\\`*_{}[]()#+-.!|~<>".contains(text[at + 1]) {
+                plain.append(text[at + 1])
+                at += 2
+                continue
+            }
+            if c == "`" {
+                let ticks = run(text, at)
+                if let end = closingTicks(text, at + ticks, ticks) {
+                    flush()
+                    var code = text[(at + ticks)..<end].map { $0.isNewline ? " " : $0 }
+                    if code.count > 2, code.first == " ", code.last == " ", code.contains(where: { $0 != " " }) {
+                        code = Array(code.dropFirst().dropLast())
+                    }
+                    out.append(Span(text: String(code), styles: styles.union(.code), link: target))
+                    at = end + ticks
+                } else {
+                    plain.append(contentsOf: text[at..<(at + ticks)])
+                    at += ticks
+                }
+                continue
+            }
+            if target == nil, c == "[" || (c == "!" && at + 1 < text.count && text[at + 1] == "["),
+               let found = link(text, c == "!" ? at + 1 : at) {
+                flush()
+                out += spans(found.label.isEmpty ? Array(found.url) : found.label, styles, found.url)
+                at = found.end
+                continue
+            }
+            if target == nil, c == "<", let url = address(text, at + 1),
+               at + 1 + url.count < text.count, text[at + 1 + url.count] == ">" {
+                flush()
+                out.append(Span(text: url, styles: styles, link: url))
+                at += url.count + 2
+                continue
+            }
+            if target == nil, c == "h", at == 0 || !ascii(text[at - 1]), let url = address(text, at) {
+                flush()
+                out.append(Span(text: url, styles: styles, link: url))
+                at += url.count
+                continue
+            }
+            let tripled = run(text, at) % 2 == 1 && open.last?.token == String(c)
+            if let mark = tripled ? Mark(token: String(c), style: .emphasized) : mark(text, at) {
+                let opened = open.lastIndex { $0.token == mark.token }
+                if let opened, canClose(text, at, mark.token) {
+                    flush()
+                    open.removeSubrange(opened...)
+                } else if opened == nil, canOpen(text, at, mark.token), !alone.contains(mark.token) {
+                    if closes(text, at + mark.token.count, mark.token) {
+                        flush()
+                        open.append(mark)
+                    } else {
+                        alone.insert(mark.token)
+                        plain += mark.token
+                    }
+                } else {
+                    plain += mark.token
+                }
+                at += mark.token.count
+                continue
+            }
+            plain.append(c)
+            at += 1
+        }
+        flush()
+        return out
+    }
+
+    private static func run(_ text: [Character], _ from: Int) -> Int {
+        var end = from
+        while end < text.count, text[end] == text[from] { end += 1 }
+        return end - from
+    }
+
+    private static func closingTicks(_ text: [Character], _ from: Int, _ ticks: Int) -> Int? {
+        var at = from
+        while at < text.count {
+            guard text[at] == "`" else { at += 1; continue }
+            let length = run(text, at)
+            if length == ticks { return at }
+            at += length
+        }
+        return nil
+    }
+
+    private static func mark(_ text: [Character], _ at: Int) -> Mark? {
+        let c = text[at]
+        let doubled = at + 1 < text.count && text[at + 1] == c
+        switch c {
+        case "*", "_": return doubled ? Mark(token: "\(c)\(c)", style: .stronglyEmphasized) : Mark(token: String(c), style: .emphasized)
+        case "~": return doubled ? Mark(token: "~~", style: .strikethrough) : nil
+        default: return nil
+        }
+    }
+
+    private static func inWord(_ text: [Character], _ at: Int, _ token: String) -> Bool {
+        guard at > 0, at + token.count < text.count else { return false }
+        let before = text[at - 1], after = text[at + token.count]
+        if token.hasPrefix("_") {
+            return (before.isLetter || before.isNumber) && (after.isLetter || after.isNumber)
+        }
+        return token == "*" && ascii(before) && ascii(after)
+    }
+
+    private static func canClose(_ text: [Character], _ at: Int, _ token: String) -> Bool {
+        at > 0 && !text[at - 1].isWhitespace && !inWord(text, at, token)
+    }
+
+    private static func canOpen(_ text: [Character], _ at: Int, _ token: String) -> Bool {
+        let next = at + token.count
+        return next < text.count && !text[next].isWhitespace && !inWord(text, at, token)
+    }
+
+    /// A mark without its partner, as in a reply still streaming, stays as it was written.
+    private static func closes(_ text: [Character], _ start: Int, _ token: String) -> Bool {
+        var at = start
+        while at < text.count {
+            if text[at] == "\\" { at += 2; continue }
+            if text[at] == "`" {
+                let ticks = run(text, at)
+                at = closingTicks(text, at + ticks, ticks).map { $0 + ticks } ?? at + ticks
+                continue
+            }
+            let found = mark(text, at)?.token
+            if found == token, at > start, canClose(text, at, token) { return true }
+            at += found?.count ?? 1
+        }
+        return false
+    }
+
+    /// `[label](url "title")`, where the address may hold one level of brackets.
+    private static func link(_ text: [Character], _ from: Int) -> (label: [Character], url: String, end: Int)? {
+        var at = from + 1
+        while at < text.count, text[at] != "]" {
+            if text[at] == "[" { return nil }
+            at += 1
+        }
+        let label = Array(text[min(from + 1, text.count)..<min(at, text.count)])
+        guard at + 1 < text.count, text[at + 1] == "(" else { return nil }
+        at += 2
+        if at < text.count, text[at] == "<" { at += 1 }
+        let start = at
+        var nested = false
+        while at < text.count, !text[at].isWhitespace, text[at] != "<", text[at] != ">" {
+            if text[at] == "(" {
+                if nested { return nil }
+                nested = true
+            } else if text[at] == ")" {
+                if !nested { break }
+                nested = false
+            }
+            at += 1
+        }
+        let url = String(text[start..<at])
+        if at < text.count, text[at] == ">" { at += 1 }
+        let space = at
+        while at < text.count, text[at].isWhitespace { at += 1 }
+        if at > space, at < text.count, text[at] == "\"" {
+            guard let quote = text[(at + 1)...].firstIndex(of: "\"") else { return nil }
+            at = quote + 1
+        } else {
+            at = space
+        }
+        guard !nested, at < text.count, text[at] == ")" else { return nil }
+        return (label, url, at + 1)
+    }
+
+    private static func address(_ text: [Character], _ at: Int) -> String? {
+        guard ["https://", "http://"].contains(where: { text[at...].starts(with: $0) }) else { return nil }
+        // Ends where Japanese text goes on without a space.
+        var url = Array(text[at...].prefix { $0 >= "!" && $0 <= "~" && $0.isASCII && !"<>\"`|\\*".contains($0) })
+        // A sentence's own punctuation is not part of the address.
+        while let last = url.last {
+            let unopened = last == ")" && url.filter { $0 == ")" }.count > url.filter { $0 == "(" }.count
+            guard unopened || ".,;:!?'_~]".contains(last) else { break }
+            url.removeLast()
+        }
+        return String(url).components(separatedBy: "://").last?.isEmpty == false && url.count > 7 ? String(url) : nil
+    }
+
+    private static func ascii(_ c: Character) -> Bool {
+        c.isASCII && (c.isLetter || c.isNumber)
     }
 }
 
@@ -162,6 +384,8 @@ enum MarkdownBlock: Equatable {
         var quote: [String] = []
         var table: [[String]] = []
         var code: [String]?
+        var fence = ""
+        var codeIndent = 0
         var language = ""
         var list: [MarkdownListItem] = []
         var listIndent = 0
@@ -185,22 +409,24 @@ enum MarkdownBlock: Equatable {
             }
         }
 
-        for line in source.components(separatedBy: "\n") {
+        for line in source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
-            if trimmed.hasPrefix("```") {
-                if let open = code {
+            if let open = code {
+                if trimmed.count >= fence.count, trimmed.allSatisfy({ $0 == fence.first }) {
                     blocks.append(.code(language: language, text: open.joined(separator: "\n")))
                     code = nil
                 } else {
-                    flush()
-                    language = trimmed.dropFirst(3).trimmingCharacters(in: .whitespaces)
-                    code = []
+                    // A block inside a list is indented as a whole.
+                    code?.append(String(line.dropFirst(min(codeIndent, indent(of: line)))))
                 }
                 continue
             }
-            if code != nil {
-                code?.append(line)
+            if let opening = Self.fence(trimmed) {
+                flush()
+                (fence, language) = opening
+                codeIndent = indent(of: line)
+                code = []
                 continue
             }
 
@@ -209,7 +435,7 @@ enum MarkdownBlock: Equatable {
             } else if let heading = heading(trimmed) {
                 flush()
                 blocks.append(heading)
-            } else if trimmed.count >= 3, Set(trimmed).isSubset(of: ["-", "*", "_"]), Set(trimmed).count == 1 {
+            } else if isRule(trimmed) {
                 flush()
                 blocks.append(.rule)
             } else if let (indent, item) = listItem(line) {
@@ -223,11 +449,13 @@ enum MarkdownBlock: Equatable {
                 quote.append(trimmed.dropFirst().trimmingCharacters(in: .whitespaces))
             } else if trimmed.hasPrefix("|"), trimmed.hasSuffix("|"), trimmed.count > 1 {
                 if table.isEmpty { flush() }
-                let cells = trimmed.dropFirst().dropLast().components(separatedBy: "|")
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                let cells = Self.cells(Array(trimmed.dropFirst().dropLast()))
                 // The `|---|---|` line only separates the header from the body.
                 let isSeparator = cells.allSatisfy { !$0.isEmpty && Set($0).isSubset(of: ["-", ":"]) }
                 if !isSeparator { table.append(cells) }
+            } else if let last = list.last, indent(of: line) > 0 {
+                // An indented line goes on with the list item above it.
+                list[list.count - 1] = MarkdownListItem(marker: last.marker, text: last.text + "\n" + trimmed)
             } else {
                 if !quote.isEmpty || !table.isEmpty || !list.isEmpty { flush() }
                 paragraph.append(trimmed)
@@ -241,10 +469,55 @@ enum MarkdownBlock: Equatable {
         return blocks
     }
 
+    private static func indent(of line: String) -> Int {
+        line.prefix { $0 == " " || $0 == "\t" }.count
+    }
+
+    private static func fence(_ line: String) -> (String, String)? {
+        guard let mark = line.first, mark == "`" || mark == "~" else { return nil }
+        let fence = line.prefix { $0 == mark }
+        let language = line.dropFirst(fence.count)
+        guard fence.count >= 3, !language.contains("`") else { return nil }
+        return (String(fence), language.trimmingCharacters(in: .whitespaces))
+    }
+
+    private static func isRule(_ line: String) -> Bool {
+        let marks = line.filter { !$0.isWhitespace }
+        guard let mark = marks.first, "-*_".contains(mark) else { return false }
+        return marks.count >= 3 && marks.allSatisfy { $0 == mark }
+    }
+
+    /// Splits a table row, except at an escaped bar or one inside inline code.
+    private static func cells(_ row: [Character]) -> [String] {
+        var cells = [""]
+        var code = false
+        var at = 0
+        while at < row.count {
+            let c = row[at]
+            if c == "\\", at + 1 < row.count, row[at + 1] == "|" {
+                cells[cells.count - 1].append("|")
+                at += 1
+            } else if c == "|", !code {
+                cells.append("")
+            } else {
+                if c == "`", code || row[(at + 1)...].contains("`") { code.toggle() }
+                cells[cells.count - 1].append(c)
+            }
+            at += 1
+        }
+        return cells.map { $0.trimmingCharacters(in: .whitespaces) }
+    }
+
     private static func heading(_ line: String) -> MarkdownBlock? {
         let hashes = line.prefix { $0 == "#" }.count
         guard (1...6).contains(hashes), line.dropFirst(hashes).hasPrefix(" ") else { return nil }
-        return .heading(level: hashes, text: line.dropFirst(hashes).trimmingCharacters(in: .whitespaces))
+        var text = line.dropFirst(hashes).trimmingCharacters(in: .whitespaces)
+        // `## Title ##` may also be closed.
+        let closed = text.reversed().drop { $0 == "#" }
+        if closed.count < text.count, closed.first == " " {
+            text = String(closed.reversed()).trimmingCharacters(in: .whitespaces)
+        }
+        return .heading(level: hashes, text: text)
     }
 
     private static func listItem(_ line: String) -> (Int, MarkdownListItem)? {
@@ -253,12 +526,16 @@ enum MarkdownBlock: Equatable {
         let body = line.dropFirst(leading.count)
 
         for bullet in ["- ", "* ", "+ "] where body.hasPrefix(bullet) {
-            return (indent, MarkdownListItem(marker: "•", text: String(body.dropFirst(2))))
+            let text = body.dropFirst(2).drop { $0 == " " }
+            for (box, marker) in ["[ ] ": "☐", "[x] ": "☑", "[X] ": "☑"] where text.hasPrefix(box) {
+                return (indent, MarkdownListItem(marker: marker, text: String(text.dropFirst(4))))
+            }
+            return (indent, MarkdownListItem(marker: "•", text: String(text)))
         }
         let digits = body.prefix { $0.isNumber }
         let rest = body.dropFirst(digits.count)
         if !digits.isEmpty, digits.count <= 3, rest.hasPrefix(". ") || rest.hasPrefix(") ") {
-            return (indent, MarkdownListItem(marker: "\(digits).", text: String(rest.dropFirst(2))))
+            return (indent, MarkdownListItem(marker: "\(digits).", text: String(rest.dropFirst(2).drop { $0 == " " })))
         }
         return nil
     }
