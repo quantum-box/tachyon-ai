@@ -1274,9 +1274,9 @@ final class PiRemoteConnectionTests: XCTestCase {
     }
 
     func testArchivingAndDeletingMoveOnlyWhatTheMacAccepted() async throws {
+        let connection = try await open()
         mac.sessions.append(PiRemoteFakeMac.session("junk", "Reply with OK"))
         mac.sessions.append(PiRemoteFakeMac.session("busy", "作業中", state: "running"))
-        let connection = try await open()
         await connection.refreshSessions()
         let before = connection.sessions?.map(\.id).sorted()
         XCTAssertNil(connection.archived)
