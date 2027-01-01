@@ -18,6 +18,7 @@ struct BotChatView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            BotDevelopmentView(developments: chat.developments)
             transcript
                 .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         }
@@ -54,6 +55,14 @@ struct BotChatView: View {
                 await chat.refresh()
             }
         }
+        // An answer or a notice may have changed the development. Look more often while some runs.
+        .task(id: DevelopmentWatch(active: active, busy: chat.answering || chat.sending, notice: chat.lastUnread)) {
+            guard active, !chat.answering, !chat.sending else { return }
+            while !Task.isCancelled && !chat.developments.unavailable {
+                await chat.developments.refresh()
+                do { try await Task.sleep(for: .seconds(chat.developments.active > 0 ? 15 : 60)) } catch { return }
+            }
+        }
         .onChange(of: library.unread.contains(chat.bot.id)) {
             // The first read already brings the notice. Another one would discard its answer.
             if active && chat.loaded && library.unread.contains(chat.bot.id) { Task { await chat.refresh() } }
@@ -63,6 +72,12 @@ struct BotChatView: View {
                 await chat.markRead(through: notice)
             }
         }
+    }
+
+    private struct DevelopmentWatch: Equatable {
+        let active: Bool
+        let busy: Bool
+        let notice: String?
     }
 
     private var hasProposal: Bool {

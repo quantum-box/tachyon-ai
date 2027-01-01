@@ -162,6 +162,10 @@ internal class BotLibrary(tenant: TenantApi?) {
         return transport.request(path(bot, parts) + query, body, method)
     }
 
+    /** A job the Bot started. Read only: the agent pushes and opens the pull request itself. */
+    suspend fun codingJob(id: String) =
+        transport.request("v1/agent/coding-jobs/" + botId(id), null, "GET")
+
     suspend fun history(bot: Bot, from: String? = null, before: String? = null): BotPage {
         fun encode(cursor: String) = URLEncoder.encode(cursor, "UTF-8")
         val query = when {

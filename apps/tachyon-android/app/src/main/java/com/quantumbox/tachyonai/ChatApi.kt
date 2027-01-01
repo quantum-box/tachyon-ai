@@ -24,7 +24,7 @@ sealed interface Event {
     data class Activity(val text: String) : Event
 }
 
-open class ApiError(message: String) : Exception(message)
+open class ApiError(message: String, val status: Int? = null) : Exception(message)
 
 /** The connection stalled or dropped before an answer arrived. */
 class ConnectionLost(message: String) : ApiError(message)

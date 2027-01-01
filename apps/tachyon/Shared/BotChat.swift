@@ -65,6 +65,7 @@ final class BotChat {
         }
     }
     private(set) var friends: BotFriends
+    let developments: BotDevelopments
     private weak var library: BotLibrary?
     let api: BotAPI
     var draft: String
@@ -102,6 +103,7 @@ final class BotChat {
         self.library = library
         self.api = library.api
         self.friends = BotFriends(bot: bot, api: library.api)
+        self.developments = BotDevelopments(api: library.api, botID: bot.id)
         self.draft = draft
         self.failedSends = failedSends
         if let preview, bot.isPrivateOwner, preview.id == bot.id {

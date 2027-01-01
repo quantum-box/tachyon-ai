@@ -1130,4 +1130,67 @@ final class BotTests: XCTestCase {
         XCTAssertTrue(library.loaded)
         XCTAssertEqual(library.chat?.bot.id, "b_1")
     }
+
+    func testDevelopmentShowsItsStateAndThePullRequestTheAgentMade() async throws {
+        let fixture = Fixture()
+        var running = true
+        fixture.onCall = { call in
+            switch call.key {
+            case "GET v1/ai/bots/b_1/work":
+                return (200, """
+                    {"available":true,"work":[
+                     {"id":"w1","title":"見出しを直す","goal":"g","done_when":"d","repository":"acme/app",
+                      "mac":"Mac mini","created_at":"2027-01-01T00:00:00Z",
+                      "runs":[{"status":"started","coding_job_id":"J1","created_at":"2027-01-01T00:00:00Z"}]},
+                     {"id":"w2","title":"失敗","runs":[{"status":"started","coding_job_id":"J2"}]},
+                     {"id":"w3","title":"他の人","runs":[{"status":"started","coding_job_id":"J3"}]},
+                     {"id":"w4","title":"未開始","runs":[{"status":"failed","coding_job_id":null}]}]}
+                    """)
+            case "GET v1/agent/coding-jobs/J1":
+                return (200, running ? #"{"job":{"status":"running","normalized_output":null}}"# : """
+                    {"job":{"status":"succeeded","normalized_output":{"format":"json","body":
+                     {"pr_url":"https://github.com/acme/app/pull/12","submission":{"status":"submitted"}}}}}
+                    """)
+            case "GET v1/agent/coding-jobs/J2":
+                return (200, """
+                    {"job":{"status":"succeeded","normalized_output":{"format":"json","body":
+                     {"pr_url":"https://github.com.example/acme/app/pull/12","submission":{"status":"failed"}}}}}
+                    """)
+            case "GET v1/agent/coding-jobs/J3": return (403, "{}")
+            default: return nil
+            }
+        }
+        let list = BotDevelopments(api: fixture.makeAPI(), botID: "b_1")
+        await list.refresh()
+        XCTAssertEqual(list.items.map { list.label($0) }, ["実行中", "PRを作れませんでした", "状態を見る権限がありません", "開始できませんでした"])
+        XCTAssertEqual(list.items[0].place, "app · Mac mini で実行")
+        XCTAssertEqual(list.active, 1)
+        XCTAssertEqual(list.items.compactMap { list.pullRequest($0) }, [])
+
+        running = false
+        fixture.calls = []
+        await list.refresh()
+        XCTAssertEqual(list.label(list.items[0]), "作業完了")
+        XCTAssertEqual(list.pullRequest(list.items[0])?.absoluteString, "https://github.com/acme/app/pull/12")
+        XCTAssertEqual(list.active, 0)
+        // Ended work is not asked about again, and nothing is ever written.
+        XCTAssertEqual(fixture.calls.map(\.key), ["GET v1/ai/bots/b_1/work", "GET v1/agent/coding-jobs/J1"])
+    }
+
+    func testDevelopmentStaysHiddenWhereTheServerDoesNotOfferIt() async throws {
+        let fixture = Fixture()
+        fixture.onCall = { _ in (404, "{}") }
+        let old = BotDevelopments(api: fixture.makeAPI(), botID: "b_1")
+        await old.refresh()
+        XCTAssertTrue(old.unavailable)
+        XCTAssertTrue(old.items.isEmpty)
+        fixture.onCall = { _ in (200, #"{"available":false,"work":[]}"#) }
+        let closed = BotDevelopments(api: fixture.makeAPI(), botID: "b_1")
+        await closed.refresh()
+        XCTAssertTrue(closed.unavailable)
+        fixture.onCall = { _ in (503, "{}") }
+        let broken = BotDevelopments(api: fixture.makeAPI(), botID: "b_1")
+        await broken.refresh()
+        XCTAssertFalse(broken.unavailable)
+    }
 }

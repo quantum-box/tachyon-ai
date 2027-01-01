@@ -302,6 +302,24 @@ private fun ColumnScope.BotConversation(chat: Chat, bot: Bot, work: BotWork) {
         }
     }
 
+    // An answer or a notice may have changed the development. Look more often while some runs.
+    val developments = remember { BotDevelopments(library, bot) }
+    val answering = sending || page?.answering == true
+    val notice = rows.lastOrNull { it.notice != null }?.notice?.id
+    if (!answering) LaunchedEffect(owner, notice) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (isActive && !developments.unavailable) {
+                try {
+                    developments.refresh()
+                } catch (_: AuthExpired) {
+                    chat.expire()
+                    return@repeatOnLifecycle
+                }
+                delay(if (developments.active > 0) 15_000 else 60_000)
+            }
+        }
+    }
+
     fun send() {
         if (!canWrite || draft.isBlank()) return
         val log = page?.log ?: return
@@ -363,6 +381,7 @@ private fun ColumnScope.BotConversation(chat: Chat, bot: Bot, work: BotWork) {
     if (failed && !work.busy) {
         TextButton(onClick = { work.run { reload() } }) { Text("会話を読み直す") }
     }
+    BotDevelopmentPanel(developments)
     LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxWidth().weight(1f), state = list, reverseLayout = true,
         verticalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
         if (sending || page?.answering == true) item { Text("返答中…", color = MaterialTheme.colorScheme.primary) }

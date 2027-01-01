@@ -193,7 +193,7 @@ struct BotAPI {
 
     private static let root = "v1/ai/bots"
 
-    private static func path(_ parts: [String]) throws -> String {
+    private static func path(_ parts: [String], root: String = BotAPI.root) throws -> String {
         guard parts.allSatisfy({ part in
             !part.isEmpty && part.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
         }) else { throw TachyonAPI.APIError.badResponse }
@@ -214,23 +214,23 @@ struct BotAPI {
     /// A read whose connection stalls or drops is tried once more. A write never is.
     @discardableResult
     private func call(_ method: String, _ parts: [String] = [], query: [String: String] = [:],
-                      body: [String: Any]? = nil) async throws -> Data {
+                      body: [String: Any]? = nil, root: String = BotAPI.root) async throws -> Data {
         guard method == "GET" else {
-            return try await attempt(method, parts, query: query, body: body, timeout: nil)
+            return try await attempt(method, parts, query: query, body: body, root: root, timeout: nil)
         }
         for timeout in Self.readTimeouts.dropLast() {
             do {
-                return try await attempt(method, parts, query: query, body: body, timeout: timeout)
+                return try await attempt(method, parts, query: query, body: body, root: root, timeout: timeout)
             } catch let error as URLError where [.timedOut, .networkConnectionLost].contains(error.code) {
                 try Task.checkCancellation()
             }
         }
-        return try await attempt(method, parts, query: query, body: body, timeout: Self.readTimeouts.last)
+        return try await attempt(method, parts, query: query, body: body, root: root, timeout: Self.readTimeouts.last)
     }
 
     private func attempt(_ method: String, _ parts: [String], query: [String: String],
-                         body: [String: Any]?, timeout: TimeInterval?) async throws -> Data {
-        var req = try await request(method, Self.path(parts), query, body)
+                         body: [String: Any]?, root: String, timeout: TimeInterval?) async throws -> Data {
+        var req = try await request(method, Self.path(parts, root: root), query, body)
         if let timeout { req.timeoutInterval = timeout }
         // Only a fresh history response can enable actions on a preview.
         if parts.last == "messages" { req.cachePolicy = .reloadIgnoringLocalCacheData }
@@ -321,6 +321,14 @@ struct BotAPI {
         case .cancelFollowUp(let followUp):
             return try Self.decode(await call("DELETE", [id, "follow-ups", followUp]))
         }
+    }
+
+    func developments(_ id: String) async throws -> BotDevelopmentList {
+        try Self.decode(await call("GET", [id, "work"]))
+    }
+
+    func developmentJob(_ id: String) async throws -> BotDevelopmentJob {
+        try Self.decode(await call("GET", [id], root: "v1/agent/coding-jobs"))
     }
 
     func macRequests(_ id: String) async throws -> [BotMacTarget] {
