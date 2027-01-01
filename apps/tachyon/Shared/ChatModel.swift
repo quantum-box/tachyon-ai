@@ -299,6 +299,14 @@ final class ChatModel: ObservableObject {
     @Published private(set) var transcript = Transcript()
     @Published private(set) var sessions: [SessionSummary] = []
     @Published private(set) var isRefreshingSessions = false
+    @Published private(set) var nextSessionOffset: Int?
+    @Published private(set) var archivedSessionIDs = Set<String>()
+    private let archiveScope: @MainActor () -> String?
+    private var loadedArchiveScope: String?
+
+    var visibleSessions: [SessionSummary] { sessions.filter { !archivedSessionIDs.contains($0.id) } }
+    var archivedSessions: [SessionSummary] { sessions.filter { archivedSessionIDs.contains($0.id) } }
+
     /// Why the conversation list could not be loaded, if it could not.
     @Published private(set) var sessionsError: String?
     /// Why renaming or deleting a conversation failed, until the user dismisses it.
@@ -547,9 +555,11 @@ final class ChatModel: ObservableObject {
     /// Bumped whenever the open conversation changes, so stale work stops touching it.
     private var generation = 0
 
-    init(api: TachyonAPI) {
+    init(api: TachyonAPI, archiveScope: (@MainActor () -> String?)? = nil) {
         self.api = api
+        self.archiveScope = archiveScope ?? { api.piRemoteAPI()?.scope }
         bots = BotLibrary(api: api.botAPI())
+        loadArchive()
         #if os(iOS)
         loadProjects()
         #endif
@@ -872,9 +882,33 @@ final class ChatModel: ObservableObject {
 
     // MARK: - Conversations
 
+    // Only IDs are local. The titles and transcript always come from the current account.
+    private func loadArchive() {
+        loadedArchiveScope = archiveScope()
+        let ids = loadedArchiveScope.flatMap { UserDefaults.standard.stringArray(forKey: "chat.archive.\($0)") }
+        archivedSessionIDs = Set(ids ?? [])
+    }
+
+    func setArchived(_ archived: Bool, for id: String) {
+        guard sessions.contains(where: { $0.id == id }), archived != archivedSessionIDs.contains(id),
+              !archived || sessionID != id || !isRunning else { return }
+        guard let scope = loadedArchiveScope, scope == archiveScope() else {
+            sessionActionError = "アーカイブには個人アカウントでのログインが必要です。"
+            return
+        }
+        if archived {
+            archivedSessionIDs.insert(id)
+            if sessionID == id { startNewChat(in: .some(nil)) }
+        } else {
+            archivedSessionIDs.remove(id)
+        }
+        UserDefaults.standard.set(archivedSessionIDs.sorted(), forKey: "chat.archive.\(scope)")
+    }
+
     /// Reopens the conversation that was on screen when the app last quit.
     func restoreLastConversation() {
-        guard bots.chat == nil, sessionID == nil, messages.isEmpty, let last = Preferences.lastSessionID else { return }
+        guard bots.chat == nil, sessionID == nil, messages.isEmpty, let last = Preferences.lastSessionID,
+              !archivedSessionIDs.contains(last) else { return }
         open(last)
     }
 
@@ -920,6 +954,8 @@ final class ChatModel: ObservableObject {
         artifactsEnabled = false
         isRefreshingSessions = false
         sessions = []
+        nextSessionOffset = nil
+        loadArchive()
         sessionsError = nil
         sessionActionError = nil
         drafts = ChatDrafts()
@@ -950,6 +986,7 @@ final class ChatModel: ObservableObject {
         }
         if sessionID == id { startNewChat() }
         drafts.remove(id)
+        setArchived(false, for: id)
         sessions.removeAll { $0.id == id }
         pinnedSessionIDs.removeAll { $0 == id }
     }
@@ -1054,6 +1091,15 @@ final class ChatModel: ObservableObject {
     private var refreshID = 0
 
     func refreshSessions() async {
+        await loadSessions(offset: 0)
+    }
+
+    func loadOlderSessions() async {
+        guard !isRefreshingSessions, let offset = nextSessionOffset else { return }
+        await loadSessions(offset: offset)
+    }
+
+    private func loadSessions(offset: Int) async {
         // A pull to refresh can overlap the automatic reload at the end of a turn.
         refreshID += 1
         let requestID = refreshID
@@ -1063,7 +1109,7 @@ final class ChatModel: ObservableObject {
         }
         let latest: [SessionSummary]
         do {
-            latest = try await api.listSessions()
+            latest = try await api.listSessions(offset: offset)
             guard requestID == refreshID else { return }
             sessionsError = nil
         } catch {
@@ -1071,13 +1117,15 @@ final class ChatModel: ObservableObject {
             sessionsError = ChatErrorMessage.describe(error)
             return
         }
-        // A conversation created a moment ago may not be listed by the server yet.
-        if let sessionID, !latest.contains(where: { $0.id == sessionID }),
-           let current = sessions.first(where: { $0.id == sessionID }) {
-            sessions = [current] + latest
-        } else {
-            sessions = latest
+        // Count only server rows. Offset pages can overlap when another chat is updated.
+        nextSessionOffset = latest.count == TachyonAPI.sessionPageSize ? offset + latest.count : nil
+        var keep = offset == 0 ? [] : sessions
+        if offset == 0 {
+            let listed = Set(latest.map(\.id))
+            keep = sessions.filter { (sessionID == $0.id || hasDraft(for: $0.id)) && !listed.contains($0.id) }
         }
+        var seen = Set(keep.map(\.id))
+        sessions = keep + latest.filter { seen.insert($0.id).inserted }
     }
 
     private func resetConversation() {

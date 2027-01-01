@@ -163,11 +163,14 @@ struct HomeHeader<Leading: View, Trailing: View>: View {
 struct HomeSearch: View {
     let placeholder: String
     @Binding var query: String
+    var focus: FocusState<Bool>.Binding? = nil
+    @FocusState private var localFocus: Bool
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField(placeholder, text: $query, prompt: Text(placeholder).foregroundColor(HomeStyle.muted))
+                .focused(focus ?? $localFocus)
                 .submitLabel(.search)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
             if !query.isEmpty {

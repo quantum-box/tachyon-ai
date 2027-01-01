@@ -447,10 +447,13 @@ final class TachyonAPI {
 
     // MARK: - History
 
+    static let sessionPageSize = 50
+
     /// The user's conversations, newest first.
-    func listSessions() async throws -> [SessionSummary] {
+    func listSessions(offset: Int = 0) async throws -> [SessionSummary] {
         let config = try await chatConfig()
-        let request = try makeRequest(config, "GET", "v1/llms/sessions", query: ["limit": "50", "offset": "0"])
+        let request = try makeRequest(config, "GET", "v1/llms/sessions",
+                                      query: ["limit": String(Self.sessionPageSize), "offset": String(offset)])
         let (data, response) = try await session.data(for: request)
         try Self.check(response, data)
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

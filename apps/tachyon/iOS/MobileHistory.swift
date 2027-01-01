@@ -12,6 +12,8 @@ struct MobileHistory: View {
     let newChat: (String?) -> Void
 
     @State private var query = ""
+    @State private var showingArchive = false
+    @FocusState private var searchFocused: Bool
     @State private var renaming: SessionSummary?
     @State private var newName = ""
     @State private var deleting: SessionSummary?
@@ -24,8 +26,12 @@ struct MobileHistory: View {
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var project: Project? { projectID.flatMap(model.project) }
+    private var source: [SessionSummary] { showingArchive ? model.archivedSessions : model.visibleSessions }
+    private var canLoadMore: Bool {
+        model.nextSessionOffset != nil && (!showingArchive || source.count < model.archivedSessionIDs.count)
+    }
     private var results: [SessionSummary] {
-        model.sessions.filter { item in
+        source.filter { item in
             item.displayTitle.localizedStandardContains(term) || snippets[item.id] != nil ||
                 item.projectID.flatMap(model.project)?.name.localizedStandardContains(term) == true
         }
@@ -65,6 +71,12 @@ struct MobileHistory: View {
             Button("閉じる", role: .cancel) {}
         } message: { Text(model.sessionActionError ?? "") }
         .onChange(of: term) { resetSearch() }
+        .onChange(of: showingArchive) { resetSearch() }
+        .onChange(of: model.archivedSessionIDs) {
+            searchFocused = false
+            if showingArchive && model.archivedSessionIDs.isEmpty { query = "" }
+            resetSearch()
+        }
         .onDisappear { resetSearch(includeCurrent: false) }
     }
 
@@ -74,16 +86,24 @@ struct MobileHistory: View {
 
     private var history: some View {
         VStack(spacing: 0) {
-            HomeHeader(title: term.isEmpty ? "会話履歴" : "会話を検索") {
-                if !split || !term.isEmpty {
+            HomeHeader(title: showingArchive ? "アーカイブ済み" : term.isEmpty ? "会話履歴" : "会話を検索") {
+                if showingArchive {
+                    HomeButton(title: "会話履歴に戻る", symbol: "chevron.left") {
+                        searchFocused = false
+                        query = ""
+                        showingArchive = false
+                    }
+                } else if !split || !term.isEmpty {
                     HomeButton(title: "閉じる", symbol: "xmark") { if term.isEmpty { close() } else { query = "" } }
                 }
             } trailing: {
-                if term.isEmpty {
+                if term.isEmpty && !showingArchive {
                     HomeButton(title: "新規チャット", symbol: "square.and.pencil") { newChat(nil) }
                 }
             }
-            HomeSearch(placeholder: "会話を検索", query: $query).homeColumn().padding(.top, 20)
+            HomeSearch(placeholder: showingArchive ? "アーカイブを検索" : "会話を検索", query: $query, focus: $searchFocused)
+                .onSubmit { searchFocused = false }
+                .homeColumn().padding(.top, 20)
             List {
                 Group {
                     if let error = model.sessionsError {
@@ -92,24 +112,53 @@ struct MobileHistory: View {
                         }.padding(.vertical, 16)
                     }
                     if model.isRefreshingSessions { ProgressView().frame(maxWidth: .infinity).padding(.top, 12) }
-                    drafts
-                    if term.isEmpty { projects; recent } else { matches }
+                    if showingArchive {
+                        Text("この端末でアーカイブしたチャットです。")
+                            .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 16)
+                        if term.isEmpty {
+                            ForEach(source) { row($0) }
+                            if source.isEmpty && !canLoadMore && !model.isRefreshingSessions && model.sessionsError == nil {
+                                Text("アーカイブしたチャットはありません。")
+                                    .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 24)
+                            }
+                        } else { matches }
+                    } else {
+                        drafts
+                        if term.isEmpty { archiveLink; projects; recent } else { matches }
+                    }
+                    if canLoadMore {
+                        Button("さらに前のチャットを読み込む") { Task { await model.loadOlderSessions() } }
+                            .frame(minHeight: 50).disabled(model.isRefreshingSessions)
+                    }
                 }
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
             }
+            .id(showingArchive)
             .listStyle(.plain)
             .listRowSpacing(0)
             .scrollContentBackground(.hidden)
             .homeColumn()
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await model.refreshSessions() }
-            if term.isEmpty { account }
-            else {
-                HomeAction(title: "会話履歴に戻る", color: HomeStyle.fill, foreground: HomeStyle.ink) { query = "" }
-                    .homeColumn().padding(.vertical, 12)
+            if !showingArchive {
+                if term.isEmpty { account }
+                else {
+                    HomeAction(title: "会話履歴に戻る", color: HomeStyle.fill, foreground: HomeStyle.ink) { query = "" }
+                        .homeColumn().padding(.vertical, 12)
+                }
             }
+        }
+    }
+
+    @ViewBuilder private var archiveLink: some View {
+        if !model.archivedSessionIDs.isEmpty {
+            Button { showingArchive = true } label: {
+                HomeRow(symbol: "archivebox", title: "アーカイブ済み")
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 10)
         }
     }
 
@@ -173,7 +222,7 @@ struct MobileHistory: View {
                         ProjectMark(size: 40)
                         Text(item.name).font(.callout.weight(.semibold))
                         Spacer()
-                        Text("\(model.sessions.count { $0.projectID == item.id })件").foregroundStyle(.secondary)
+                        Text("\(model.visibleSessions.count { $0.projectID == item.id })件").foregroundStyle(.secondary)
                         Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
                     }.frame(minHeight: 54).contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -182,7 +231,7 @@ struct MobileHistory: View {
     }
 
     @ViewBuilder private var recent: some View {
-        let sections = ConversationSections(sessions: model.sessions, pins: model.pinnedSessionIDs, projects: [], search: "")
+        let sections = ConversationSections(sessions: model.visibleSessions, pins: model.pinnedSessionIDs, projects: [], search: "")
         if !sections.pinned.isEmpty {
             heading("ピン留め")
             ForEach(sections.pinned) { row($0) }
@@ -198,7 +247,7 @@ struct MobileHistory: View {
             heading(["今日", "昨日", "過去7日間", "以前"][index])
             ForEach(groups[index] ?? []) { row($0) }
         }
-        if model.sessions.isEmpty && !model.isRefreshingSessions && model.sessionsError == nil {
+        if source.isEmpty && !canLoadMore && !model.isRefreshingSessions && model.sessionsError == nil && model.archivedSessionIDs.isEmpty {
             Text("チャットを始めると、ここに履歴が表示されます。")
                 .font(.subheadline).foregroundStyle(.secondary).padding(.top, 32)
         }
@@ -207,9 +256,40 @@ struct MobileHistory: View {
     private func row(_ item: SessionSummary) -> some View {
         let pinned = model.isPinned(item.id)
         let searching = !term.isEmpty && project == nil
-        return Button { open(item) } label: {
+        return HStack(spacing: 4) {
+            openButton(item, pinned: pinned, searching: searching)
+            if showingArchive {
+                Button("戻す") { model.setArchived(false, for: item.id) }
+                    .font(.subheadline.weight(.medium))
+                    .buttonStyle(.bordered)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("履歴に戻す")
+            }
+        }
+        .contextMenu {
+            archiveButton(item)
+            if !showingArchive {
+                pinButton(item, pinned: pinned)
+                renameButton(item)
+                if let project = item.projectID.flatMap(model.project) {
+                    Button("プロジェクトを開く", systemImage: "folder") { projectID = project.id }
+                }
+                deleteButton(item)
+            }
+        }
+        .swipeActions(edge: .leading) {
+            if !showingArchive { pinButton(item, pinned: pinned).tint(.blue) }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            archiveButton(item).tint(.indigo)
+            if !showingArchive { deleteButton(item) }
+        }
+    }
+
+    private func openButton(_ item: SessionSummary, pinned: Bool, searching: Bool) -> some View {
+        Button { open(item) } label: {
             HStack(alignment: searching ? .top : .center, spacing: 14) {
-                Image(systemName: pinned ? "pin" : "bubble.left")
+                Image(systemName: showingArchive ? "archivebox" : pinned ? "pin" : "bubble.left")
                     .font(.title3).foregroundStyle(.primary.opacity(0.75)).frame(width: 26)
                 VStack(alignment: .leading, spacing: 9) {
                     HStack {
@@ -238,19 +318,12 @@ struct MobileHistory: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            pinButton(item, pinned: pinned)
-            renameButton(item)
-            if let project = item.projectID.flatMap(model.project) {
-                Button("プロジェクトを開く", systemImage: "folder") { projectID = project.id }
-            }
-            deleteButton(item)
-        }
-        .swipeActions(edge: .leading) { pinButton(item, pinned: pinned).tint(.blue) }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            deleteButton(item)
-            renameButton(item).tint(.indigo)
-        }
+    }
+
+    private func archiveButton(_ item: SessionSummary) -> some View {
+        Button(showingArchive ? "履歴に戻す" : "アーカイブ", systemImage: showingArchive ? "tray.and.arrow.up" : "archivebox") {
+            model.setArchived(!showingArchive, for: item.id)
+        }.disabled(!showingArchive && model.sessionID == item.id && model.isRunning)
     }
 
     private func pinButton(_ item: SessionSummary, pinned: Bool) -> some View {
@@ -285,10 +358,12 @@ struct MobileHistory: View {
         }
         if let searchError { Text(searchError).font(.footnote).foregroundStyle(.secondary) }
         if searchTask != nil { ProgressView("本文を検索中…").padding(.vertical, 16) }
-        else if model.sessions.contains(where: { !searched.contains($0.id) }) {
+        else if source.contains(where: { !searched.contains($0.id) }) {
             Button(searched.isEmpty ? "会話の本文も検索" : "さらに前の本文を検索", systemImage: "text.magnifyingglass",
                    action: searchMessages).frame(minHeight: 50)
-        } else if items.isEmpty { ContentUnavailableView.search(text: term) }
+        } else if items.isEmpty && !canLoadMore {
+            ContentUnavailableView("一致するチャットはありません", systemImage: "magnifyingglass")
+        }
     }
 
     private func resetSearch(includeCurrent: Bool = true) {
@@ -297,7 +372,8 @@ struct MobileHistory: View {
         snippets = [:]
         searchError = nil
         searched = []
-        if includeCurrent, !term.isEmpty, let id = model.sessionID, !model.isLoadingHistory, model.historyError == nil {
+        if includeCurrent, !term.isEmpty, let id = model.sessionID, source.contains(where: { $0.id == id }),
+           !model.isLoadingHistory, model.historyError == nil {
             snippets[id] = model.messages.reversed().first { $0.text.localizedStandardContains(term) }.map { snippet($0.text) }
             searched.insert(id)
         }
@@ -306,7 +382,7 @@ struct MobileHistory: View {
     /// There is no server-side body search. Look through a bounded page only
     /// on request and retain just matching lines for the current search.
     private func searchMessages() {
-        let batch = model.sessions.filter { !searched.contains($0.id) }.prefix(10)
+        let batch = source.filter { !searched.contains($0.id) }.prefix(10)
         let account = model.bots
         searchTask = Task {
             defer { if !Task.isCancelled { searchTask = nil } }

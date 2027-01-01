@@ -20,7 +20,20 @@ private final class SendProtocol: URLProtocol {
             if url.host == "creation.invalid" { return fail(.timedOut) }
             body = #"{"session_id":"one"}"#
         case ("GET", "/v1/llms/sessions"):
-            body = #"{"sessions":[{"id":"one","name":"正式なタイトル"}]}"#
+            if url.host == "archive.invalid" {
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                XCTAssertEqual(query?.first(where: { $0.name == "limit" })?.value, "50")
+                let offset = query?.first(where: { $0.name == "offset" })?.value
+                if offset == "0" {
+                    let rows = (1...50).map { #"{"id":"\#($0)","name":"項目\#($0)"}"# }
+                    body = #"{"sessions":[\#(rows.joined(separator: ","))]}"#
+                } else {
+                    XCTAssertEqual(offset, "50")
+                    body = #"{"sessions":[{"id":"50"},{"id":"one","metadata":{"project_id":"p"}}]}"#
+                }
+            } else {
+                body = #"{"sessions":[{"id":"one","name":"正式なタイトル"}]}"#
+            }
         case ("POST", "/v1/llms/sessions/one/agent/execute"):
             XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
             XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "text/event-stream")
@@ -85,6 +98,70 @@ final class ChatSendTests: XCTestCase {
         XCTAssertEqual(down.errorDescription, "サーバーに接続できません。しばらくしてからもう一度お試しください。")
         let named = TachyonAPI.APIError.http(status: 503, code: "DATABASE_UNAVAILABLE", message: "データベースが一時的に使えません。")
         XCTAssertEqual(named.errorDescription, "データベースが一時的に使えません。")
+    }
+
+    func testArchiveSurvivesRefreshAndRelaunchAndRestoresTheDraftOnlyForItsAccount() async throws {
+        let previous = Preferences.lastSessionID
+        let first = UUID().uuidString
+        let second = UUID().uuidString
+        defer {
+            Preferences.lastSessionID = previous
+            for scope in [first, second] { UserDefaults.standard.removeObject(forKey: "chat.archive.\(scope)") }
+        }
+        let fixture = SendFixture()
+        var scope = first
+        let chat = ChatModel(api: fixture.api, archiveScope: { scope })
+        chat.draft = "質問"
+        chat.send()
+        await chat.turn?.value
+        chat.draft = "送信前"
+        let before = fixture.requests
+        chat.setArchived(true, for: "one")
+        XCTAssertEqual(fixture.requests, before)
+        XCTAssertNil(chat.sessionID)
+        XCTAssertTrue(chat.visibleSessions.isEmpty)
+        XCTAssertTrue(chat.hasDraft(for: "one"))
+        XCTAssertEqual(UserDefaults.standard.stringArray(forKey: "chat.archive.\(first)"), ["one"])
+        await chat.refreshSessions()
+        XCTAssertEqual(chat.archivedSessions.map(\.id), ["one"])
+        chat.open("one")
+        XCTAssertEqual(chat.draft, "送信前")
+        let reopened = ChatModel(api: fixture.api, archiveScope: { first })
+        reopened.restoreLastConversation()
+        XCTAssertNil(reopened.sessionID)
+        await reopened.refreshSessions()
+        XCTAssertEqual(reopened.archivedSessions.map(\.id), ["one"])
+        scope = second
+        chat.resetForAccountChange()
+        await chat.refreshSessions()
+        XCTAssertEqual(chat.visibleSessions.map(\.id), ["one"])
+        XCTAssertTrue(chat.archivedSessions.isEmpty)
+        XCTAssertFalse(chat.hasDraft(for: "one"))
+        reopened.setArchived(false, for: "one")
+        XCTAssertEqual(reopened.visibleSessions.map(\.id), ["one"])
+        XCTAssertTrue(reopened.archivedSessions.isEmpty)
+    }
+
+    func testArchiveCanRestoreAnOlderProjectChatAcrossOverlappingPages() async throws {
+        let scope = UUID().uuidString
+        defer { UserDefaults.standard.removeObject(forKey: "chat.archive.\(scope)") }
+        let fixture = SendFixture()
+        let chat = ChatModel(api: fixture.api, archiveScope: { scope })
+        await chat.refreshSessions()
+        chat.setArchived(true, for: "one")
+        fixture.scenario = "archive"
+        await chat.refreshSessions()
+        XCTAssertEqual(chat.nextSessionOffset, 50)
+        XCTAssertTrue(chat.archivedSessions.isEmpty)
+        await chat.loadOlderSessions()
+        XCTAssertNil(chat.nextSessionOffset)
+        XCTAssertEqual(chat.visibleSessions.count, 50)
+        XCTAssertEqual(chat.archivedSessions.map(\.projectID), ["p"])
+        chat.setArchived(false, for: "one")
+        XCTAssertEqual(chat.visibleSessions.count, 51)
+        XCTAssertEqual(chat.visibleSessions.last?.id, "one")
+        await chat.loadOlderSessions()
+        XCTAssertEqual(fixture.requests, 3)
     }
 
     func testSendBeforeSessionCreationAndEchoKeepsExactlyOneLocalRow() async throws {
