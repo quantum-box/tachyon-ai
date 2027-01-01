@@ -35,8 +35,9 @@ indirect enum McpJSON: Codable, Equatable {
 struct McpAppView: Decodable, Equatable, Identifiable {
     let appId: String
     let serverName: String
-    let arguments: McpJSON
-    let toolResult: McpJSON
+    /// A Mac keeps these two and sends them with the page.
+    var arguments = McpJSON.object([:])
+    var toolResult = McpJSON.object([:])
     var id: String { appId }
 
     /// The name without the prefix a run gives it.
@@ -140,7 +141,7 @@ final class McpAppPage {
             let guardian = McpAppGuardian { [weak self] in self?.receive($0) }
             self.guardian = guardian
             let web = guardian.webView()
-            web.loadHTMLString(try document(html: html, csp: answer.csp), baseURL: nil)
+            web.loadHTMLString(try document(html: html, csp: answer.csp, arguments: answer.arguments, result: answer.toolResult), baseURL: nil)
             self.web = web
             state = .open
         } catch {
@@ -183,6 +184,7 @@ final class McpAppPage {
         let csp: [String: McpJSON]?
         let prefersBorder: Bool?
         let result: McpJSON?
+        let arguments, toolResult: McpJSON?
     }
 
     private struct Config: Encodable {
@@ -193,14 +195,16 @@ final class McpAppPage {
         let variables: [String: String]
     }
 
-    func document(html: String, csp: [String: McpJSON]?) throws -> String {
+    func document(html: String, csp: [String: McpJSON]?, arguments: McpJSON? = nil,
+                  result: McpJSON? = nil) throws -> String {
         #if os(macOS)
         let platform = "desktop"
         #else
         let platform = "mobile"
         #endif
         let data = try JSONEncoder().encode(Config(
-            token: token, html: html, csp: csp ?? [:], arguments: view.arguments, result: view.toolResult,
+            token: token, html: html, csp: csp ?? [:], arguments: arguments ?? view.arguments,
+            result: result ?? view.toolResult,
             theme: dark ? "dark" : "light", platform: platform, locale: Locale.current.identifier(.bcp47),
             timeZone: TimeZone.current.identifier, variables: Self.variables(dark: dark)))
         // Nothing in the data can end the script it stands in.

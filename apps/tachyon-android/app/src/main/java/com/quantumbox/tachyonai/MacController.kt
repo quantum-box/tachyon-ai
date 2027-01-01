@@ -390,6 +390,12 @@ internal class MacController(
         diff = it.getString("diff").ifBlank { "変更はありません。" } + if (it.optBoolean("truncated")) "\n（一部のみ表示）" else ""
     }
 
+    /** What the page of a tool result asks the computer. A lost answer is never asked for twice. */
+    suspend fun operateApp(expected: MacSession, item: String, request: JSONObject): JSONObject {
+        if (session !== expected) throw ApiError("会話を開き直してください。")
+        return call("session.app", request.put("session", expected.id).put("item", item))
+    }
+
     fun listModels() = act("models.list") { models = it.objects("models") }
 
     fun selectModel(model: JSONObject) {

@@ -106,7 +106,9 @@ internal class McpAppPage(
     private fun document(template: String, page: JSONObject, dark: Boolean): String {
         val config = JSONObject().put("token", token).put("html", page.getString("html"))
             .put("csp", page.optJSONObject("csp") ?: JSONObject())
-            .put("arguments", JSONObject(view.arguments)).put("result", JSONObject(view.result))
+            // A computer keeps them, and sends them with the page.
+            .put("arguments", page.optJSONObject("arguments") ?: JSONObject(view.arguments))
+            .put("result", page.optJSONObject("tool_result") ?: JSONObject(view.result))
             .put("platform", "mobile").put("locale", Locale.getDefault().toLanguageTag())
             .put("timeZone", TimeZone.getDefault().id)
         theme(dark).let { config.put("theme", it.get("theme")).put("variables", it.get("variables")) }
