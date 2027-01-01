@@ -90,6 +90,9 @@ struct PiRemoteModel: Decodable, Hashable, Sendable {
     var name: String?
 
     func same(as other: PiRemoteModel?) -> Bool { provider == other?.provider && id == other?.id }
+
+    /// An agent offers its models under its own name. pi-rs has those of every other provider.
+    var agent: WorkAgent { WorkAgent(provider) ?? .pi }
 }
 
 struct PiRemoteModels: Decodable, Sendable {
@@ -97,6 +100,11 @@ struct PiRemoteModels: Decodable, Sendable {
     let current: PiRemoteModel?
     /// Some providers could not be asked, so the list is not whole.
     var otherUnavailable: Bool?
+
+    func of(_ agent: WorkAgent) -> [PiRemoteModel] { models.filter { $0.agent == agent } }
+
+    /// What a new session with this agent uses until another is chosen.
+    func usual(_ agent: WorkAgent) -> PiRemoteModel? { agent == .pi ? current : of(agent).first }
 }
 
 struct PiRemoteDiff: Decodable, Equatable, Sendable {

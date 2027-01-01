@@ -17,7 +17,7 @@ final class WorkRequest: Identifiable {
     var computer: WorkComputer?
     var folder: String?
     var branch = ""
-    var agent = "pi"
+    private(set) var agent = WorkAgent.pi
     var model: PiRemoteModel?
     var mode: PiRemoteMode = .ai
     var submitting = false
@@ -36,7 +36,15 @@ final class WorkRequest: Identifiable {
         folder = nil
         branch = ""
         model = nil
+        if computer == .cloud, !WorkAgent.cloud.contains(agent) { agent = .pi }
         mode = .ai
+        notice = nil
+    }
+
+    func select(_ agent: WorkAgent) {
+        guard self.agent != agent else { return }
+        self.agent = agent
+        model = nil
         notice = nil
     }
 }

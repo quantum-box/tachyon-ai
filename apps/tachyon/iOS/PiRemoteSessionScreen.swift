@@ -569,6 +569,8 @@ struct PiRemoteRoundButton: View {
 
 struct PiRemoteModelPicker: View {
     let current: PiRemoteModel?
+    /// Only the models of this one.
+    var agent: WorkAgent?
     let load: @MainActor () async throws -> PiRemoteModels
     let choose: @MainActor (PiRemoteModel) async throws -> Void
     @State private var models: PiRemoteModels?
@@ -582,8 +584,8 @@ struct PiRemoteModelPicker: View {
                 if let error { Label(error, systemImage: "exclamationmark.triangle") }
                 if let models {
                     let current = current ?? models.current
-                    ForEach(Dictionary(grouping: models.models, by: \.provider).sorted { $0.key < $1.key }, id: \.key) { provider, items in
-                        Section(provider) {
+                    ForEach(Dictionary(grouping: agent.map(models.of) ?? models.models, by: \.provider).sorted { $0.key < $1.key }, id: \.key) { provider, items in
+                        Section(WorkAgent(provider)?.name ?? provider) {
                             ForEach(items, id: \.self) { model in
                                 Button { select(model) } label: {
                                     HStack {

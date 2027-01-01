@@ -12,7 +12,11 @@ internal data class MacPower(val percent: Int, val plugged: Boolean) {
 internal class MacRefused(val code: String?, message: String) : ApiError(message)
 
 /** What a new session in a folder could use. Not every Mac tells the default. */
-internal class FolderModels(val rows: List<JSONObject>, val usual: MacModel?)
+internal class FolderModels(val rows: List<JSONObject>, private val current: MacModel?) {
+    /** What a new session with this agent uses until another is chosen. */
+    fun usual(agent: WorkAgent) = if (agent == WorkAgent.Pi) current
+        else rows.map(MacModel::from).firstOrNull { WorkAgent.of(it) == agent }
+}
 
 /** The key of the draft for a session that has not started. No session has it. */
 internal const val NEW_DRAFT = "new"

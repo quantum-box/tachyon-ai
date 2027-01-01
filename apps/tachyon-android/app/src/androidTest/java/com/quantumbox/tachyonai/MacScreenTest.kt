@@ -167,6 +167,26 @@ class MacScreenTest {
         ui.onNodeWithContentDescription("コンピュータ、MacBook Pro（デモ）").assertIsDisplayed()
     }
 
+    @Test fun anAgentIsChosenBeforeTheFirstMessage() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithContentDescription("pi-rs で新しいセッション").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithContentDescription("エージェント、pi-rs").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasSetTextAction()).performTextInput("依頼")
+        ui.onNodeWithContentDescription("エージェント、pi-rs").performClick()
+        chooseControl("Codex")
+        ui.onNodeWithContentDescription("エージェント、Codex").assertIsDisplayed()
+        ui.onNodeWithContentDescription("コンピュータに送信").assertIsEnabled()
+        ui.onNodeWithContentDescription("モデルを選択、GPT-6 Astra").performClick()
+        ui.onNodeWithText("Claude Sonnet 5").assertDoesNotExist()
+        ui.onNodeWithText("GPT-6 Luna").performClick()
+        ui.onNodeWithContentDescription("モデルを選択、GPT-6 Luna").assertIsDisplayed()
+        ui.onNodeWithContentDescription("エージェント、Codex").performClick()
+        chooseControl("Antigravity")
+        ui.onNodeWithText("Antigravity を使えません", substring = true).assertIsDisplayed()
+        ui.onNodeWithContentDescription("コンピュータに送信").assertIsNotEnabled()
+    }
+
     @Test fun demoMacReviewAndFollowUp() {
         openSession()
         ui.onNodeWithText("操作を確認する", substring = true).performClick()

@@ -241,6 +241,24 @@ internal enum class WorkAgent(val word: String, val label: String, val icon: Int
         fun of(word: String?) = entries.find { it.word == word }
         /** A computer leaves it out for pi-rs. */
         fun of(session: JSONObject) = of(session.stringOrNull("agent") ?: Pi.word)
+        /** An agent offers its models under its own name. pi-rs has those of every other provider. */
+        fun of(model: MacModel) = of(model.provider) ?: Pi
+        val cloud = listOf(Pi, Codex)
+    }
+}
+
+@Composable
+internal fun AgentPicker(current: WorkAgent, agents: List<WorkAgent>, enabled: Boolean, choose: (WorkAgent) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val tint = { agent: WorkAgent -> if (agent.colored) Color.Unspecified else colors.onSurfaceVariant }
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Picker(Modifier, current.icon, current.label, "エージェント", enabled, true, tint(current)) { open = true }
+        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.surface) {
+            for (agent in agents) DropdownMenuItem({ Text(agent.label) }, { open = false; choose(agent) },
+                leadingIcon = { Glyph(agent.icon, size = 18.dp, tint = tint(agent)) },
+                trailingIcon = { if (agent == current) Icon(Icons.Default.Check, "選択中") })
+        }
     }
 }
 
