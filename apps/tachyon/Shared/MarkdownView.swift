@@ -153,6 +153,11 @@ enum MarkdownInline {
         return ["https://", "http://", "mailto:"].contains { url.hasPrefix($0) }
     }
 
+    /// Only these: a number could bring in a character that was made visible before. The ampersand is last,
+    /// so that `&amp;lt;` is not read twice.
+    private static let references = [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"),
+                                     ("&nbsp;", "\u{a0}"), ("&amp;", "&")]
+
     private struct Span {
         let text: String
         let styles: InlinePresentationIntent
@@ -179,9 +184,14 @@ enum MarkdownInline {
         var at = 0
         while at < text.count {
             let c = text[at]
-            if c == "\\", at + 1 < text.count, "\\`*_{}[]()#+-.!|~<>".contains(text[at + 1]) {
+            if c == "\\", at + 1 < text.count, "\\`*_{}[]()#+-.!|~<>&".contains(text[at + 1]) {
                 plain.append(text[at + 1])
                 at += 2
+                continue
+            }
+            if c == "&", let (name, value) = references.first(where: { text[at...].starts(with: $0.0) }) {
+                plain += value
+                at += name.count
                 continue
             }
             if c == "`" {
@@ -332,7 +342,7 @@ enum MarkdownInline {
             }
             at += 1
         }
-        let url = String(text[start..<at])
+        let url = references.reduce(String(text[start..<at])) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
         if at < text.count, text[at] == ">" { at += 1 }
         let space = at
         while at < text.count, text[at].isWhitespace { at += 1 }

@@ -102,6 +102,11 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(inline("![図](https://a.jp/i.png)"), "<https://a.jp/i.png>{図}")
     }
 
+    func testReadsCharacterReferencesOutsideCode() {
+        XCTAssertEqual(inline("[A&amp;B](https://a.jp/?a=1&amp;b=2)"), "<https://a.jp/?a=1&b=2>{A&B}")
+        XCTAssertEqual(inline("&lt;b&gt; &amp;lt; R&D &#x202e; `&amp;`"), "<b> &lt; R&D &#x202e; code{&amp;}")
+    }
+
     func testOnlyWebAndMailLinksOpen() {
         XCTAssertTrue(["https://a.jp", "HTTP://a.jp", "mailto:a@a.jp"].allSatisfy(MarkdownInline.openable))
         XCTAssertFalse(["intent://x", "tel:110", "javascript:1", "file:///x", "/docs/a.md"].contains(where: MarkdownInline.openable))

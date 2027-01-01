@@ -95,6 +95,11 @@ class MarkdownTest {
         assertEquals("</a>{題}", inline("[題](/a \"説明\")"))
     }
 
+    @Test fun readsCharacterReferencesOutsideCode() {
+        assertEquals("<https://a.jp/?a=1&b=2>{A&B}", inline("[A&amp;B](https://a.jp/?a=1&amp;b=2)"))
+        assertEquals("<b> &lt; R&D &#x202e; code{&amp;}", inline("&lt;b&gt; &amp;lt; R&D &#x202e; `&amp;`"))
+    }
+
     @Test fun onlyWebAndMailLinksOpen() {
         assertTrue(listOf("https://a.jp", "HTTP://a.jp", "mailto:a@a.jp").all(MarkdownInline::openable))
         assertFalse(listOf("intent://x", "tel:110", "javascript:1", "file:///x", "/docs/a.md").any(MarkdownInline::openable))

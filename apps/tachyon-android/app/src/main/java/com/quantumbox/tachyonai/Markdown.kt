@@ -146,6 +146,10 @@ internal data class MarkdownSpan(val text: String, val styles: Set<MarkdownStyle
 /** Bold, italics, strikethrough, inline code and links inside one block. */
 internal object MarkdownInline {
     private val scheme = Regex("https?://")
+    // Only these: a number could bring in a character that [visible] has made visible. The ampersand is last,
+    // so that `&amp;lt;` is not read twice.
+    private val references = linkedMapOf("&lt;" to "<", "&gt;" to ">", "&quot;" to "\"", "&apos;" to "'", "&#39;" to "'",
+        "&nbsp;" to "\u00a0", "&amp;" to "&")
 
     fun parse(text: String): List<MarkdownSpan> = spans(text, emptySet(), null)
 
@@ -167,9 +171,15 @@ internal object MarkdownInline {
         var at = 0
         while (at < text.length) {
             val c = text[at]
-            if (c == '\\' && text.getOrNull(at + 1)?.let { it in "\\`*_{}[]()#+-.!|~<>" } == true) {
+            if (c == '\\' && text.getOrNull(at + 1)?.let { it in "\\`*_{}[]()#+-.!|~<>&" } == true) {
                 plain.append(text[at + 1])
                 at += 2
+                continue
+            }
+            val reference = if (c == '&') references.entries.firstOrNull { text.startsWith(it.key, at) } else null
+            if (reference != null) {
+                plain.append(reference.value)
+                at += reference.key.length
                 continue
             }
             if (c == '`') {
@@ -325,7 +335,7 @@ internal object MarkdownInline {
             }
             at++
         }
-        val url = text.substring(start, at)
+        val url = references.entries.fold(text.substring(start, at)) { url, (name, value) -> url.replace(name, value) }
         if (text.getOrNull(at) == '>') at++
         val space = at
         while (text.getOrNull(at)?.isWhitespace() == true) at++
