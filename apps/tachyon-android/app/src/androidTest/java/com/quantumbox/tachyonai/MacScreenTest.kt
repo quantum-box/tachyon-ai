@@ -105,6 +105,14 @@ class MacScreenTest {
         ui.onNodeWithText("Reply with OK").assertDoesNotExist()
     }
 
+    @Test fun worktreesOfARepositoryAreOneProject() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("ログインのテストを追加").assertIsDisplayed()
+        ui.onNodeWithText("login-fix").assertDoesNotExist()
+        ui.onAllNodesWithText("tachyon-ai").assertCountEquals(1)
+    }
+
     @Test fun aLongPressArchivesRestoresAndDeletesAfterAQuestion() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()

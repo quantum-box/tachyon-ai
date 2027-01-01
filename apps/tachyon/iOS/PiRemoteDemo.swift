@@ -63,10 +63,11 @@ final class PiRemoteDemo {
         mac.sessions = [
             PiRemoteFakeMac.session("s1", "リモート操作の再接続を直す", state: "waiting", ago: 60),
             PiRemoteFakeMac.session("s2", "README の手順を最新にする", folder: "/Users/me/git/tachyon-ai/apps/tachyon",
-                                    state: "running", terminal: true, ago: 900),
+                                    state: "running", terminal: true, ago: 900)
+                .merging(["repository": "quantum-box/tachyon-ai"]) { $1 },
             PiRemoteFakeMac.session("s3", "遅いテストを探す", ago: 90_000),
             PiRemoteFakeMac.session("s4", "ログイン画面の文言を直す", folder: "/Users/me/.tachyon/own-worker/mac/workspaces/W1/work", ago: 300)
-                .merging(["folder_name": "tachyon-ai", "bot": ["pull_request": "https://github.com/quantum-box/tachyon-ai/pulls"]]) { $1 },
+                .merging(["folder_name": "tachyon-ai", "repository": "quantum-box/tachyon-ai", "bot": ["pull_request": "https://github.com/quantum-box/tachyon-ai/pulls"]]) { $1 },
         ]
         mac.models = [
             ["provider": "anthropic", "id": "claude-opus-5-6", "name": "Claude Opus 5.6"],
