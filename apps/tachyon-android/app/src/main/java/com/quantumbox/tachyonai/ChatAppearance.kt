@@ -1,5 +1,6 @@
 package com.quantumbox.tachyonai
 
+import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
@@ -127,10 +128,13 @@ internal fun MessageBar(
     if (controlsOnFocus && focused) {
         val window = LocalWindowInfo.current
         val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-        var keyboardOpened by remember { mutableStateOf(false) }
-        LaunchedEffect(keyboardVisible) {
-            if (keyboardOpened && !keyboardVisible && window.isWindowFocused) focus.clearFocus()
-            keyboardOpened = keyboardVisible
+        var keyboardShownAt by remember { mutableStateOf<Long?>(null) }
+        LaunchedEffect(keyboardVisible, window.isWindowFocused) {
+            val now = SystemClock.uptimeMillis()
+            val shownAt = keyboardShownAt
+            keyboardShownAt = if (keyboardVisible && window.isWindowFocused) now else null
+            // Closing a menu or a dialog can flash the keyboard for a moment. Only a keyboard that stayed was closed by the user.
+            if (!keyboardVisible && window.isWindowFocused && shownAt != null && now - shownAt >= 300) focus.clearFocus()
         }
         BackHandler { focus.clearFocus() }
     }

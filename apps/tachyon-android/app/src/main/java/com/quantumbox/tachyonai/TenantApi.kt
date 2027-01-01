@@ -77,6 +77,8 @@ class TenantApi(
 
     // A stalled connection would be handed out again, so each attempt opens its own.
     private fun impatient(millis: Long) = client.newBuilder()
+        // After a failure OkHttp starts with the host's other addresses, which may not answer on this network.
+        .retryOnConnectionFailure(true)
         .connectTimeout(millis, TimeUnit.MILLISECONDS)
         .readTimeout(millis, TimeUnit.MILLISECONDS)
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
