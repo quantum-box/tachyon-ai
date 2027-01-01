@@ -99,7 +99,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
             item(key = project.key) {
                 ProjectHeader(project.name, note, project.start?.takeIf { !busy })
             }
-            items(rows, key = { project.key + "\n" + it.id }) { SessionRow(it, !busy) }
+            items(rows, key = { project.key + "\n" + it.id }) { SessionRow(it, !busy, project.several) }
             if (query.isEmpty() && (rows.size < project.rows.size || (all && project.rows.size > FEW))) {
                 item(key = project.key + "\nmore") {
                     TextButton(onClick = { expanded = if (all) expanded - project.key else expanded + project.key },
@@ -109,29 +109,31 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                 }
             }
         }
-        val projects = buildList {
+        val places = buildList {
             for (mac in computers.filter { it.online }) {
                 val host = mac.active ?: continue
                 mac.sessions.groupBy { it.optString("folder") }.forEach { (path, sessions) ->
                     val name = sessions.first().optString("folder_name").ifBlank { path.substringAfterLast('/').ifBlank { "その他" } }
                     val canStart = mac.supportsAiReview && mac.folders.any { it.optString("path") == path }
-                    add(WorkProject("mac\n${host.id}\n$path", visible(name), visible(host.name), path,
-                        sessions.maxOf { it.optLong("updated_at") },
+                    add(WorkPlace(host.id, visible(name), visible(host.name), path,
+                        // Left out by older computers, and when the folder is gone.
+                        sessions.firstNotNullOfOrNull { row -> row.opt("repository") as? String },
                         sessions.sortedByDescending { it.optLong("updated_at") }.map { row ->
                             val id = row.getString("id")
-                            WorkRow(id, visible(row.optString("title").ifBlank { "名前のないセッション" }).oneLine(),
+                            WorkRow("${host.id}\n$id", visible(row.optString("title").ifBlank { "名前のないセッション" }).oneLine(),
                                 when (row.optString("state")) { "waiting" -> Mark.Waiting; "running" -> Mark.Running; else -> null },
-                                MacBotWork.from(row) != null, macActions(work, mac, row, archived = false)) { work.selected = mac; mac.open(id) }
+                                MacBotWork.from(row) != null, row.optLong("updated_at"), visible(host.name), macActions(work, mac, row, archived = false)) { work.selected = mac; mac.open(id) }
                         }, if (canStart) ({ work.begin(Place.Mac(host.id), folder = path) }) else null))
                 }
             }
             if (includeCloud) cloud?.sessions.orEmpty().groupBy { it.repo }.forEach { (repo, sessions) ->
-                add(WorkProject("cloud\n$repo", repo?.substringAfterLast('/') ?: "クラウド", "クラウド", repo.orEmpty(),
-                    sessions.maxOf { runCatching { java.time.Instant.parse(it.latest.updated).toEpochMilli() }.getOrDefault(0) },
+                add(WorkPlace("cloud", repo?.substringAfterLast('/') ?: "クラウド", "クラウド", repo.orEmpty(),
+                    repo.orEmpty().removeSuffix(".git"),
                     sessions.map { session ->
                         WorkRow(session.latest.key, visible(session.title).oneLine(),
                             if (session.latest.active) Mark.Running else if (session.latest.status == "failed") Mark.Failed else null,
-                            false, listOf(RowAction("アーカイブ", R.drawable.ic_archive, !session.latest.active) { archiveCloud(session) })) {
+                            false, runCatching { java.time.Instant.parse(session.latest.updated).toEpochMilli() }.getOrDefault(0),
+                            "クラウド", listOf(RowAction("アーカイブ", R.drawable.ic_archive, !session.latest.active) { archiveCloud(session) })) {
                             work.cloudKey = session.latest.key
                         }
                     }, if (canCloud && repo != null) ({
@@ -140,19 +142,24 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                             sessions.firstNotNullOfOrNull { it.branch }.orEmpty(), privateRepo = false))
                     }) else null))
             }
-        }.mapNotNull { project ->
+        }
+        // Left by scripts and checks. One that is working stays with the others.
+        val (cleared, lasting) = places.partition { temporaryFolder(it.path) && it.rows.none(WorkRow::active) }
+        fun found(projects: List<WorkProject>) = projects.mapNotNull { project ->
             if (project.name.contains(query, true)) project
             else project.rows.filter { it.title.contains(query, true) }.takeIf { it.isNotEmpty() }?.let { project.copy(rows = it) }
         }.sortedByDescending { it.updated }
-        count = projects.sumOf { it.rows.size }
-        // Left by scripts and checks. One that is working stays with the others.
-        val (temporary, kept) = projects.partition { temporaryFolder(it.path) && it.rows.none(WorkRow::active) }
+        val kept = found(groupKeys(lasting).zip(lasting).groupBy({ it.first }, { it.second }).map { (key, same) -> project(key, same) })
+        // A folder of its own each, as they say nothing about a project.
+        val temporary = found(cleared.map { project("temporary\n${it.id}\n${it.path}", listOf(it)) })
+        count = (kept + temporary).sumOf { it.rows.size }
         for (project in kept) {
             val same = kept.filter { it.name == project.name }
             show(project, when {
                 same.size < 2 -> null
-                same.count { it.computer == project.computer } < 2 -> project.computer
-                else -> visible(project.path.substringBeforeLast('/', "").substringAfterLast('/'))
+                project.owner != null -> project.owner
+                same.count { it.place.computer == project.place.computer } < 2 -> project.place.computer
+                else -> visible(project.place.path.substringBeforeLast('/', "").substringAfterLast('/'))
             })
         }
         if (temporary.isNotEmpty()) {
@@ -220,12 +227,50 @@ private const val FEW = 5
 private enum class Mark(val label: String) { Running("実行中"), Waiting("確認待ち"), Failed("失敗") }
 
 private class WorkRow(val id: String, val title: String, val mark: Mark?, val bot: Boolean,
-                      val actions: List<RowAction>, val open: () -> Unit) {
+                      val updated: Long, val computer: String, val actions: List<RowAction>, val open: () -> Unit) {
     val active get() = mark == Mark.Running || mark == Mark.Waiting
 }
 
-private data class WorkProject(val key: String, val name: String, val computer: String, val path: String,
-                               val updated: Long, val rows: List<WorkRow>, val start: (() -> Unit)? = null)
+/**
+ * Where sessions of a project run: a folder on a computer, or a repository in the cloud.
+ * [repository] is `owner/name`, empty without one, and null when an older computer does not say.
+ */
+internal open class ProjectPlace(val id: String, val name: String, val path: String, val repository: String?)
+
+private class WorkPlace(id: String, name: String, val computer: String, path: String, repository: String?,
+                        val rows: List<WorkRow>, val start: (() -> Unit)?) : ProjectPlace(id, name, path, repository) {
+    val updated get() = rows.maxOf { it.updated }
+}
+
+/** One repository, whichever folders and computers work on it. [start] is in the one used last. */
+private data class WorkProject(val key: String, val name: String, val owner: String?, val place: WorkPlace,
+                               val several: Boolean, val updated: Long, val rows: List<WorkRow>, val start: (() -> Unit)?)
+
+private fun project(key: String, places: List<WorkPlace>): WorkProject {
+    val latest = places.sortedByDescending { it.updated }
+    val repository = latest.firstNotNullOfOrNull { place -> place.repository?.takeIf { it.isNotEmpty() } }
+    return WorkProject(key, visible(repository?.substringAfterLast('/') ?: latest.first().name),
+        repository?.substringBeforeLast('/', "")?.let(::visible), latest.first(), places.distinctBy { it.id }.size > 1,
+        latest.first().updated, places.flatMap { it.rows }.sortedByDescending { it.updated }, latest.firstNotNullOfOrNull { it.start })
+}
+
+/**
+ * A key for each place. Places of one repository share it on every computer.
+ * One that does not say its repository goes by the name of its folder.
+ */
+internal fun groupKeys(places: List<ProjectPlace>): List<String> {
+    val known = places.mapNotNull { it.repository?.lowercase() }.filter { it.isNotEmpty() }.toSet()
+    return places.map { place ->
+        val repository = place.repository?.lowercase()
+        val name = place.name.lowercase()
+        when {
+            repository == null -> known.filter { it.substringAfterLast('/') == name }.singleOrNull()
+                ?.let { "repository\n$it" } ?: "name\n$name"
+            repository.isEmpty() -> "folder\n${place.id}\n${place.path}"
+            else -> "repository\n$repository"
+        }
+    }
+}
 
 private fun String.oneLine() = replace(Regex("\\s+"), " ").trim()
 
@@ -269,9 +314,10 @@ private fun TemporaryHeader(count: Int, open: Boolean, toggle: () -> Unit) {
 /** One line for each session. Its state is only a mark at the end of the line, and its actions open with a long press. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SessionRow(row: WorkRow, enabled: Boolean) {
+private fun SessionRow(row: WorkRow, enabled: Boolean, showComputer: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val state = listOfNotNull(row.mark?.label, if (row.bot) "Botの依頼" else null).joinToString("、")
+    val state = listOfNotNull(row.mark?.label, if (row.bot) "Botの依頼" else null,
+        row.computer.takeIf { showComputer }).joinToString("、")
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
         .combinedClickable(enabled = enabled, onLongClickLabel = "アーカイブと削除", onLongClick = { menu = true }, onClick = row.open)
@@ -279,6 +325,8 @@ private fun SessionRow(row: WorkRow, enabled: Boolean) {
         .padding(start = 34.dp), verticalAlignment = Alignment.CenterVertically) {
         RowMenu(row.actions, menu) { menu = false }
         Text(row.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (showComputer) Text(row.computer, Modifier.padding(start = 8.dp).widthIn(max = 92.dp).clearAndSetSemantics {},
+            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             when {
                 row.mark == Mark.Running -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onSurfaceVariant)

@@ -1,28 +1,67 @@
 import SwiftUI
 
-/// Group by the actual computer and full path. Two checkouts with the same
-/// directory name must never send a request to each other's Mac.
-@MainActor
-private struct WorkProject: Identifiable {
-    struct Key: Hashable {
-        let computer: WorkComputer
-        let path: String
-    }
-    let id: Key
+/// Where the sessions of a project run. A new one starts in exactly one of
+/// them, because two checkouts must never get each other's requests.
+private struct WorkPlace {
+    let computer: WorkComputer
+    /// The full folder on a computer, or the address of a repository.
+    let path: String
     let name: String
-    let computer: String
+    let repository: String?
+    let label: String
     let location: String
-    var local: [PiRemoteSession] = []
-    var remote: [CloudSession] = []
-    var canStart = true
+    var branch: String?
+    let canStart: Bool
+    let rows: [WorkRow]
 
-    var active: Bool { local.contains { $0.state != .idle } || remote.contains { $0.latest.active } }
     /// Left by scripts and checks. One that is working stays with the others.
-    var temporary: Bool { WorkspaceFolder.temporary(id.path) && !active }
+    var temporary: Bool { WorkspaceFolder.temporary(path) && !rows.contains(where: \.active) }
+    var updated: Date { rows.first?.updated ?? .distantPast }
+}
 
-    var updated: Date {
-        local.first?.updated ?? (remote.first.flatMap { TachyonAPI.parseDate($0.latest.updatedAt) } ?? .distantPast)
+private struct WorkRow: Identifiable {
+    enum Session { case local(PiRemoteSession, mac: String), cloud(CloudSession) }
+    let session: Session
+    let updated: Date
+    /// The computer, shown when a project runs in several.
+    let label: String
+
+    var id: String {
+        switch session {
+        case .local(let session, let mac): mac + "\n" + session.id
+        case .cloud(let session): "cloud\n" + session.id
+        }
     }
+    var active: Bool {
+        switch session {
+        case .local(let session, _): session.state != .idle
+        case .cloud(let session): session.latest.active
+        }
+    }
+}
+
+/// One repository, whichever folders and computers work on it.
+private struct WorkProject: Identifiable {
+    let id: String
+    let places: [WorkPlace]
+    let rows: [WorkRow]
+
+    init(id: String, places: [WorkPlace]) {
+        self.id = id
+        self.places = places.sorted { ($0.updated, $0.path) > ($1.updated, $1.path) }
+        rows = places.flatMap(\.rows).sorted { ($0.updated, $0.id) > ($1.updated, $1.id) }
+    }
+
+    private var repository: [Substring]? {
+        places.lazy.compactMap(\.repository).first { !$0.isEmpty }?.split(separator: "/")
+    }
+    var name: String { PiRemoteText.line(repository?.last.map(String.init) ?? places[0].name) }
+    var owner: String? { repository.map { PiRemoteText.line($0.dropLast().joined(separator: "/")) } }
+    var location: String { places.map(\.location).joined(separator: "、") }
+    var computers: Set<WorkComputer> { Set(places.map(\.computer)) }
+    /// The one used last. The next screen can switch to another.
+    var start: WorkPlace? { places.first(where: \.canStart) }
+    var updated: Date { rows.first?.updated ?? .distantPast }
 }
 
 struct WorkspaceHome: View {
@@ -33,7 +72,7 @@ struct WorkspaceHome: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var compactFilters = false
     /// Projects that show every session, and whether the temporary folders do.
-    @State private var expanded: Set<WorkProject.Key> = []
+    @State private var expanded: Set<String> = []
     @State private var showsTemporary = false
     /// Sessions of a project before "もっと見る".
     private static let few = 5
@@ -45,30 +84,46 @@ struct WorkspaceHome: View {
     }
     private var includesCloud: Bool { workspace.filter == nil || workspace.filter == .cloud }
 
-    private var projects: [WorkProject] {
-        var groups: [WorkProject] = []
+    private var places: [WorkPlace] {
+        var places: [WorkPlace] = []
         for mac in macs {
             guard let connection = library.connections[mac.id] else { continue }
-            let folders = Dictionary(grouping: connection.sessions ?? [], by: \.folder)
-            for (path, sessions) in folders {
+            let label = PiRemoteText.line(mac.label)
+            for (path, sessions) in Dictionary(grouping: connection.sessions ?? [], by: \.folder) {
                 let name = sessions.first?.folderName ?? path
                 let folder = connection.folders.first { $0.path == path }
                 let location = mac.label + " · " + (folder?.shortPath ?? (sessions.allSatisfy { $0.bot != nil } ? name : path))
-                groups.append(WorkProject(id: .init(computer: .mac(mac.id), path: path),
-                                           name: PiRemoteText.line(name), computer: PiRemoteText.line(mac.label),
-                                           location: PiRemoteText.line(location),
-                                           local: sessions.sorted { $0.updatedAt > $1.updatedAt },
-                                           canStart: folder != nil && connection.online && connection.supportsAIReview))
+                places.append(WorkPlace(computer: .mac(mac.id), path: path, name: name,
+                                        repository: sessions.lazy.compactMap(\.repository).first,
+                                        label: label, location: PiRemoteText.line(location),
+                                        canStart: folder != nil && connection.online && connection.supportsAIReview,
+                                        rows: sessions.sorted { $0.updatedAt > $1.updatedAt }
+                                            .map { WorkRow(session: .local($0, mac: mac.id), updated: $0.updated, label: label) }))
             }
         }
         if includesCloud {
             for (url, sessions) in Dictionary(grouping: cloud.sessions, by: { $0.repository ?? "" }) {
-                groups.append(WorkProject(id: .init(computer: .cloud, path: url), name: sessions[0].project, computer: "クラウド",
-                                          location: "クラウド · " + url.replacingOccurrences(of: "https://github.com/", with: ""),
-                                          remote: sessions, canStart: cloud.permissions?.canStart == true && CloudRepository.valid(url)))
+                let repository = WorkspaceFolder.repository(url)
+                places.append(WorkPlace(computer: .cloud, path: url, name: sessions[0].project, repository: repository,
+                                        label: "クラウド", location: PiRemoteText.line("クラウド · " + repository),
+                                        branch: sessions.first?.branch,
+                                        canStart: cloud.permissions?.canStart == true && CloudRepository.valid(url),
+                                        rows: sessions.map {
+                                            WorkRow(session: .cloud($0),
+                                                    updated: TachyonAPI.parseDate($0.latest.updatedAt) ?? .distantPast, label: "クラウド")
+                                        }))
             }
         }
-        return groups.sorted { ($0.updated, $0.name) > ($1.updated, $1.name) }
+        return places
+    }
+
+    private func projects(_ places: [WorkPlace]) -> [WorkProject] {
+        let keys = WorkspaceFolder.groups(places.map { place in
+            .init(computer: "\(place.computer)", path: place.path, name: place.name, repository: place.repository)
+        })
+        return Dictionary(grouping: zip(keys, places), by: \.0)
+            .map { WorkProject(id: $0, places: $1.map(\.1)) }
+            .sorted { ($0.updated, $0.name) > ($1.updated, $1.name) }
     }
 
     var body: some View {
@@ -81,9 +136,12 @@ struct WorkspaceHome: View {
             filterBar.padding(.top, 16)
                 .onGeometryChange(for: Bool.self) { $0.size.width < 405 } action: { compactFilters = $0 }
             ScrollView {
-                let list = projects
-                let temporary = list.filter(\.temporary)
-                let named = Dictionary(grouping: list.filter { !$0.temporary }, by: \.name)
+                let places = self.places
+                let list = projects(places.filter { !$0.temporary })
+                // A folder of its own each, as they say nothing about a project.
+                let temporary = places.filter(\.temporary).sorted { $0.updated > $1.updated }
+                    .map { WorkProject(id: "temporary\n\($0.computer)\n\($0.path)", places: [$0]) }
+                let named = Dictionary(grouping: list, by: \.name)
                 LazyVStack(alignment: .leading, spacing: 14) {
                     HStack {
                         Text("プロジェクト").font(.subheadline.weight(.medium)).accessibilityAddTraits(.isHeader)
@@ -95,14 +153,14 @@ struct WorkspaceHome: View {
                         }
                     }
                     .foregroundStyle(.secondary).frame(minHeight: 44).padding(.top, 12)
-                    ForEach(list.filter { !$0.temporary }) { project in
+                    ForEach(list) { project in
                         projectGroup(project, note: note(project, among: named[project.name] ?? []))
                     }
                     if !temporary.isEmpty {
                         temporaryHeader(temporary.count)
                         if showsTemporary { ForEach(temporary) { projectGroup($0, note: nil) } }
                     }
-                    if list.isEmpty && !cloud.loading && !macs.contains(where: { library.connections[$0.id]?.sessions == nil }) {
+                    if places.isEmpty && !cloud.loading && !macs.contains(where: { library.connections[$0.id]?.sessions == nil }) {
                         PiRemoteEmpty(symbol: "folder", title: "まだセッションがありません",
                                       text: "「作業を依頼する」から、コンピュータとプロジェクトを選んでください。")
                     }
@@ -181,8 +239,10 @@ struct WorkspaceHome: View {
     /// Tells projects with the same name apart, without a path.
     private func note(_ project: WorkProject, among same: [WorkProject]) -> String? {
         guard same.count > 1 else { return nil }
-        guard same.count(where: { $0.id.computer == project.id.computer }) > 1 else { return project.computer }
-        let parent = ((project.id.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
+        if let owner = project.owner { return owner }
+        let place = project.places[0]
+        guard same.count(where: { $0.computers.contains(place.computer) }) > 1 else { return place.label }
+        let parent = ((place.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
         return PiRemoteText.line(parent)
     }
 
@@ -211,9 +271,9 @@ struct WorkspaceHome: View {
     private func projectGroup(_ project: WorkProject, note: String?) -> some View {
         let all = expanded.contains(project.id)
         // A session that is working is never behind "もっと見る".
-        let local = project.local.enumerated().filter { all || $0.offset < Self.few || $0.element.state != .idle }.map(\.element)
-        let remote = project.remote.enumerated().filter { all || $0.offset < Self.few || $0.element.latest.active }.map(\.element)
-        let hidden = project.local.count + project.remote.count - local.count - remote.count
+        let rows = project.rows.enumerated().filter { all || $0.offset < Self.few || $0.element.active }.map(\.element)
+        let hidden = project.rows.count - rows.count
+        let several = project.computers.count > 1
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
                 folderIcon
@@ -225,19 +285,20 @@ struct WorkspaceHome: View {
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityHint(project.location)
                 Spacer(minLength: 0)
-                if project.canStart {
+                if let place = project.start {
                     HomeButton(title: "\(project.name) で新しいセッション", symbol: "square.and.pencil", surrounded: false) {
-                        workspace.prepare(library, computer: project.id.computer, folder: project.id.path, branch: project.remote.first?.branch)
+                        workspace.prepare(library, computer: place.computer, folder: place.path, branch: place.branch)
                     }.foregroundStyle(.secondary)
                 }
             }
             .frame(minHeight: 44)
-            if case .mac(let id) = project.id.computer {
-                ForEach(local) { session in
+            ForEach(rows) { row in
+                switch row.session {
+                case .local(let session, let id):
                     sessionRow(session.title.isEmpty ? "名前のないセッション" : PiRemoteText.line(session.title),
                                session.state == .waiting ? .waiting : session.state == .running ? .running("実行中")
                                    : session.bot != nil ? .bot : nil,
-                               bot: session.bot != nil && session.state != .idle) {
+                               bot: session.bot != nil && session.state != .idle, place: several ? row.label : nil) {
                         workspace.open(session, host: id, in: library)
                     }
                     .contextMenu {
@@ -245,16 +306,15 @@ struct WorkspaceHome: View {
                             MacSessionMenu(session: session, connection: connection, archived: false, removal: removal)
                         }
                     }
+                case .cloud(let session):
+                    sessionRow(session.title, session.latest.active ? .running(session.latest.state)
+                               : session.latest.status == "failed" ? .failed : nil, place: several ? row.label : nil) {
+                        library.path = [.cloud(session.latest.id)]
+                    }
+                    .contextMenu { CloudSessionMenu(session: session, cloud: cloud, removal: removal) }
                 }
             }
-            ForEach(remote) { session in
-                sessionRow(session.title, session.latest.active ? .running(session.latest.state)
-                           : session.latest.status == "failed" ? .failed : nil) {
-                    library.path = [.cloud(session.latest.id)]
-                }
-                .contextMenu { CloudSessionMenu(session: session, cloud: cloud, removal: removal) }
-            }
-            if hidden > 0 || (all && project.local.count + project.remote.count > Self.few) {
+            if hidden > 0 || (all && project.rows.count > Self.few) {
                 Button {
                     withAnimation(.snappy) {
                         if all { expanded.remove(project.id) } else { expanded.insert(project.id) }
@@ -284,12 +344,19 @@ struct WorkspaceHome: View {
     }
 
     /// One line for each session. Its state is only a mark at the end of the line.
-    private func sessionRow(_ name: String, _ mark: Mark?, bot: Bool = false, open: @escaping () -> Void) -> some View {
+    private func sessionRow(_ name: String, _ mark: Mark?, bot: Bool = false, place: String? = nil,
+                            open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 10) {
-                Text(name).font(.callout).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                    .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.callout).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                        .multilineTextAlignment(.leading)
+                    if typeSize.isAccessibilitySize, let place { placeLabel(place) }
+                }
                 Spacer(minLength: 0)
+                if !typeSize.isAccessibilitySize, let place {
+                    placeLabel(place).frame(maxWidth: 92, alignment: .trailing).layoutPriority(1)
+                }
                 Group {
                     switch mark {
                     case .running: ProgressView().controlSize(.small)
@@ -307,7 +374,11 @@ struct WorkspaceHome: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(name)
-        .accessibilityValue([mark?.label, bot ? "Botの依頼" : nil].compactMap { $0 }.joined(separator: "、"))
+        .accessibilityValue([mark?.label, bot ? "Botの依頼" : nil, place].compactMap { $0 }.joined(separator: "、"))
+    }
+
+    private func placeLabel(_ place: String) -> some View {
+        Text(place).font(.caption).foregroundStyle(.secondary).lineLimit(1)
     }
 
     @ViewBuilder private var problems: some View {
