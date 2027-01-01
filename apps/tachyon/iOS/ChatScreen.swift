@@ -66,19 +66,20 @@ struct ChatScreen: View {
                     MobileBots(library: model.bots, models: model.models, dictation: dictation) { settings = true }
                 }
             } label: {
-                Label {
-                    Text("Bot")
-                } icon: {
-                    Image(uiImage: tab == .bot ? BotGlyph.selected : BotGlyph.outline)
-                }
+                // Icons only. The names are for VoiceOver.
+                Image(uiImage: tab == .bot ? BotGlyph.selected : BotGlyph.outline).accessibilityLabel("Bot")
             }
-            Tab("Chat", systemImage: "ellipsis.bubble", value: HomeTab.chat) {
+            Tab(value: HomeTab.chat) {
                 tabContent { chat }
+            } label: {
+                Image(systemName: "ellipsis.bubble").accessibilityLabel("Chat")
             }
-            Tab("Workspace", systemImage: "terminal", value: HomeTab.workspace) {
+            Tab(value: HomeTab.workspace) {
                 tabContent {
                     PiRemoteScreen(library: remote, workspace: workspace, dictation: dictation)
                 }
+            } label: {
+                Image(systemName: "terminal").accessibilityLabel("Workspace")
             }
         }
         // Only the system tab bar stays compact on iPad. Its children receive

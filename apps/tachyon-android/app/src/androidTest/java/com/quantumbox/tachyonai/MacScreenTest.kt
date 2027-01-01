@@ -13,7 +13,7 @@ class MacScreenTest {
     private fun openSession() {
         ui.waitUntil(5_000) { ui.onAllNodesWithText("オフラインデモを試す").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("オフラインデモを試す").performClick()
-        ui.onNodeWithText("Workspace").performClick()
+        ui.onNodeWithContentDescription("Workspace").performClick()
         ui.onNodeWithText("接続").assertDoesNotExist()
         ui.onNodeWithText("電池 78%", substring = true).assertDoesNotExist()
         ui.onNodeWithText("MacBook Pro（デモ）").performClick()
@@ -137,6 +137,22 @@ class MacScreenTest {
         ui.onNodeWithText(title).assertDoesNotExist()
     }
 
+    @Test fun newWorkOpensAsAChatFromTheBarOrFromItsProject() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithContentDescription("pi-rs で新しいセッション").performClick()
+        ui.onNodeWithText("何を頼みますか？").assertIsDisplayed()
+        ui.onNodeWithContentDescription("作業フォルダ、pi-rs").assertIsDisplayed()
+        ui.waitUntil(5_000) { ui.onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("Mac に送信").assertIsNotEnabled()
+        ui.onNode(hasSetTextAction()).performTextInput("依頼の下書き")
+        ui.onNodeWithContentDescription("Mac に送信").assertIsEnabled()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("作業を依頼する").performClick()
+        ui.onNode(hasSetTextAction()).assertTextContains("依頼の下書き")
+        ui.onNodeWithContentDescription("コンピュータ、MacBook Pro（デモ）").assertIsDisplayed()
+    }
+
     @Test fun demoMacReviewAndFollowUp() {
         openSession()
         ui.onNodeWithText("操作を確認する", substring = true).performClick()
@@ -148,13 +164,14 @@ class MacScreenTest {
         ui.onNodeWithText("Run ./gradlew", substring = true).assertIsDisplayed()
         ui.onNodeWithText("閉じる").performClick()
         ui.onNodeWithContentDescription("戻る").performClick()
-        ui.onNodeWithText("新規作成").performClick()
-        ui.onNodeWithText("tachyon-ai").performClick()
+        ui.onNodeWithText("作業を依頼する").performClick()
+        ui.onNodeWithContentDescription("コンピュータ、MacBook Pro（デモ）").assertIsDisplayed()
+        ui.onNodeWithContentDescription("作業フォルダ、tachyon-ai").performClick()
         ui.onNodeWithText("pi-rs").performClick()
         ui.onNodeWithText("AI確認").assertIsDisplayed()
         chooseControl("GPT-6")
         chooseControl("Claude Sonnet 5")
-        ui.onNodeWithText("Mac に依頼").performTextInput("デモを確認")
+        ui.onNodeWithText("作業を依頼する").performTextInput("デモを確認")
         ui.onNodeWithContentDescription("Mac に送信").performClick()
         ui.onNodeWithContentDescription("作業を停止").performClick()
         ui.onNodeWithText("待機中").assertDoesNotExist()

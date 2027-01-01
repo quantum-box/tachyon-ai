@@ -56,6 +56,9 @@ class Chat(
     internal val bots by lazy { BotLibrary(tenantApi) }
     fun expire() { if (scope.isActive) expired() }
 
+    /** Until when Workspace opens without asking for the owner again, on the clock that counts sleep. */
+    internal var workspaceOpenUntil = 0L
+
     internal val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
     private data class DraftKey(val sessionId: String?, val projectId: String?)
     private val drafts = mutableMapOf<DraftKey, String>()

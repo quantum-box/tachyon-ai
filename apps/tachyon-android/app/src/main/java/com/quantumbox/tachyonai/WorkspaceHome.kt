@@ -28,14 +28,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
     val computers = visibleHosts.mapNotNull { work.computers[it.id] }
     val available = computers.filter { it.online && it.supportsAiReview && it.folders.isNotEmpty() }
     val canCloud = includeCloud && cloud?.permissions?.canStart == true
-    var choose by remember { mutableStateOf(false) }
     val busy = directory.busy || work.computers.values.any { it.busy }
-    fun start(mac: MacController, folder: String? = null) {
-        choose = false
-        if (folder != null) mac.draftFolder = folder
-        work.selected = mac
-        mac.creating = true
-    }
     val polling = includeCloud && cloud?.sessions?.any { it.latest.active } == true
     LaunchedEffect(polling) {
         while (polling) {
@@ -129,7 +122,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                             WorkRow(id, visible(row.optString("title").ifBlank { "名前のないセッション" }).oneLine(),
                                 when (row.optString("state")) { "waiting" -> Mark.Waiting; "running" -> Mark.Running; else -> null },
                                 MacBotWork.from(row) != null, macActions(work, mac, row, archived = false)) { work.selected = mac; mac.open(id) }
-                        }, if (canStart) ({ start(mac, path) }) else null))
+                        }, if (canStart) ({ work.begin(Place.Mac(host.id), folder = path) }) else null))
                 }
             }
             if (includeCloud) cloud?.sessions.orEmpty().groupBy { it.repo }.forEach { (repo, sessions) ->
@@ -141,7 +134,11 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                             false, listOf(RowAction("アーカイブ", R.drawable.ic_archive, !session.latest.active) { archiveCloud(session) })) {
                             work.cloudKey = session.latest.key
                         }
-                    }))
+                    }, if (canCloud && repo != null) ({
+                        // It has run there before, and the server checks the access again.
+                        work.begin(Place.Cloud, repo = CloudRepo("https://github.com/$repo",
+                            sessions.firstNotNullOfOrNull { it.branch }.orEmpty(), privateRepo = false))
+                    }) else null))
             }
         }.mapNotNull { project ->
             if (project.name.contains(query, true)) project
@@ -182,26 +179,39 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
         }
     }
     if (available.isNotEmpty() || canCloud) {
-        Button(enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), onClick = {
-            when {
-                available.size == 1 && !canCloud -> start(available.single())
-                available.isEmpty() && canCloud -> work.newCloud = true
-                else -> choose = true
+        Surface(onClick = {
+            // The one used last. The next screen can switch to another.
+            val mac = available.maxByOrNull { mac -> mac.sessions.maxOfOrNull { it.optLong("updated_at") } ?: 0 }
+            work.begin(mac?.active?.let { Place.Mac(it.id) } ?: Place.Cloud)
+        }, enabled = !busy, modifier = Modifier.fillMaxWidth().semantics { role = Role.Button }, shape = RoundedCornerShape(26.dp),
+            color = colors.surface, shadowElevation = 1.dp, border = BorderStroke(1.dp, colors.outlineVariant)) {
+            Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Add, null)
+                Text("作業を依頼する", Modifier.padding(start = 12.dp), fontSize = 17.sp, color = colors.onSurfaceVariant)
             }
-        }) {
-            Icon(Icons.Default.Add, null)
-            Text("新規作成", Modifier.padding(start = 8.dp), fontWeight = FontWeight.SemiBold)
         }
     }
-    if (choose) AlertDialog(onDismissRequest = { choose = false }, title = { Text("作業先を選択") },
-        text = {
-            LazyColumn {
-                if (canCloud) item { TextButton(onClick = { choose = false; work.newCloud = true }) { Text("クラウド") } }
-                items(available) { mac ->
-                    TextButton(onClick = { start(mac) }) { Text(visible(mac.active?.name ?: "Mac")) }
-                }
+}
+
+/** The computer of a new session, above the message bar. */
+@Composable
+internal fun PlacePicker(work: Workspace, current: Place, canCloud: Boolean, enabled: Boolean, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val macs = work.computers.values.filter { it.online && it.supportsAiReview && it.folders.isNotEmpty() }.mapNotNull { it.active }
+    val name = (current as? Place.Mac)?.let { place -> macs.find { it.id == place.id }?.name ?: "Mac" } ?: "クラウド"
+    Box(modifier) {
+        Picker(Modifier, if (current == Place.Cloud) R.drawable.ic_layers else R.drawable.ic_mac, visible(name), "コンピュータ", enabled, true) { open = true }
+        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = MaterialTheme.colorScheme.surface) {
+            fun choose(place: Place) { open = false; if (place != current) work.begin(place) }
+            for (mac in macs) {
+                val place = Place.Mac(mac.id)
+                DropdownMenuItem({ Text(visible(mac.name)) }, { choose(place) }, leadingIcon = { Glyph(R.drawable.ic_mac) },
+                    trailingIcon = { if (place == current) Icon(Icons.Default.Check, "選択中") })
             }
-        }, confirmButton = { TextButton(onClick = { choose = false }) { Text("閉じる") } })
+            if (canCloud) DropdownMenuItem({ Text("クラウド") }, { choose(Place.Cloud) }, leadingIcon = { Glyph(R.drawable.ic_layers) },
+                trailingIcon = { if (current == Place.Cloud) Icon(Icons.Default.Check, "選択中") })
+        }
+    }
 }
 
 /** Sessions of a project before "もっと見る". */

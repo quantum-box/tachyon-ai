@@ -155,6 +155,7 @@ final class PiRemoteLibrary {
     private var push: PiRemotePush?
     private var serverNotifies = false
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let moment: () -> PiRemoteEntry.Moment
     @ObservationIgnored private var pushToken: String?
     /// Macs whose server entry has `pushToken`.
     @ObservationIgnored private var subscribed: Set<String> = []
@@ -163,11 +164,12 @@ final class PiRemoteLibrary {
     @ObservationIgnored private var wanted: PiRemoteNotice?
 
     init(vault: PiRemoteVault = PiRemoteKeychain(), verifier: PiRemoteVerifier? = nil, timing: PiRemoteTiming = .init(),
-         defaults: UserDefaults = .standard, connect: @escaping PiRemoteConnect = { PiRemoteWebSocket(ticket: $0) }, api: @escaping () -> PiRemoteAPI?) {
+         defaults: UserDefaults = .standard, moment: @escaping () -> PiRemoteEntry.Moment = { .now }, connect: @escaping PiRemoteConnect = { PiRemoteWebSocket(ticket: $0) }, api: @escaping () -> PiRemoteAPI?) {
         self.vault = vault
         self.verifier = verifier ?? PiRemoteVerifier()
         self.timing = timing
         self.defaults = defaults
+        self.moment = moment
         self.connect = connect
         makeAPI = api
         switchAccount()
@@ -181,6 +183,8 @@ final class PiRemoteLibrary {
     /// Drops everything of the account before, including open connections.
     func switchAccount() {
         revision += 1
+        // Nil when the app starts. Whoever signs in next is asked.
+        if let entryKey { defaults.removeObject(forKey: entryKey) }
         closeAll()
         drafts = [:]
         cancelPairing()
@@ -383,11 +387,23 @@ final class PiRemoteLibrary {
 
     // MARK: - The open Mac
 
-    /// Asks for the owner once. Tools on a Mac may run without another question.
+    private var entryKey: String? { api.map { "piRemoteEntry.\($0.scope)" } }
+
+    private var entered: Bool {
+        guard let entryKey, let data = defaults.data(forKey: entryKey),
+              let entry = try? JSONDecoder().decode(PiRemoteEntry.self, from: data) else { return false }
+        return entry.opens(at: moment())
+    }
+
+    /// Asks for the owner once in 8 hours. Tools on a Mac may run without another question.
     func unlock() async {
         guard presented, signedIn, !unlocked, !inBackground else { return }
         let current = revision
         lockProblem = nil
+        if entered {
+            unlocked = true
+            return follow()
+        }
         do {
             _ = try await verifier.verify()
         } catch PiRemoteVerifier.Failure.noPasscode {
@@ -395,6 +411,7 @@ final class PiRemoteLibrary {
             return
         } catch { return }
         guard current == revision, presented, !inBackground else { return }
+        if let entryKey { defaults.set(try? JSONEncoder().encode(PiRemoteEntry(at: moment())), forKey: entryKey) }
         unlocked = true
         follow()
     }
@@ -451,7 +468,7 @@ final class PiRemoteLibrary {
 
     func enteredForeground() {
         inBackground = false
-        if verifier.enteredForeground() { unlocked = false }
+        if verifier.enteredForeground(), !entered { unlocked = false }
         if unlocked { follow() }
     }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// A hand-off stays editable until the user presses the named Start button.
+/// The conversation before its first message. The computer, the project, the
+/// model and the mode are chosen around the composer. Nothing starts until it is sent.
 struct PiRemoteNewSessionScreen: View {
     let library: PiRemoteLibrary
     let workspace: WorkspaceState
@@ -9,11 +10,12 @@ struct PiRemoteNewSessionScreen: View {
     @State private var sheet: Sheet?
     @State private var models: PiRemoteModels?
     @State private var confirmCloud = false
-    @State private var small = false
+    @State private var namingBranch = false
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     private enum Sheet: String, Identifiable {
-        case folders, models, repositories, prompt
+        case folders, models, repositories
         var id: String { rawValue }
     }
 
@@ -40,13 +42,20 @@ struct PiRemoteNewSessionScreen: View {
     }
     private var modelName: String {
         let selection = draft.model ?? models?.current
-        return selection?.name?.mobileModelName ?? selection?.id ?? "Mac の設定"
+        return selection?.name?.mobileModelName ?? selection?.id ?? "モデル"
+    }
+    private var projectName: String? {
+        isCloud ? draft.folder.flatMap { URL(string: $0)?.lastPathComponent } : folder.map { PiRemoteText.line($0.name) }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HomeHeader(title: "新しいセッション") {
-                HomeButton(title: "閉じる", symbol: "xmark") { workspace.closeRequest(in: library) }
+        content
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = false }
+        .safeAreaBar(edge: .top, spacing: 0) {
+            HomeHeader(title: projectName ?? "新しいセッション", subtitle: name.map { PiRemoteText.line($0) }) {
+                HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { workspace.closeRequest(in: library) }
             } trailing: {
                 if workspace.drafts.count > 1 {
                     Menu {
@@ -58,47 +67,11 @@ struct PiRemoteNewSessionScreen: View {
                     } label: { HomeIcon(symbol: "doc.on.doc") }.accessibilityLabel("依頼の下書き")
                 }
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("作業環境").font(.subheadline.bold()).padding(.top, small ? 16 : 30).padding(.bottom, small ? 4 : 14)
-                    environment
-                    Text("依頼内容").font(.subheadline.bold()).padding(.top, small ? 18 : 40).padding(.bottom, small ? 8 : 16)
-                    prompt
-                    options.padding(.top, small ? 12 : 28)
-                }
-                .homeColumn().padding(.bottom, 14)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            VStack(spacing: 8) {
-                if let notice = draft.notice { ComposerNotice(text: notice) { draft.notice = nil } }
-                if let dictation { HomeDictationStatus(dictation: dictation) }
-                HomeAction(title: draft.submitting ? "開始しています…" : name.map { "\($0)で開始" } ?? "コンピュータを選択",
-                           symbol: "arrow.up", busy: draft.submitting) {
-                    if isCloud { confirmCloud = true } else { send() }
-                }
-                    .disabled(!canSend).keyboardShortcut(.return, modifiers: .command)
-                    .confirmationDialog("クラウドで作業を開始しますか？", isPresented: $confirmCloud, titleVisibility: .visible) {
-                        Button("クラウドで開始") { if isCloud { send() } }
-                        Button("キャンセル", role: .cancel) {}
-                    } message: {
-                        Text("\(draft.folder ?? "")\n\(cloudNotice)")
-                    }
-            }
-            .homeColumn().padding(.vertical, 12)
         }
+        .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
         .disabled(draft.submitting)
-        .onGeometryChange(for: Bool.self) { $0.size.height < 760 } action: { small = $0 }
         .sheet(item: $sheet) { sheet in
             switch sheet {
-            case .prompt:
-                NavigationStack {
-                    TextEditor(text: $draft.text)
-                        .font(.body).lineSpacing(5).padding(.horizontal, 18)
-                        .navigationTitle("依頼内容").navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) { Button("完了") { self.sheet = nil } }
-                        }
-                }.piRemotePrivate()
             case .folders:
                 if let connection {
                     PiRemoteFolderPicker(folders: connection.folders, selected: folder) { picked in
@@ -128,6 +101,16 @@ struct PiRemoteNewSessionScreen: View {
                 workspace.microphone = false
                 if dictation.phase == .idle { dictation.toggle { _ in } }
             }
+        }
+        .task {
+            // The keyboard waits for the screen to arrive.
+            guard (dictation?.phase ?? .idle) == .idle else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled, library.path.last == .new, sheet == nil { focused = true }
+        }
+        .alert("ブランチ", isPresented: $namingBranch) {
+            TextField("既定のブランチ", text: $draft.branch).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("完了") {}
         }
         .onChange(of: cloud.permissions) { chooseDefault() }
         .onChange(of: library.macs) { chooseDefault() }
@@ -159,135 +142,154 @@ struct PiRemoteNewSessionScreen: View {
         } else if cloud.permissions?.canStart == true { draft.select(.cloud) }
     }
 
-    @ViewBuilder private var environment: some View {
-        Menu {
-            ForEach(library.macs) { mac in
-                Button { draft.select(.mac(mac.id)) } label: {
-                    Label(mac.label, systemImage: draft.computer == .mac(mac.id) ? "checkmark" : "laptopcomputer")
-                }.disabled(!library.registered(mac))
+    @ViewBuilder private var content: some View {
+        if draft.submitting {
+            ScrollView {
+                VStack(alignment: .trailing, spacing: 4) {
+                    HomeBubble(text: draft.text).opacity(0.6)
+                    Text("開始しています…").font(.caption).foregroundStyle(.secondary)
+                }
+                .homeColumn().padding(.vertical, 16)
             }
-            if cloud.api != nil {
-                Button { draft.select(.cloud) } label: {
-                    Label("クラウド", systemImage: isCloud ? "checkmark" : "cloud")
-                }.disabled(cloud.permissions?.canStart != true)
+        } else {
+            Text("何を頼みますか？").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var bottom: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Group {
+                if let notice = draft.notice { ComposerNotice(text: notice) { draft.notice = nil } }
+                status
             }
-            if library.enabled {
-                Button("Mac を追加", systemImage: "plus") { workspace.pairing = true }
-            }
-            Button("コンピュータを管理", systemImage: "desktopcomputer") { library.path.append(.computers) }
-        } label: {
-            HomeRow(symbol: isCloud ? "cloud" : "laptopcomputer", title: "コンピュータ", detail: name ?? "選択")
+            .homeColumn()
+            place
+            composer
         }
-        Divider().padding(.leading, 44)
-        Button { sheet = isCloud ? .repositories : .folders } label: {
-            HomeRow(symbol: "folder", title: "プロジェクト",
-                    detail: isCloud ? draft.folder?.replacingOccurrences(of: "https://github.com/", with: "") ?? "リポジトリを選択"
-                    : folder.map { PiRemoteText.line($0.name) } ?? "フォルダを選択")
-        }
-        .buttonStyle(.plain).disabled(isCloud ? cloud.permissions?.canStart != true : connection?.folders.isEmpty != false)
-        if isCloud, draft.folder != nil {
-            HStack {
-                Label("ブランチ", systemImage: "arrow.triangle.branch")
-                TextField("既定のブランチ", text: $draft.branch).multilineTextAlignment(.trailing)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            }.font(.subheadline).frame(minHeight: 44)
-        } else if let folder, connection?.folders.filter({ $0.name == folder.name }).count ?? 0 > 1 {
-            Text(PiRemoteText.line(folder.shortPath)).font(.caption.monospaced()).foregroundStyle(.secondary)
-        }
+        .padding(.top, 6)
+    }
+
+    /// Why this can't start yet.
+    @ViewBuilder private var status: some View {
         if let connection {
             if !connection.online { PiRemoteStatus(connection: connection) }
             else if !connection.supportsAIReview { PiRemoteUpdateNeeded() }
-            else if connection.folders.isEmpty { Text("利用できるフォルダがありません。").foregroundStyle(.secondary) }
-            else if draft.folder != nil && folder == nil {
-                Text("選択したフォルダは利用できません。選び直してください。").font(.footnote)
+            else if connection.folders.isEmpty { hint("利用できるフォルダがありません。") }
+            else if draft.folder != nil && folder == nil { hint("選択したフォルダは利用できません。選び直してください。") }
+            else if !connection.supportsModeChoice || !connection.supportsModelChoice {
+                hint("開始前にモデルとモードを選ぶには、Mac の pi-remote を更新してください。")
             }
         } else if !isCloud {
             if library.enabled {
                 Button("Mac を追加", systemImage: "plus") { workspace.pairing = true }.frame(minHeight: 44)
             } else if let problem = cloud.problem ?? library.error {
-                Text(problem).font(.footnote).foregroundStyle(.secondary)
+                hint(problem)
             } else if !cloud.loading {
-                Text("現在、作業を開始できるコンピュータがありません。").font(.footnote).foregroundStyle(.secondary)
+                hint("現在、作業を開始できるコンピュータがありません。")
             }
         }
     }
 
-    private var prompt: some View {
-        VStack(spacing: 12) {
-            let preview = !focused && !draft.text.isEmpty
-            ZStack(alignment: .topLeading) {
-                TextField("作業を依頼する", text: $draft.text, axis: .vertical)
-                    .lineLimit(3...(small ? 4 : 5)).focused($focused)
-                    .foregroundStyle(preview ? Color.clear : HomeStyle.ink)
-                if preview {
-                    Text(draft.text).lineSpacing(5).lineLimit(small ? 4 : 5)
-                        .allowsHitTesting(false).accessibilityHidden(true)
+    private func hint(_ text: String) -> some View {
+        Text(text).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Where the work happens.
+    private var place: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Menu {
+                    ForEach(library.macs) { mac in
+                        Button { draft.select(.mac(mac.id)) } label: {
+                            Label(mac.label, systemImage: draft.computer == .mac(mac.id) ? "checkmark" : "laptopcomputer")
+                        }.disabled(!library.registered(mac))
+                    }
+                    if cloud.api != nil {
+                        Button { draft.select(.cloud) } label: {
+                            Label("クラウド", systemImage: isCloud ? "checkmark" : "cloud")
+                        }.disabled(cloud.permissions?.canStart != true)
+                    }
+                    if library.enabled {
+                        Button("Mac を追加", systemImage: "plus") { workspace.pairing = true }
+                    }
+                    Button("コンピュータを管理", systemImage: "desktopcomputer") { library.path.append(.computers) }
+                } label: { chip(isCloud ? "cloud" : "laptopcomputer", name.map { PiRemoteText.line($0) } ?? "コンピュータを選択") }
+                    .accessibilityLabel("コンピュータ: \(name ?? "未選択")")
+                Button { sheet = isCloud ? .repositories : .folders } label: {
+                    chip("folder", projectName ?? (isCloud ? "リポジトリを選択" : "フォルダを選択"))
+                }
+                .disabled(isCloud ? cloud.permissions?.canStart != true : connection?.folders.isEmpty != false)
+                .accessibilityLabel("プロジェクト: \(projectName ?? "未選択")")
+                .accessibilityHint(folder.map { PiRemoteText.line($0.shortPath) } ?? "")
+                if isCloud, draft.folder != nil {
+                    Button { namingBranch = true } label: {
+                        chip("arrow.triangle.branch", draft.branch.isEmpty ? "既定のブランチ" : PiRemoteText.line(draft.branch))
+                    }.accessibilityLabel("ブランチ: \(draft.branch.isEmpty ? "既定" : draft.branch)")
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: small ? 96 : 140, alignment: .topLeading)
-            .padding(.horizontal, 10)
-            .contentShape(Rectangle())
-            .onTapGesture { focused = true }
-            HStack {
+            .buttonStyle(.plain).tint(.primary)
+            .padding(.horizontal, 20)
+        }
+        .frame(maxWidth: ChatLayout.columnWidth).frame(maxWidth: .infinity)
+    }
+
+    private func chip(_ symbol: String, _ title: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(.secondary)
+            Text(title).lineLimit(1).truncationMode(.middle)
+            Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+        }
+        .font(.subheadline.weight(.medium)).foregroundStyle(HomeStyle.ink)
+        .padding(.horizontal, 12).frame(minHeight: 38)
+        .background(HomeStyle.fill, in: Capsule())
+        .frame(minHeight: 44).contentShape(Rectangle())
+    }
+
+    private var composer: some View {
+        // The message moves to the conversation while it is sent.
+        let text = draft.submitting ? .constant("") : $draft.text
+        return VStack(alignment: .leading, spacing: 0) {
+            if let dictation { HomeDictationStatus(dictation: dictation) }
+            HomeComposerRows(focused: true, twoActions: dictation != nil) {
+                TextField("作業を依頼する", text: text, axis: .vertical)
+                    .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 8)).focused($focused)
+            } controls: {
                 WorkTextImport(text: $draft.text)
-                Spacer()
-                if !draft.text.isEmpty {
-                    Button {
-                        focused = false
-                        sheet = .prompt
-                    } label: {
-                        Label("全文を確認", systemImage: "arrow.up.left.and.arrow.down.right")
-                            .font(.footnote.weight(.medium)).foregroundStyle(HomeStyle.muted).frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
+                if isCloud {
+                    Menu {
+                        Picker("エージェント", selection: $draft.agent) {
+                            Text("pi-rs").tag("pi")
+                            Text("Codex").tag("codex")
+                        }
+                    } label: { HomeChoice(title: draft.agent == "pi" ? "pi-rs" : "Codex") }
+                        .tint(.primary)
+                } else if let connection {
+                    Button { sheet = .models } label: { HomeChoice(title: modelName) }
+                        .buttonStyle(.plain)
+                        .disabled(!connection.online || !connection.supportsModelChoice || folder == nil)
+                    PiRemoteModeMenu(mode: draft.mode, modes: connection.modes, choose: select)
+                        .disabled(!connection.online || !connection.supportsModeChoice)
                 }
+                Spacer(minLength: 0)
                 if let dictation { HomeMicrophone(dictation: dictation, text: $draft.text) { focused = false } }
+                PiRemoteRoundButton(symbol: "arrow.up", title: name.map { "\($0)で開始" } ?? "開始",
+                                    color: HomeStyle.ink, enabled: canSend) {
+                    if isCloud { confirmCloud = true } else { send() }
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+                .confirmationDialog("クラウドで作業を開始しますか？", isPresented: $confirmCloud, titleVisibility: .visible) {
+                    Button("クラウドで開始") { if isCloud { send() } }
+                    Button("キャンセル", role: .cancel) {}
+                } message: {
+                    Text("\(draft.folder ?? "")\n\(cloudNotice)")
+                }
             }
         }
-        .padding(.horizontal, 8).padding(.top, 20).padding(.bottom, 8)
-        .background(HomeStyle.panel, in: .rect(cornerRadius: 24))
+        .homeSurface().homeColumn(inset: 20).padding(.bottom, 6)
     }
 
     private var cloudNotice: String {
         "クラウドでは個別の承認なしで作業します。自動のプッシュやプルリクエスト作成は行いません。上限は20ターン、10米ドルです。依頼内容はテナント内で共有される場合があります。"
-    }
-
-    @ViewBuilder private var options: some View {
-        if isCloud {
-            Menu {
-                Picker("エージェント", selection: $draft.agent) {
-                    Text("pi-rs").tag("pi")
-                    Text("Codex").tag("codex")
-                }
-            } label: {
-                HomeRow(symbol: "sparkle", title: "エージェント", detail: draft.agent == "pi" ? "pi-rs" : "Codex")
-            }
-            Divider().padding(.leading, 44)
-            HomeRow(symbol: "slider.horizontal.3", title: "承認モード", detail: "自動実行", chevron: false)
-            Text(cloudNotice)
-                .font(.footnote).lineSpacing(4).foregroundStyle(.secondary)
-        } else if let connection {
-            Button { sheet = .models } label: {
-                HomeRow(symbol: "sparkle", title: "モデル", detail: modelName, chevron: connection.supportsModelChoice)
-            }.buttonStyle(.plain).disabled(!connection.online || !connection.supportsModelChoice || folder == nil)
-            Divider().padding(.leading, 44)
-            Menu {
-                ForEach(connection.modes, id: \.self) { choice in
-                    Button { select(choice) } label: {
-                        Label(choice.title, systemImage: draft.mode == choice ? "checkmark" : choice.symbol)
-                        Text(choice.detail)
-                    }
-                }
-            } label: {
-                HomeRow(symbol: "slider.horizontal.3", title: "承認モード", detail: draft.mode.title,
-                        chevron: connection.supportsModeChoice)
-            }.disabled(!connection.online || !connection.supportsModeChoice)
-            Text(draft.mode.detail + "。").font(.footnote).foregroundStyle(HomeStyle.muted).lineSpacing(5)
-            if connection.online && (!connection.supportsModeChoice || !connection.supportsModelChoice) {
-                Text("開始前にモデルとモードを選ぶには、Mac の pi-remote を更新してください。")
-                    .font(.footnote).foregroundStyle(.secondary).padding(.top, 6)
-            }
-        }
     }
 
     private func select(_ mode: PiRemoteMode) {

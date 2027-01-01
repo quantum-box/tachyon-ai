@@ -22,7 +22,8 @@ final class PiRemoteDemo {
         try? vault.write(nil, "demo")
         // Nobody can answer Face ID in a scripted look at the screens.
         let verifier = PiRemoteVerifier(authenticate: { if scene == "locked" { throw PiRemoteVerifier.Failure.cancelled } })
-        library = PiRemoteLibrary(vault: vault, verifier: verifier, connect: mac.connect, api: { [mac] in mac.api("demo") })
+        library = PiRemoteLibrary(vault: vault, verifier: verifier,
+                                  defaults: UserDefaults(suiteName: "demo-\(UUID().uuidString)") ?? .standard, connect: mac.connect, api: { [mac] in mac.api("demo") })
         fill()
     }
 

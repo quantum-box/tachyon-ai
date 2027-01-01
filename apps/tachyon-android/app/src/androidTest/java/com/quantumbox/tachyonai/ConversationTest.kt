@@ -46,7 +46,7 @@ class ConversationTest {
 
     @Test fun projectDraftSurvivesGoingHomeAndSwitchingTabs() {
         enter()
-        ui.onNode(hasText("Chat") and isSelectable()).assertIsSelected()
+        ui.onNode(hasContentDescription("Chat") and isSelectable()).assertIsSelected()
         ui.onNodeWithContentDescription("モデルを選択").assertDoesNotExist()
         ui.onNodeWithContentDescription("チャット一覧").performClick()
         ui.onNodeWithContentDescription("プロジェクトを作成").performClick()
@@ -57,10 +57,10 @@ class ConversationTest {
         ui.onNodeWithText("メッセージを入力").performTextInput("残したい質問")
         ui.onNodeWithContentDescription("モデルを選択").assertIsDisplayed()
         ui.onNodeWithContentDescription("新規チャット").performClick()
-        ui.waitUntil(5_000) { ui.onAllNodes(hasText("Bot") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
+        ui.waitUntil(5_000) { ui.onAllNodes(hasContentDescription("Bot") and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("残したい質問").assertDoesNotExist()
-        ui.onNodeWithText("Bot").performClick()
-        ui.onNode(hasText("Chat") and isSelectable()).performClick()
+        ui.onNodeWithContentDescription("Bot").performClick()
+        ui.onNode(hasContentDescription("Chat") and isSelectable()).performClick()
         ui.onNodeWithContentDescription("チャット一覧").performClick()
         ui.onNodeWithText("Android").performClick()
         ui.onNodeWithText("日本語で").assertIsDisplayed()

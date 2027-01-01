@@ -30,22 +30,17 @@ internal fun MobileTabs(chat: Chat) {
         contentAlignment = Alignment.Center) {
         Surface(shape = CircleShape, color = colors.surface.copy(alpha = .96f),
             border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .8f)), shadowElevation = 5.dp) {
-            Row(Modifier.widthIn(max = 346.dp).fillMaxWidth().padding(5.dp).selectableGroup(),
+            Row(Modifier.widthIn(max = 288.dp).fillMaxWidth().padding(5.dp).selectableGroup(),
                 verticalAlignment = Alignment.CenterVertically) {
                 MobileTab.entries.forEach { tab ->
                     val selected = tab == chat.tab
                     val tint = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant
                     Surface(modifier = Modifier.weight(1f), shape = CircleShape,
                         color = if (selected) colors.secondaryContainer else Color.Transparent) {
-                        Column(Modifier.selectable(selected, role = Role.Tab, onClick = {
+                        Box(Modifier.selectable(selected, role = Role.Tab, onClick = {
                             if (!selected) chat.tab = tab
-                        }).heightIn(min = 54.dp).padding(vertical = 5.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center) {
-                            Glyph(tab.icon, size = 23.dp, tint = tint)
-                            Text(tab.name, color = tint, fontSize = 12.sp, lineHeight = 17.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }).heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+                            Glyph(tab.icon, tab.name, 25.dp, tint)
                         }
                     }
                 }
