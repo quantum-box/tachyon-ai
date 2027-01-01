@@ -564,7 +564,8 @@ final class PiRemoteConnection {
     /// in the same place, within the same limits, toward the same pull request.
     private func continueWork(_ job: String, _ draft: String, in id: String) async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let attempt = attempts[id].flatMap { $0.text == text ? $0 : nil } ?? (text, UUID().uuidString)
+        let attempt: (text: String, id: String) = attempts[id].flatMap { $0.text == text ? $0 : nil }
+            ?? (text, UUID().uuidString)
         attempts[id] = attempt
         let end = transcript?.items.last?.id
         do {
