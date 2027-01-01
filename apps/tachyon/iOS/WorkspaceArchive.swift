@@ -144,7 +144,11 @@ struct WorkspaceArchive: View {
                     }
                     if !cloud.sessions.isEmpty { heading("クラウド", "cloud") }
                     ForEach(cloud.sessions) { session in
-                        row(session.title, session.project, restore: { try await cloud.move(session) })
+                        row(session.title, session.project, restore: {
+                            try await cloud.move(session)
+                            // The list under this screen only refreshes by itself while work runs.
+                            await workspace.cloud.refresh()
+                        })
                     }
                     if cloud.cursor != nil {
                         Button("さらに読み込む") { Task { await cloud.refresh(more: true) } }
