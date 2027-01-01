@@ -157,8 +157,8 @@ final class PiRemoteConnection {
     private(set) var aborting = false
 
     /// What was last tried for the work of a Bot. The same text is the same message.
-    @ObservationIgnored private var attempts: [String: (text: String, id: String)] = [:]
-    /// The end of the conversation when a text was accepted.
+    @ObservationIgnored private var attempts: [String: (text: String, id: String, end: String?)] = [:]
+    /// The end of the conversation when an accepted text was first tried.
     @ObservationIgnored private var acceptedAfter: [String: String?] = [:]
     @ObservationIgnored private let api: PiRemoteAPI
     @ObservationIgnored private let connect: PiRemoteConnect
@@ -564,16 +564,16 @@ final class PiRemoteConnection {
     /// in the same place, within the same limits, toward the same pull request.
     private func continueWork(_ job: String, _ draft: String, in id: String) async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let attempt: (text: String, id: String) = attempts[id].flatMap { $0.text == text ? $0 : nil }
-            ?? (text, UUID().uuidString)
+        // An unanswered try may have run since, so a retry keeps the end from before it.
+        let attempt: (text: String, id: String, end: String?) = attempts[id].flatMap { $0.text == text ? $0 : nil }
+            ?? (text, UUID().uuidString, transcript?.items.last?.id)
         attempts[id] = attempt
-        let end = transcript?.items.last?.id
         do {
             guard text.utf8.count <= 4096 else { throw PiRemoteFailure.tooLarge }
             try await api.continueWork(job: job, text: text, id: attempt.id)
             attempts[id] = nil
             guard openID == id else { return }
-            acceptedAfter[id] = end
+            acceptedAfter[id] = attempt.end
             accepted[id] = text
             settle()
         } catch {

@@ -1237,8 +1237,16 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertFalse(connection.canSend("s1"))
         mac.emit(["type": "state", "state": "idle"], in: "s1")
         await eventually("ended") { connection.canSend("s1") }
+        mac.workFailure = URLError(.networkConnectionLost)
         await connection.send()
         XCTAssertEqual(Set(mac.worked.map(\.id)).count, 2)
+        // The work ran although its answer was lost. The retry waits for nothing.
+        mac.emit(["type": "item", "item": ["id": "i2", "kind": "user", "text": "もう一つ"]], in: "s1")
+        await eventually("ran") { connection.transcript?.items.last?.id == "i2" }
+        mac.workFailure = nil
+        await connection.send()
+        XCTAssertEqual(Set(mac.worked.map(\.id)).count, 2)
+        XCTAssertNil(connection.accepted["s1"])
         XCTAssertFalse(mac.requests.contains { $0.method == "session.prompt" })
     }
 

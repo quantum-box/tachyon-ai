@@ -15,8 +15,10 @@ internal class FolderModels(val rows: List<JSONObject>, val usual: MacModel?)
 /** The key of the draft for a session that has not started. No session has it. */
 internal const val NEW_DRAFT = "new"
 
-/** Text that the server took for the work of a Bot, and how long the conversation was then. */
-internal class AcceptedWork(val session: String, val text: String, val items: Int)
+/** Text for the work of a Bot, and how long the conversation was when it was first tried. */
+private class WorkMessage(val text: String, val items: Int) {
+    val request = UUID.randomUUID().toString()
+}
 
 internal class MacController(
     private val macs: Macs,
@@ -51,9 +53,10 @@ internal class MacController(
     var diff by mutableStateOf<String?>(null)
     var models by mutableStateOf<List<JSONObject>?>(null)
     val drafts = mutableStateMapOf<String, String>()
-    private var accepted by mutableStateOf<AcceptedWork?>(null)
-    /** What was last tried for the work of a Bot, as session, text and request. The same text is the same message. */
-    private var attempt: Triple<String, String, String>? = null
+    /** What was last tried for the work of a Bot, by session. The same text is the same message. */
+    private val attempts = mutableMapOf<String, WorkMessage>()
+    /** What the server took, by session. */
+    private val accepted = mutableStateMapOf<String, WorkMessage>()
 
     private var connection: Job? = null
     private var work: Job? = null
@@ -162,8 +165,8 @@ internal class MacController(
         sessions = emptyList()
         folders = emptyList()
         drafts.clear()
-        accepted = null
-        attempt = null
+        accepted.clear()
+        attempts.clear()
         draftFolder = null
         digits = null
         problem = null
@@ -352,8 +355,8 @@ internal class MacController(
     }
 
     /** Nothing else writes to such a conversation, so a new item means that the text arrived. */
-    fun awaiting(session: MacSession): String? = accepted?.takeIf {
-        it.session == session.id && session.state == "idle" && session.items.size == it.items
+    fun awaiting(session: MacSession): String? = accepted[session.id]?.takeIf {
+        session.state == "idle" && session.items.size == it.items
     }?.text
 
     /** The worker on the Mac runs it as the Bot's next instruction would be:
@@ -366,18 +369,17 @@ internal class MacController(
         if (text.isEmpty() || current.state != "idle" || awaiting(current) != null) return
         perform {
             if (text.toByteArray().size > 4096) throw ApiError("文章が長すぎます。短くしてから送ってください。")
-            val request = attempt?.takeIf { it.first == current.id && it.second == text }?.third
-                ?: UUID.randomUUID().toString()
-            attempt = Triple(current.id, text, request)
-            val items = current.items.size
+            // An unanswered try may have run since, so a retry keeps the length from before it.
+            val attempt = attempts[current.id]?.takeIf { it.text == text } ?: WorkMessage(text, current.items.size)
+            attempts[current.id] = attempt
             try {
-                macs.continueWork(job, text, request)
+                macs.continueWork(job, text, attempt.request)
             } catch (e: ApiError) {
                 throw workFailure(e)
             }
             currentCoroutineContext().ensureActive()
-            attempt = null
-            accepted = AcceptedWork(current.id, text, items)
+            attempts.remove(current.id)
+            accepted[current.id] = attempt
             if (drafts[current.id] == draft) drafts.remove(current.id)
         }
     }

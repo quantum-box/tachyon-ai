@@ -137,6 +137,18 @@ class MacControllerTest {
         runCurrent()
         assertEquals(2, host.worked.size)
         assertFalse("session.prompt" in host.calls)
+        // The work ran although its answer was lost. The retry waits for nothing.
+        session.state = "idle"
+        session.items.add(session.items.first())
+        host.workFailure = ConnectionLost("lost")
+        mac.continueWork()
+        runCurrent()
+        session.items.add(session.items.first())
+        host.workFailure = null
+        mac.continueWork()
+        runCurrent()
+        assertEquals(2, host.worked.map { it.third }.toSet().size)
+        assertNull(mac.awaiting(session))
         mac.close()
     }
 
