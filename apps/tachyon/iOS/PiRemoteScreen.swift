@@ -54,7 +54,32 @@ struct PiRemoteScreen: View {
         }
     }
 
-    @ViewBuilder private var screens: some View {
+    private var covered: Bool {
+        switch library.path.last {
+        case nil, .mac: false
+        default: true
+        }
+    }
+
+    private func goBack() {
+        switch library.path.last {
+        case .new: workspace.closeRequest(in: library)
+        case .computers: library.path.removeLast()
+        default: library.path = []
+        }
+    }
+
+    private var screens: some View {
+        HomeStack(showsTop: covered, canSwipe: !(library.path.last == .new && workspace.request.submitting),
+                  back: goBack) {
+            // The computers opened from a session lead back to that session.
+            if library.path.count > 1, library.path.last == .computers { HomeStyle.paper } else {
+                WorkspaceHome(library: library, workspace: workspace, voiceEnabled: dictation != nil)
+            }
+        } top: { top }
+    }
+
+    @ViewBuilder private var top: some View {
         switch library.path.last {
         case .computers:
             PiRemoteMacList(library: library, workspace: workspace)
@@ -75,8 +100,7 @@ struct PiRemoteScreen: View {
         case .cloud(let id):
             CloudSessionScreen(library: library, cloud: workspace.cloud, jobID: id, dictation: dictation)
                 .id(id)
-        default:
-            WorkspaceHome(library: library, workspace: workspace, voiceEnabled: dictation != nil)
+        default: EmptyView()
         }
     }
 }
@@ -146,7 +170,7 @@ private struct PiRemoteMacList: View {
     var body: some View {
         VStack(spacing: 0) {
             HomeHeader(title: "コンピュータ") {
-                HomeButton(title: "戻る", symbol: "chevron.left") { library.path = Array(library.path.dropLast()) }
+                HomeButton(title: "戻る", symbol: "chevron.left") { library.path.removeLast() }
             } trailing: {
                 HomeButton(title: "Mac を追加", symbol: "plus") { workspace.pairing = true }
                     .disabled(!library.enabled)

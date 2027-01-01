@@ -45,7 +45,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private class MacAccess(private val activity: FragmentActivity, private val demo: Boolean) {
+/** Opening Workspace asks once in [ENTRY]. Allowing an operation on the Mac asks again after 5 minutes. */
+private class MacAccess(private val activity: FragmentActivity, private val chat: Chat) {
+    private val demo = chat.isDemo
     var open by mutableStateOf(false)
         private set
     var problem by mutableStateOf<String?>(null)
@@ -63,6 +65,24 @@ private class MacAccess(private val activity: FragmentActivity, private val demo
 
     var awaitingCredential = false
         private set
+    private val remembered get() = demo || SystemClock.elapsedRealtime() < chat.workspaceOpenUntil
+    private var left = false
+
+    fun enter(action: () -> Unit) {
+        if (!remembered) return verify(action = action)
+        problem = null
+        open = true
+        action()
+    }
+
+    fun leave() { lock(); left = true }
+
+    /** Opens without a question, or leaves the button that asks. */
+    fun comeBack(action: () -> Unit) {
+        if (left && remembered) enter(action)
+        left = false
+    }
+
     lateinit var launchCredential: (Intent) -> Unit
 
     fun finish(success: Boolean) {
@@ -75,6 +95,7 @@ private class MacAccess(private val activity: FragmentActivity, private val demo
         }
         if (!activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         until = SystemClock.elapsedRealtime() + 300_000
+        chat.workspaceOpenUntil = SystemClock.elapsedRealtime() + ENTRY
         open = true
         run()
     }
@@ -106,11 +127,13 @@ private class MacAccess(private val activity: FragmentActivity, private val demo
     }
 }
 
+private const val ENTRY = 8 * 60 * 60 * 1000L
+
 @Composable
 internal fun MacScreen(chat: Chat, back: () -> Unit) {
     val activity = LocalActivity.current as FragmentActivity
     val scope = rememberCoroutineScope()
-    val access = remember { MacAccess(activity, chat.isDemo) }
+    val access = remember { MacAccess(activity, chat) }
     val work = remember {
         val registry = if (chat.isDemo) requireNotNull(demoMacs())
             else MacRegistry(activity.applicationContext, requireNotNull(chat.tenantApi))
@@ -124,15 +147,15 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
     val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
         val text = result.contents
         if (text != null) access.verify { directory.pair(text, connectAfterPairing = false) }
-        else if (!access.open) access.verify { directory.refresh() }
+        else if (!access.open) access.enter { directory.refresh() }
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && !access.awaitingCredential) {
-                access.lock()
+                access.leave()
                 work.close()
-            }
+            } else if (event == Lifecycle.Event.ON_START) access.comeBack { directory.refresh() }
         }
         lifecycle.addObserver(observer)
         if (!chat.isDemo) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -143,7 +166,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             if (!chat.isDemo) activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
-    LaunchedEffect(Unit) { access.verify { directory.refresh() } }
+    LaunchedEffect(Unit) { access.enter { directory.refresh() } }
     val mac = work.selected?.takeIf { it.session != null || (it.online && it.creating) }
     val exit: () -> Unit = {
         when {
@@ -171,7 +194,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Emblem(R.drawable.ic_shield, size = 72.dp)
                 Text("Workspace", Modifier.padding(vertical = 20.dp), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Button(onClick = { access.verify { directory.refresh() } }) {
+                Button(onClick = { access.enter { directory.refresh() } }) {
                     Icon(Icons.Default.Lock, null, Modifier.size(18.dp))
                     Text("本人確認をする", Modifier.padding(start = 8.dp))
                 }
@@ -207,9 +230,9 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
                 }
             }
             mac != null && opened != null -> key(mac, opened) { MacChat(chat, mac, opened, access, exit) }
-            mac != null && mac.creating -> key(mac) { NewMacChat(chat, mac, access, exit) }
+            mac != null && mac.creating -> key(mac) { NewMacChat(chat, work, mac, cloud?.permissions?.canStart == true, access, exit) }
             cloud != null && (work.cloudKey != null || work.newCloud) -> {
-                CloudScreen(chat, cloud, work, exit, verify = { action -> access.verify(fresh = true, action = action) })
+                CloudScreen(chat, cloud, work, exit, verify = access::enter)
             }
             else -> {
                 WorkspaceHome(chat, work, cloud, refresh = { work.refresh(); reloadCloud() }, more = { reloadCloud(true) })
@@ -345,21 +368,7 @@ private fun stateLabel(state: String) = when (state) {
     else -> "待機中"
 }
 
-private val attention @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFFCA75) else Color(0xFF915000)
-
-@Composable
-internal fun SessionState(state: String) {
-    val color = when (state) {
-        "waiting" -> attention
-        "running" -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Row(Modifier.background(color.copy(.10f), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(7.dp).background(color, CircleShape))
-        Text(stateLabel(state), Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium, color = color)
-    }
-}
+internal val attention @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFFCA75) else Color(0xFF915000)
 
 @Composable
 private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSession, access: MacAccess, back: () -> Unit) {
@@ -459,7 +468,8 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
 
 /** The chat before its first message. Folder, model and mode are chosen around the message bar. */
 @Composable
-private fun ColumnScope.NewMacChat(chat: Chat, mac: MacController, access: MacAccess, back: () -> Unit) {
+private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacController, canCloud: Boolean,
+                                   access: MacAccess, back: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
     val draft = mac.drafts[NEW_DRAFT].orEmpty()
@@ -482,16 +492,8 @@ private fun ColumnScope.NewMacChat(chat: Chat, mac: MacController, access: MacAc
     val usual = known?.usual
     val name = folder?.let { row -> visible(row.optString("name").ifBlank { row.optString("path") }) }
 
-    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back, enabled = !mac.busy) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
-        Column(Modifier.weight(1f)) {
-            Text("新しいセッション", Modifier.semantics { heading() }, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(listOfNotNull(visible(mac.active?.name ?: "Mac"), mac.power?.description).joinToString("  ·  "),
-                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-    HorizontalDivider(color = colors.outlineVariant)
+    MobileHeader("新しいセッション", listOfNotNull(visible(mac.active?.name ?: "Mac"), mac.power?.description).joinToString(" · "),
+        leading = { ScreenBack(back) })
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 22.dp),
         verticalArrangement = if (mac.starting == null) Arrangement.Center else Arrangement.Top,
         horizontalAlignment = Alignment.CenterHorizontally) {
@@ -501,18 +503,22 @@ private fun ColumnScope.NewMacChat(chat: Chat, mac: MacController, access: MacAc
             Text("Mac で始めています…", Modifier.align(Alignment.End).padding(top = 6.dp),
                 style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         } else {
-            Emblem(R.drawable.ic_mac, size = 56.dp)
-            Text("何を頼みますか？", Modifier.padding(top = 14.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("何を頼みますか？", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
     }
     if (outdated) {
         Text("始める前に選ぶには、Mac の pi-remote を更新して再接続してください。始めたあとは、いまのままでも変更できます。",
             Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
-    Picker(Modifier, R.drawable.ic_history, name ?: "作業フォルダがありません", "作業フォルダ",
-        !mac.busy && mac.folders.size > 1, false) { choosing = true }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy, Modifier.weight(1f, fill = false))
+        Picker(Modifier.weight(1f, fill = false), R.drawable.ic_folder, name ?: "作業フォルダがありません", "作業フォルダ",
+            !mac.busy && mac.folders.size > 1, true) { choosing = true }
+    }
+    val request = rememberOpeningFocus()
     Box(Modifier.padding(top = 4.dp, bottom = 10.dp)) {
-        MessageBar(chat, draft, { mac.drafts[NEW_DRAFT] = it }, "Mac に依頼", actionLabel = "Mac に送信",
+        MessageBar(chat, if (mac.starting == null) draft else "", { mac.drafts[NEW_DRAFT] = it }, "作業を依頼する", actionLabel = "Mac に送信",
+            request = request,
             enabled = !mac.busy && path != null && draft.isNotBlank() && mac.supportsAiReview,
             action = {
                 focus.clearFocus()

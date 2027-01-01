@@ -9,6 +9,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -26,14 +28,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
     val computers = visibleHosts.mapNotNull { work.computers[it.id] }
     val available = computers.filter { it.online && it.supportsAiReview && it.folders.isNotEmpty() }
     val canCloud = includeCloud && cloud?.permissions?.canStart == true
-    var choose by remember { mutableStateOf(false) }
     val busy = directory.busy || work.computers.values.any { it.busy }
-    fun start(mac: MacController, folder: String? = null) {
-        choose = false
-        if (folder != null) mac.draftFolder = folder
-        work.selected = mac
-        mac.creating = true
-    }
     val polling = includeCloud && cloud?.sessions?.any { it.latest.active } == true
     LaunchedEffect(polling) {
         while (polling) {
@@ -60,72 +55,103 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
     SearchField(work.search, "セッションを検索") { work.search = it }
     if (includeCloud && cloud?.loading == true) LinearProgressIndicator(Modifier.fillMaxWidth())
     val query = work.search.trim()
+    /** Projects that show every session, and whether the temporary folders do. */
+    var expanded by remember { mutableStateOf(emptySet<String>()) }
+    var showTemporary by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     LaunchedEffect(filter, query) { list.scrollToItem(0) }
-    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(vertical = 16.dp)) {
         item {
-            Text("プロジェクト", Modifier.padding(vertical = 8.dp), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("プロジェクト", color = colors.onSurfaceVariant,
+                fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
         }
         var count = 0
         if (filter != Place.Cloud) directory.problem?.let { item { Text(it, color = colors.error) } }
         for (mac in computers) {
             val host = mac.active ?: continue
-            if (!mac.online) {
-                item {
-                    Text(visible(host.name), fontWeight = FontWeight.SemiBold)
-                    if (mac.problem == null) Text("Mac に接続中…", color = colors.onSurfaceVariant)
-                    else {
-                        Text(mac.problem.orEmpty(), color = colors.error)
-                        OutlinedButton(onClick = { mac.connect(host) }) { Text("再接続") }
-                    }
+            if (!mac.online) item {
+                Text(visible(host.name), fontWeight = FontWeight.SemiBold)
+                if (mac.problem == null) Text("Mac に接続中…", color = colors.onSurfaceVariant)
+                else {
+                    Text(mac.problem.orEmpty(), color = colors.error)
+                    OutlinedButton(onClick = { mac.connect(host) }) { Text("再接続") }
                 }
-                continue
-            }
-            item {
-                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Glyph(R.drawable.ic_mac, size = 18.dp, tint = colors.onSurfaceVariant)
-                    Text(visible(host.name), Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    mac.power?.let { Text(it.description, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-                }
+            } else if (mac.problem != null || !mac.supportsAiReview || (filter != null && mac.power != null)) item {
                 mac.problem?.let { Text(it, color = colors.error) }
                 if (!mac.supportsAiReview) Text("新規作成には Mac の pi-remote を更新してください。",
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            }
-            val groups = mac.sessions.filter {
-                it.optString("title").contains(query, true) || it.optString("folder_name").contains(query, true)
-            }.groupBy { it.optString("folder") }
-            for ((path, sessions) in groups) {
-                count += sessions.size
-                val name = sessions.first().optString("folder_name").ifBlank { path.substringAfterLast('/').ifBlank { "その他" } }
-                val ambiguous = groups.values.count { it.first().optString("folder_name") == name } > 1
-                val canStart = mac.supportsAiReview && mac.folders.any { it.optString("path") == path }
-                item {
-                    ProjectHeader(visible(name), if (ambiguous) visible(path) else null,
-                        if (!busy && canStart) ({ start(mac, path) }) else null)
+                if (filter != null) mac.power?.let {
+                    Text(it.description, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
-                items(sessions.sortedByDescending { it.optLong("updated_at") }) { row ->
-                    SessionRow(visible(row.optString("title").ifBlank { "名前のないセッション" }),
-                        MacBotWork.from(row) != null, !busy, { SessionState(row.optString("state")) }) {
-                        work.selected = mac
-                        mac.open(row.getString("id"))
+            }
+        }
+        fun show(project: WorkProject, note: String?) {
+            val all = query.isNotEmpty() || project.key in expanded
+            // A session that is working is never behind "もっと見る".
+            val rows = project.rows.filterIndexed { index, row -> all || index < FEW || row.active }
+            item(key = project.key) {
+                ProjectHeader(project.name, note, project.start?.takeIf { !busy })
+            }
+            items(rows, key = { project.key + "\n" + it.id }) { SessionRow(it, !busy) }
+            if (query.isEmpty() && (rows.size < project.rows.size || (all && project.rows.size > FEW))) {
+                item(key = project.key + "\nmore") {
+                    TextButton(onClick = { expanded = if (all) expanded - project.key else expanded + project.key },
+                        modifier = Modifier.padding(start = 24.dp)) {
+                        Text(if (all) "少なく表示" else "もっと見る", color = colors.onSurfaceVariant)
                     }
                 }
             }
         }
-        if (includeCloud && cloud != null) {
-            val groups = cloud.sessions.filter { it.title.contains(query, true) || it.repo.orEmpty().contains(query, true) }
-                .groupBy { it.repo }
-            for ((repo, sessions) in groups) {
-                count += sessions.size
-                item { ProjectHeader(repo?.substringAfterLast('/') ?: "クラウド", listOfNotNull("クラウド", repo).joinToString(" · ")) }
-                items(sessions) { session ->
-                    SessionRow(visible(session.title), false, !busy, { CloudStatus(session.latest) }) {
-                        work.cloudKey = session.latest.key
-                    }
+        val projects = buildList {
+            for (mac in computers.filter { it.online }) {
+                val host = mac.active ?: continue
+                mac.sessions.groupBy { it.optString("folder") }.forEach { (path, sessions) ->
+                    val name = sessions.first().optString("folder_name").ifBlank { path.substringAfterLast('/').ifBlank { "その他" } }
+                    val canStart = mac.supportsAiReview && mac.folders.any { it.optString("path") == path }
+                    add(WorkProject("mac\n${host.id}\n$path", visible(name), visible(host.name), path,
+                        sessions.maxOf { it.optLong("updated_at") },
+                        sessions.sortedByDescending { it.optLong("updated_at") }.map { row ->
+                            val id = row.getString("id")
+                            WorkRow(id, visible(row.optString("title").ifBlank { "名前のないセッション" }).oneLine(),
+                                when (row.optString("state")) { "waiting" -> Mark.Waiting; "running" -> Mark.Running; else -> null },
+                                MacBotWork.from(row) != null) { work.selected = mac; mac.open(id) }
+                        }, if (canStart) ({ work.begin(Place.Mac(host.id), folder = path) }) else null))
                 }
             }
+            if (includeCloud) cloud?.sessions.orEmpty().groupBy { it.repo }.forEach { (repo, sessions) ->
+                add(WorkProject("cloud\n$repo", repo?.substringAfterLast('/') ?: "クラウド", "クラウド", repo.orEmpty(),
+                    sessions.maxOf { runCatching { java.time.Instant.parse(it.latest.updated).toEpochMilli() }.getOrDefault(0) },
+                    sessions.map { session ->
+                        WorkRow(session.latest.key, visible(session.title).oneLine(),
+                            if (session.latest.active) Mark.Running else if (session.latest.status == "failed") Mark.Failed else null,
+                            false) { work.cloudKey = session.latest.key }
+                    }, if (canCloud && repo != null) ({
+                        // It has run there before, and the server checks the access again.
+                        work.begin(Place.Cloud, repo = CloudRepo("https://github.com/$repo",
+                            sessions.firstNotNullOfOrNull { it.branch }.orEmpty(), privateRepo = false))
+                    }) else null))
+            }
+        }.mapNotNull { project ->
+            if (project.name.contains(query, true)) project
+            else project.rows.filter { it.title.contains(query, true) }.takeIf { it.isNotEmpty() }?.let { project.copy(rows = it) }
+        }.sortedByDescending { it.updated }
+        count = projects.sumOf { it.rows.size }
+        // Left by scripts and checks. One that is working stays with the others.
+        val (temporary, kept) = projects.partition { temporaryFolder(it.path) && it.rows.none(WorkRow::active) }
+        for (project in kept) {
+            val same = kept.filter { it.name == project.name }
+            show(project, when {
+                same.size < 2 -> null
+                same.count { it.computer == project.computer } < 2 -> project.computer
+                else -> visible(project.path.substringBeforeLast('/', "").substringAfterLast('/'))
+            })
+        }
+        if (temporary.isNotEmpty()) {
+            val open = showTemporary || query.isNotEmpty()
+            item(key = "temporary") { TemporaryHeader(temporary.size, open) { showTemporary = !showTemporary } }
+            if (open) temporary.forEach { show(it, null) }
+        }
+        if (includeCloud && cloud != null) {
             if (cloud.cursor != null) item { TextButton(onClick = more, enabled = !cloud.loading) { Text("さらに読み込む") } }
             cloud.error?.let { item { Text(it, color = colors.onSurfaceVariant) } }
         }
@@ -144,53 +170,109 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
         }
     }
     if (available.isNotEmpty() || canCloud) {
-        Button(enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp), onClick = {
+        Surface(onClick = {
+            // The one used last. The next screen can switch to another.
+            val mac = available.maxByOrNull { mac -> mac.sessions.maxOfOrNull { it.optLong("updated_at") } ?: 0 }
+            work.begin(mac?.active?.let { Place.Mac(it.id) } ?: Place.Cloud)
+        }, enabled = !busy, modifier = Modifier.fillMaxWidth().semantics { role = Role.Button }, shape = RoundedCornerShape(26.dp),
+            color = colors.surface, shadowElevation = 1.dp, border = BorderStroke(1.dp, colors.outlineVariant)) {
+            Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Add, null)
+                Text("作業を依頼する", Modifier.padding(start = 12.dp), fontSize = 17.sp, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** The computer of a new session, above the message bar. */
+@Composable
+internal fun PlacePicker(work: Workspace, current: Place, canCloud: Boolean, enabled: Boolean, modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    val macs = work.computers.values.filter { it.online && it.supportsAiReview && it.folders.isNotEmpty() }.mapNotNull { it.active }
+    val name = (current as? Place.Mac)?.let { place -> macs.find { it.id == place.id }?.name ?: "Mac" } ?: "クラウド"
+    Box(modifier) {
+        Picker(Modifier, if (current == Place.Cloud) R.drawable.ic_layers else R.drawable.ic_mac, visible(name), "コンピュータ", enabled, true) { open = true }
+        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = MaterialTheme.colorScheme.surface) {
+            fun choose(place: Place) { open = false; if (place != current) work.begin(place) }
+            for (mac in macs) {
+                val place = Place.Mac(mac.id)
+                DropdownMenuItem({ Text(visible(mac.name)) }, { choose(place) }, leadingIcon = { Glyph(R.drawable.ic_mac) },
+                    trailingIcon = { if (place == current) Icon(Icons.Default.Check, "選択中") })
+            }
+            if (canCloud) DropdownMenuItem({ Text("クラウド") }, { choose(Place.Cloud) }, leadingIcon = { Glyph(R.drawable.ic_layers) },
+                trailingIcon = { if (current == Place.Cloud) Icon(Icons.Default.Check, "選択中") })
+        }
+    }
+}
+
+/** Sessions of a project before "もっと見る". */
+private const val FEW = 5
+
+private enum class Mark(val label: String) { Running("実行中"), Waiting("確認待ち"), Failed("失敗") }
+
+private class WorkRow(val id: String, val title: String, val mark: Mark?, val bot: Boolean, val open: () -> Unit) {
+    val active get() = mark == Mark.Running || mark == Mark.Waiting
+}
+
+private data class WorkProject(val key: String, val name: String, val computer: String, val path: String,
+                               val updated: Long, val rows: List<WorkRow>, val start: (() -> Unit)? = null)
+
+private fun String.oneLine() = replace(Regex("\\s+"), " ").trim()
+
+/** Folders that the system clears by itself. Scripts and checks leave sessions there. */
+internal fun temporaryFolder(path: String): Boolean {
+    val plain = if (path.startsWith("/private/")) path.removePrefix("/private") else path
+    return listOf("/tmp", "/var/tmp", "/var/folders").any { plain == it || plain.startsWith("$it/") }
+}
+
+/** [note] tells projects with the same name apart. */
+@Composable
+private fun ProjectHeader(name: String, note: String?, start: (() -> Unit)?) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(R.drawable.ic_folder, size = 22.dp)
+        Row(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp).semantics(mergeDescendants = true) { heading() },
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(name, Modifier.weight(1f, fill = false), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (note != null) Text(note, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+        }
+        if (start != null) IconButton(onClick = start) { Glyph(R.drawable.ic_pencil, "$name で新しいセッション", 20.dp, muted) }
+    }
+}
+
+@Composable
+private fun TemporaryHeader(count: Int, open: Boolean, toggle: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 48.dp)
+        .clickable(onClickLabel = if (open) "閉じる" else "開く", onClick = toggle), verticalAlignment = Alignment.CenterVertically) {
+        Glyph(R.drawable.ic_folder, size = 22.dp, tint = muted)
+        Text("一時フォルダ", Modifier.padding(horizontal = 12.dp), color = muted)
+        Text("$count", color = muted, style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.weight(1f))
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            Glyph(if (open) R.drawable.ic_down else R.drawable.ic_next, size = 14.dp, tint = muted)
+        }
+    }
+}
+
+/** One line for each session. Its state is only a mark at the end of the line. */
+@Composable
+private fun SessionRow(row: WorkRow, enabled: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    val state = listOfNotNull(row.mark?.label, if (row.bot) "Botの依頼" else null).joinToString("、")
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+        .clickable(enabled = enabled, onClick = row.open)
+        .semantics { if (state.isNotEmpty()) stateDescription = state }
+        .padding(start = 34.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(row.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             when {
-                available.size == 1 && !canCloud -> start(available.single())
-                available.isEmpty() && canCloud -> work.newCloud = true
-                else -> choose = true
+                row.mark == Mark.Running -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onSurfaceVariant)
+                row.mark == Mark.Waiting -> Glyph(R.drawable.ic_hand, size = 19.dp, tint = attention)
+                row.mark == Mark.Failed -> Icon(Icons.Default.Warning, null, Modifier.size(18.dp), colors.error)
+                row.bot -> Glyph(R.drawable.ic_bot, size = 18.dp, tint = colors.onSurfaceVariant)
             }
-        }) {
-            Icon(Icons.Default.Add, null)
-            Text("新規作成", Modifier.padding(start = 8.dp), fontWeight = FontWeight.SemiBold)
-        }
-    }
-    if (choose) AlertDialog(onDismissRequest = { choose = false }, title = { Text("作業先を選択") },
-        text = {
-            LazyColumn {
-                if (canCloud) item { TextButton(onClick = { choose = false; work.newCloud = true }) { Text("クラウド") } }
-                items(available) { mac ->
-                    TextButton(onClick = { start(mac) }) { Text(visible(mac.active?.name ?: "Mac")) }
-                }
-            }
-        }, confirmButton = { TextButton(onClick = { choose = false }) { Text("閉じる") } })
-}
-
-@Composable
-private fun ProjectHeader(name: String, path: String?, start: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Glyph(R.drawable.ic_layers, size = 21.dp, tint = MaterialTheme.colorScheme.primary)
-        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-            Text(name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (path != null) Text(path, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-        }
-        if (start != null) IconButton(onClick = start) { Glyph(R.drawable.ic_chat, "$name で新しいセッション", 20.dp) }
-    }
-}
-
-@Composable
-private fun SessionRow(title: String, bot: Boolean, enabled: Boolean, state: @Composable () -> Unit, open: () -> Unit) {
-    Surface(onClick = open, enabled = enabled, shape = RoundedCornerShape(17.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
-                if (bot) BotLabel()
-            }
-            state()
-            Glyph(R.drawable.ic_next, size = 14.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

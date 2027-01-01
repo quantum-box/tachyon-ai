@@ -356,4 +356,15 @@ final class WorkspaceStateTests: XCTestCase {
         XCTAssertEqual(library.path, [.mac("b"), .session("new")])
         XCTAssertTrue(workspace.drafts.isEmpty)
     }
+
+    func testOnlyFoldersTheSystemClearsAreTemporary() {
+        for path in ["/tmp", "/tmp/check", "/private/tmp/check", "/var/folders/ab/T/gpt-6.d",
+                     "/private/var/folders/ab/T/tmp.2dnn", "/private/var/tmp/x"] {
+            XCTAssertTrue(WorkspaceFolder.temporary(path), path)
+        }
+        for path in ["", "/Users/me/git/pi-rs", "/Users/me/tmp", "/tmpfiles/x", "/private/etc",
+                     "https://github.com/quantum-box/tmp"] {
+            XCTAssertFalse(WorkspaceFolder.temporary(path), path)
+        }
+    }
 }

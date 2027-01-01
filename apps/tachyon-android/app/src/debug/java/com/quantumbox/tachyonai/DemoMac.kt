@@ -79,6 +79,10 @@ private class DemoMac : Macs {
             tool("edit", "LoginScreen.kt", "", diff = "@@ -1 +1 @@\n-Sign in\n+ログイン")
             add("assistant", "文言を直しました。")
         },
+        DemoSession("4", "/private/var/folders/ab/T/gpt-6.d", "Reply with OK").apply {
+            add("user", "Reply with OK")
+            add("assistant", "OK")
+        },
     )
 
     override suspend fun hosts() = listOf(demo)

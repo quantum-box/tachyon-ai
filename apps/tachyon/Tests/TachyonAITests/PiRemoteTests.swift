@@ -798,11 +798,17 @@ final class PiRemoteConnectionTests: XCTestCase {
 
     func testTheOwnerIsAskedOnceForTheScreens() async throws {
         var now = ContinuousClock.now
+        var moment = PiRemoteEntry.Moment(uptime: 1000, date: Date(timeIntervalSince1970: 1_800_000_000))
+        func pass(_ seconds: Int) {
+            now = now.advanced(by: .seconds(seconds))
+            moment.uptime += TimeInterval(seconds)
+            moment.date += TimeInterval(seconds)
+        }
         var allows = false
         library = PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier(now: { now }) {
             self.asked += 1
             if !allows { throw PiRemoteVerifier.Failure.cancelled }
-        }, timing: timing, connect: mac.connect, api: { [mac] in mac.api() })
+        }, timing: timing, moment: { moment }, connect: mac.connect, api: { [mac] in mac.api() })
         try await pair()
         mac.sessions = [PiRemoteFakeMac.session("s1", "最初")]
         library.presented = true
@@ -816,27 +822,63 @@ final class PiRemoteConnectionTests: XCTestCase {
         await library.unlock()
         let connection = try XCTUnwrap(library.connection)
         await eventually("opened") { connection.transcript != nil }
-        now = now.advanced(by: .seconds(3600))
+        pass(3600)
         library.follow()
         XCTAssertTrue(library.unlocked, "working longer asks nothing")
         library.enteredBackground()
         mac.drop(1000)
-        now = now.advanced(by: .seconds(299))
+        pass(3600)
         library.enteredForeground()
         XCTAssertTrue(library.unlocked)
+        library.presented = false
+        library.follow()
+        XCTAssertFalse(library.unlocked)
+        library.presented = true
+        await library.unlock()
+        XCTAssertTrue(library.unlocked, "another tab and back asks nothing")
         XCTAssertEqual(asked, 2)
+        _ = try await library.verifier.verify()
+        XCTAssertEqual(asked, 3, "the Mac still needs a recent verification")
+        await eventually("opened again") { self.library.connection?.online == true }
 
-        connection.drafts["s1"] = "続き"
+        let reopened = try XCTUnwrap(library.connection)
+        reopened.drafts["s1"] = "続き"
         library.enteredBackground()
         mac.drop(1000)
-        now = now.advanced(by: .seconds(300))
+        pass(6 * 3600)
         library.enteredForeground()
         XCTAssertFalse(library.unlocked)
-        XCTAssertEqual(connection.status, .paused)
+        XCTAssertEqual(reopened.status, .paused)
         await library.unlock()
-        XCTAssertEqual(asked, 3)
-        await eventually("online again") { connection.online }
-        XCTAssertEqual(connection.drafts["s1"], "続き")
+        XCTAssertEqual(asked, 4)
+        await eventually("online again") { reopened.online }
+        XCTAssertEqual(reopened.drafts["s1"], "続き")
+    }
+
+    func testOpeningWorkspaceIsRememberedForEightHoursAndNotAcrossARestart() {
+        let start = PiRemoteEntry.Moment(uptime: 5000, date: Date(timeIntervalSince1970: 1_800_000_000))
+        func opens(uptime: TimeInterval, date: TimeInterval) -> Bool {
+            PiRemoteEntry(at: start).opens(at: .init(uptime: start.uptime + uptime, date: start.date + date))
+        }
+        XCTAssertTrue(opens(uptime: 0, date: 0))
+        XCTAssertTrue(opens(uptime: 28_799, date: 28_799))
+        XCTAssertFalse(opens(uptime: 28_800, date: 28_800))
+        XCTAssertFalse(opens(uptime: -4990, date: 60), "restarted")
+        XCTAssertFalse(opens(uptime: 60, date: 180), "restarted, and running longer than before")
+        XCTAssertTrue(opens(uptime: 3600, date: 3601), "the system corrected its clock")
+        XCTAssertFalse(opens(uptime: 40_000, date: 60), "the date was set back")
+        XCTAssertFalse(opens(uptime: 60, date: -60))
+    }
+
+    func testAnotherAccountIsAskedAgain() async throws {
+        makeLibrary()
+        library.presented = true
+        await library.unlock()
+        XCTAssertEqual(asked, 1)
+        library.switchAccount()
+        library.presented = true
+        await library.unlock()
+        XCTAssertEqual(asked, 2)
     }
 
     func testTheModeIsTheMacsAndLeavingConfirmationTakesTheOwner() async throws {

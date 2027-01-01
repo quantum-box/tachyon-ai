@@ -38,7 +38,7 @@ fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
     val streaming = chat.turn is Turn.Streaming
     val inThread = chat.session != null || chat.currentProject != null || chat.messages.isNotEmpty()
     val home = { focus.clearFocus(); chat.open(null) }
-    BackHandler(enabled = inThread && !streaming && drawer.isClosed, onBack = home)
+    val showHistory = { focus.clearFocus(); scope.launch { drawer.open() }; Unit }
     val closeHistory = {
         focus.clearFocus()
         scope.launch { drawer.close() }
@@ -46,6 +46,9 @@ fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val expanded = maxWidth >= 840.dp
+        // Back leads to the list and never stops a reply. A wide screen already shows the list.
+        BackHandler(enabled = if (expanded) inThread && !streaming else inThread && drawer.isClosed,
+            onBack = if (expanded) home else showHistory)
         val content: @Composable () -> Unit = {
             Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding(),
                 horizontalAlignment = Alignment.CenterHorizontally) {
@@ -53,12 +56,13 @@ fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
                     MobileHeader(chat.session?.name ?: if (chat.currentProject != null) "プロジェクト" else "Chat",
                         if (chat.isDemo) "オフラインデモ" else (chat.currentProject?.name?.takeIf { chat.session != null } ?: chat.login.selected.name),
                         leading = {
-                            if (inThread) MobileIcon(!streaming, home) {
+                            if (inThread && expanded) MobileIcon(!streaming, home) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Chat ホームに戻る")
-                            } else if (!expanded) MobileIcon(!streaming, {
-                                focus.clearFocus()
-                                scope.launch { drawer.open() }
-                            }) { Glyph(R.drawable.ic_history, "チャット履歴", 24.dp) }
+                            } else if (inThread) MobileIcon(action = showHistory) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "チャット一覧に戻る")
+                            } else if (!expanded) MobileIcon(action = showHistory) {
+                                Glyph(R.drawable.ic_history, "チャット一覧", 24.dp)
+                            }
                             else Brand(36.dp)
                         }, trailing = {
                             MobileIcon(!streaming, home) {
@@ -81,9 +85,11 @@ fun Conversation(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit) {
             }
         } else {
             ModalNavigationDrawer(
-                drawerState = drawer, gesturesEnabled = !streaming && !inThread,
+                drawerState = drawer,
                 drawerContent = {
                     ModalDrawerSheet(drawerState = drawer, drawerContainerColor = colors.surface) {
+                        // The list is above the conversation, so back from it goes home, not into the conversation again.
+                        BackHandler(enabled = drawer.isOpen && inThread && !streaming) { home(); closeHistory() }
                         History(chat, select, logout, drawer.isOpen, closeHistory)
                     }
                 }, content = content
@@ -123,13 +129,22 @@ private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit,
     val focus = LocalFocusManager.current
     val leaveArchive = { focus.clearFocus(); archived = false; search = "" }
     BackHandler(enabled = active && archived, onBack = leaveArchive)
+    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // Leaving for another conversation ends the running reply, so ask first.
+    val leave = { move: () -> Unit -> if (chat.turn is Turn.Streaming) pending = move else move() }
+    pending?.let { move ->
+        AlertDialog(onDismissRequest = { pending = null },
+            title = { Text("生成を停止して移動しますか？") },
+            confirmButton = { TextButton(onClick = { pending = null; chat.stop(); move() }) { Text("停止して移動") } },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("キャンセル") } })
+    }
 
     Column(Modifier.padding(horizontal = 16.dp)) {
         Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (archived) {
-                IconButton(onClick = leaveArchive) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "チャット履歴に戻る") }
+                IconButton(onClick = leaveArchive) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "チャット一覧に戻る") }
             } else Brand(32.dp)
-            Text(if (archived) "アーカイブ済み" else "チャット履歴", Modifier.weight(1f).padding(start = 12.dp),
+            Text(if (archived) "アーカイブ済み" else "チャット一覧", Modifier.weight(1f).padding(start = 12.dp),
                 fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
             IconButton(onClick = chat::refreshSessions) { Icon(Icons.Default.Refresh, "履歴を更新") }
         }
@@ -143,7 +158,7 @@ private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit,
             NavigationDrawerItem(
                 shape = RoundedCornerShape(16.dp), label = { Text("新規チャット") },
                 selected = chat.session == null && chat.currentProject == null,
-                icon = { Icon(Icons.Default.Add, null) }, onClick = { if (chat.turn !is Turn.Streaming) { chat.open(null); close() } }
+                icon = { Icon(Icons.Default.Add, null) }, onClick = { leave { chat.open(null); close() } }
             )
             if (archive.ids.isNotEmpty()) NavigationDrawerItem(
                 shape = RoundedCornerShape(16.dp), label = { Text("アーカイブ済み") }, selected = false,
@@ -171,7 +186,9 @@ private fun History(chat: Chat, select: (Tenant) -> Unit, logout: () -> Unit,
                         label = { Text(session.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         selected = chat.session?.id == session.id,
                         badge = { ArchiveAction(chat, session, archived) },
-                        onClick = { if (chat.turn !is Turn.Streaming) { chat.open(session); close() } }
+                        onClick = {
+                            if (chat.session?.id == session.id) close() else leave { chat.open(session); close() }
+                        }
                     )
                 }
                 if (chat.loadingSessions) item {

@@ -1,7 +1,29 @@
+import Combine
 import SwiftUI
 
-struct MobileHistory: View {
-    @ObservedObject var model: ChatModel
+/// Passes on the changes of a model, except for the text of a running reply
+/// while the list is covered. Each piece of a reply would draw the list again.
+@MainActor
+private final class HistoryFeed: ObservableObject {
+    private var changes: AnyCancellable?
+
+    func follow(_ model: ChatModel, paused: Bool) {
+        let source: AnyPublisher<Void, Never> = paused
+            ? Publishers.Merge3(model.$sessions.dropFirst().map { _ in }, model.$sessionID.dropFirst().map { _ in },
+                                model.$archivedSessionIDs.dropFirst().map { _ in }).eraseToAnyPublisher()
+            : model.objectWillChange.map { _ in }.eraseToAnyPublisher()
+        changes = source.sink { [weak self] in self?.objectWillChange.send() }
+        // Shows what changed before this subscription.
+        objectWillChange.send()
+    }
+}
+
+struct MobileHistory: View, Equatable {
+    /// Followed through `feed`, not directly.
+    let model: ChatModel
+    /// A running conversation covers this list.
+    let paused: Bool
+    @StateObject private var feed = HistoryFeed()
     let api: TachyonAPI
     @Binding var projectID: String?
     let split: Bool
@@ -11,8 +33,9 @@ struct MobileHistory: View {
     let resume: (ChatDrafts.Unsent) -> Void
     let newChat: (String?) -> Void
 
-    @State private var query = ""
-    @State private var showingArchive = false
+    /// Kept by the owner, so a conversation opened from a search leads back to it.
+    @Binding var query: String
+    @Binding var showingArchive: Bool
     @FocusState private var searchFocused: Bool
     @State private var renaming: SessionSummary?
     @State private var newName = ""
@@ -23,6 +46,9 @@ struct MobileHistory: View {
     @State private var searched: Set<String> = []
     @State private var searchTask: Task<Void, Never>?
     @State private var searchError: String?
+
+    /// The owner is drawn again with each piece of a reply. Skip the list then.
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.paused && b.paused && a.model === b.model }
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var project: Project? { projectID.flatMap(model.project) }
@@ -38,12 +64,12 @@ struct MobileHistory: View {
     }
 
     var body: some View {
-        Group {
+        HomeStack(showsTop: project != nil, back: { projectID = nil }) { history } top: {
             if let project {
                 ProjectDetails(model: model, project: project, back: { projectID = nil },
                                edit: { editing = project }, newChat: { newChat(project.id) },
                                row: { session in row(session) })
-            } else { history }
+            }
         }
         .fullScreenCover(item: $editing) { entry in
             ProjectEditor(model: model, project: entry) { saved in
@@ -67,7 +93,8 @@ struct MobileHistory: View {
             Button("破棄", role: .destructive) { model.discardUnsent(chat.id) }
             Button("キャンセル", role: .cancel) {}
         } message: { chat in Text("「\(chat.title)」の未送信の文章と添付を破棄します。元に戻せません。") }
-        .alert("操作できませんでした", isPresented: presented($model.sessionActionError)) {
+        .alert("操作できませんでした", isPresented: Binding(
+            get: { model.sessionActionError != nil }, set: { if !$0 { model.sessionActionError = nil } })) {
             Button("閉じる", role: .cancel) {}
         } message: { Text(model.sessionActionError ?? "") }
         .onChange(of: term) { resetSearch() }
@@ -78,23 +105,34 @@ struct MobileHistory: View {
             resetSearch()
         }
         .onDisappear { resetSearch(includeCurrent: false) }
+        .onChange(of: paused, initial: true) { feed.follow(model, paused: paused) }
+        .onChange(of: ObjectIdentifier(model)) { feed.follow(model, paused: paused) }
     }
 
     private func presented<T>(_ item: Binding<T?>) -> Binding<Bool> {
         Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
     }
 
+    /// A conversation has no row of its own until the server lists it.
+    private var unlisted: Bool {
+        !split && !model.messages.isEmpty && !model.sessions.contains { $0.id == model.sessionID }
+    }
+
+    private func leaveArchive() {
+        searchFocused = false
+        query = ""
+        showingArchive = false
+    }
+
     private var history: some View {
         VStack(spacing: 0) {
-            HomeHeader(title: showingArchive ? "アーカイブ済み" : term.isEmpty ? "会話履歴" : "会話を検索") {
+            HomeHeader(title: showingArchive ? "アーカイブ済み" : term.isEmpty ? "チャット一覧" : "会話を検索") {
                 if showingArchive {
-                    HomeButton(title: "会話履歴に戻る", symbol: "chevron.left") {
-                        searchFocused = false
-                        query = ""
-                        showingArchive = false
-                    }
-                } else if !split || !term.isEmpty {
-                    HomeButton(title: "閉じる", symbol: "xmark") { if term.isEmpty { close() } else { query = "" } }
+                    HomeButton(title: "チャット一覧に戻る", symbol: "chevron.left", action: leaveArchive)
+                } else if !term.isEmpty {
+                    HomeButton(title: "検索を閉じる", symbol: "xmark") { searchFocused = false; query = "" }
+                } else {
+                    HomeButton(title: "設定", symbol: "gearshape", action: settings)
                 }
             } trailing: {
                 if term.isEmpty && !showingArchive {
@@ -104,52 +142,70 @@ struct MobileHistory: View {
             HomeSearch(placeholder: showingArchive ? "アーカイブを検索" : "会話を検索", query: $query, focus: $searchFocused)
                 .onSubmit { searchFocused = false }
                 .homeColumn().padding(.top, 20)
-            List {
-                Group {
-                    if let error = model.sessionsError {
-                        ChatLoadFailure(title: "履歴を更新できませんでした", detail: error) {
-                            Task { await model.refreshSessions() }
-                        }.padding(.vertical, 16)
+            ScrollViewReader { proxy in
+                List {
+                    Group {
+                        if let error = model.sessionsError {
+                            ChatLoadFailure(title: "履歴を更新できませんでした", detail: error) {
+                                Task { await model.refreshSessions() }
+                            }.padding(.vertical, 16)
+                        }
+                        if model.isRefreshingSessions { ProgressView().frame(maxWidth: .infinity).padding(.top, 12) }
+                        if showingArchive {
+                            Text("この端末でアーカイブしたチャットです。")
+                                .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 16)
+                            if term.isEmpty {
+                                ForEach(source) { row($0) }
+                                if source.isEmpty && !canLoadMore && !model.isRefreshingSessions && model.sessionsError == nil {
+                                    Text("アーカイブしたチャットはありません。")
+                                        .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 24)
+                                }
+                            } else { matches }
+                        } else {
+                            if unlisted && term.isEmpty { current }
+                            drafts
+                            if term.isEmpty { archiveLink; projects; recent } else { matches }
+                        }
+                        if canLoadMore {
+                            Button("さらに前のチャットを読み込む") { Task { await model.loadOlderSessions() } }
+                                .frame(minHeight: 50).disabled(model.isRefreshingSessions)
+                        }
                     }
-                    if model.isRefreshingSessions { ProgressView().frame(maxWidth: .infinity).padding(.top, 12) }
-                    if showingArchive {
-                        Text("この端末でアーカイブしたチャットです。")
-                            .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 16)
-                        if term.isEmpty {
-                            ForEach(source) { row($0) }
-                            if source.isEmpty && !canLoadMore && !model.isRefreshingSessions && model.sessionsError == nil {
-                                Text("アーカイブしたチャットはありません。")
-                                    .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 24)
-                            }
-                        } else { matches }
-                    } else {
-                        drafts
-                        if term.isEmpty { archiveLink; projects; recent } else { matches }
-                    }
-                    if canLoadMore {
-                        Button("さらに前のチャットを読み込む") { Task { await model.loadOlderSessions() } }
-                            .frame(minHeight: 50).disabled(model.isRefreshingSessions)
-                    }
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
                 }
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            }
-            .id(showingArchive)
-            .listStyle(.plain)
-            .listRowSpacing(0)
-            .scrollContentBackground(.hidden)
-            .homeColumn()
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { await model.refreshSessions() }
-            if !showingArchive {
-                if term.isEmpty { account }
-                else {
-                    HomeAction(title: "会話履歴に戻る", color: HomeStyle.fill, foreground: HomeStyle.ink) { query = "" }
-                        .homeColumn().padding(.vertical, 12)
+                .id(showingArchive)
+                .listStyle(.plain)
+                .listRowSpacing(0)
+                .scrollContentBackground(.hidden)
+                .homeColumn()
+                .scrollDismissesKeyboard(.interactively)
+                .refreshable { await model.refreshSessions() }
+                // Show the row of the conversation the person comes back from.
+                .onChange(of: model.sessionID, initial: true) {
+                    if !split, let id = model.sessionID { proxy.scrollTo(id) }
                 }
             }
         }
+        .homeSwipeBack(enabled: showingArchive, leaveArchive)
+    }
+
+    private var current: some View {
+        Button(action: close) {
+            HStack(spacing: 14) {
+                Image(systemName: "bubble.left.fill").font(.title3).foregroundStyle(.tint).frame(width: 26)
+                Text(model.conversationTitle).font(.body.weight(.medium)).lineLimit(2)
+                Spacer(minLength: 2)
+                if model.isRunning { ProgressView().controlSize(.small).accessibilityLabel("生成中") }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 10)
+        .accessibilityHint("開いているチャットに戻ります")
     }
 
     @ViewBuilder private var archiveLink: some View {
@@ -160,21 +216,6 @@ struct MobileHistory: View {
             .buttonStyle(.plain)
             .padding(.top, 10)
         }
-    }
-
-    private var account: some View {
-        VStack(spacing: 8) {
-            Divider()
-            Button(action: settings) {
-                HStack(spacing: 16) {
-                    Image(systemName: "person").font(.title3)
-                        .frame(width: 46, height: 46).background(HomeStyle.fill, in: Circle())
-                    Text("アカウントと設定").font(.callout.weight(.semibold))
-                    Spacer()
-                    Image(systemName: "slider.horizontal.3").font(.title3)
-                }.frame(minHeight: 64).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-        }.homeColumn().padding(.bottom, 10)
     }
 
     private func heading(_ title: String) -> some View {
@@ -295,6 +336,9 @@ struct MobileHistory: View {
                     HStack {
                         Text(item.displayTitle).lineLimit(2).font(.body.weight(searching ? .semibold : .regular))
                         Spacer(minLength: 2)
+                        if model.isRunning && item.id == model.sessionID {
+                            ProgressView().controlSize(.small).accessibilityLabel("生成中")
+                        }
                         if model.hasDraft(for: item.id) { Text("下書き").foregroundStyle(.orange).font(.caption) }
                         if let date = item.updatedAt, searching || Calendar.current.isDateInToday(date) {
                             Text(Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened)
