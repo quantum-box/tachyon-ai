@@ -11,7 +11,7 @@ class BotScreenTest {
     @Test fun demoBotAnswersAndRetainsItsOwnDraft() {
         ui.waitUntil(5_000) { ui.onAllNodesWithText("オフラインデモを試す").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("オフラインデモを試す").performClick()
-        ui.onNodeWithText("Bot").performClick()
+        ui.onNodeWithContentDescription("Bot").performClick()
         ui.onNodeWithText("旅の案内人").performClick()
         ui.waitUntil(5_000) { ui.onAllNodesWithText("1件が進行中").fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("開発の仕事").performClick()

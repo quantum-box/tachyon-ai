@@ -31,6 +31,33 @@ internal class Workspace(
     var search by mutableStateOf("")
     var cloudKey by mutableStateOf<String?>(null)
     var newCloud by mutableStateOf(false)
+    /** Chosen for the next cloud session. */
+    var cloudRepo by mutableStateOf<CloudRepo?>(null)
+
+    /** Opens the chat before its first message. Text typed for another computer comes along. */
+    fun begin(place: Place, folder: String? = null, repo: CloudRepo? = null) {
+        val from = selected?.takeIf { it.creating }
+        val text = if (newCloud) drafts.cloud else from?.drafts?.get(NEW_DRAFT).orEmpty()
+        val target = (place as? Place.Mac)?.let { computers[it.id] ?: return }
+        if (from != null && from != target) {
+            from.drafts.remove(NEW_DRAFT)
+            from.models = null
+            from.creating = false
+        }
+        if (target != null) {
+            if (newCloud) drafts.cloud = ""
+            newCloud = false
+            if (folder != null) target.draftFolder = folder
+            if (text.isNotBlank()) target.drafts[NEW_DRAFT] = text
+            selected = target
+            target.creating = true
+        } else {
+            selected = null
+            if (repo != null) cloudRepo = repo
+            if (text.isNotBlank()) drafts.cloud = text
+            newCloud = true
+        }
+    }
 
     fun reconcile() {
         val hosts = directory.hosts ?: return
