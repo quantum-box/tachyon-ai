@@ -22,6 +22,7 @@ class ChatTest {
         )
         override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?) = flow {
             requests++
+            emit(Event.Accepted)
             emit(Event.User(task))
             emit(Event.Text("途中"))
             throw ApiError("通信エラー")
@@ -83,6 +84,53 @@ class ChatTest {
         chat.open(null, two.id)
         assertEquals("別", chat.draft)
         assertEquals(listOf(file), chat.activeFiles)
+        chat.close()
+    }
+
+    @Test fun onlyTheFirstAcceptedProjectTurnConsumesSelectedFiles() = runTest {
+        val selected = ProjectText("選択.txt", "資料")
+        val omitted = ProjectText("除外.txt", "対象外")
+        val project = ChatProject("p", "計画", "簡潔に", listOf(selected, omitted))
+        val attempts = mutableListOf<ChatProject?>()
+        val api = object : ChatApi by OfflineAfterCreation() {
+            override suspend fun history(id: String) = emptyList<Event>()
+            override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?) = flow {
+                assertEquals("new", id)
+                attempts.add(project)
+                if (attempts.size < 3) throw ApiError("未受付", 503)
+                emit(Event.Accepted)
+                emit(Event.Text("途中"))
+                throw ApiError("切断")
+            }
+        }
+        val chat = Chat(login, api, backgroundScope) {}
+        chat.book.load(null)
+        assertTrue(chat.book.save(project))
+        chat.open(null, project.id)
+        chat.includeFile(omitted, false)
+        chat.draft = "依頼"
+        chat.send()
+        runCurrent()
+        assertEquals(1, attempts.size)
+
+        chat.draft = (chat.turn as Turn.Interrupted).request
+        chat.send()
+        runCurrent()
+        val withSelection = project.copy(files = listOf(selected))
+        assertEquals(listOf(withSelection, withSelection), attempts)
+
+        chat.draft = (chat.turn as Turn.Interrupted).request
+        val emptySession = requireNotNull(chat.session)
+        chat.open(null)
+        chat.open(emptySession)
+        runCurrent()
+        chat.send()
+        runCurrent()
+        assertEquals(withSelection, attempts[2])
+        chat.draft = "続き"
+        chat.send()
+        runCurrent()
+        assertEquals(project.copy(files = emptyList()), attempts[3])
         chat.close()
     }
 

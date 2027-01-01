@@ -18,6 +18,8 @@ private fun String.supportsReasoning() =
 data class Session(val id: String, val name: String, val projectId: String? = null)
 
 sealed interface Event {
+    /** Successful HTTP response, even if the stream ends before the first message. */
+    data object Accepted : Event
     data class User(val text: String) : Event
     data class Text(val text: String, val completion: Boolean = false) : Event
     data class Options(val options: List<String>) : Event
@@ -90,7 +92,9 @@ class TachyonApi(
         if (model.supportsReasoning() && effort in listOf("low", "medium", "high")) {
             payload.put("reasoning_effort", effort)
         }
-        return tenant.stream(session(id).addPathSegment("execute").build(), payload) { it.events(live = true) }
+        return tenant.stream<Event>(session(id).addPathSegment("execute").build(), payload, opened = Event.Accepted) {
+            it.events(live = true)
+        }
     }
 }
 

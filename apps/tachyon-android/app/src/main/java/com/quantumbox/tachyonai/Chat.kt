@@ -15,7 +15,7 @@ data class Message(
 private fun MutableList<Message>.appendEvent(event: Event) {
     when (event) {
         is Event.User -> add(Message(SharedText.request(event.text), user = true))
-        is Event.Activity -> Unit
+        Event.Accepted, is Event.Activity -> Unit
         else -> {
             if (lastOrNull()?.user != false) add(Message(""))
             val previous = last()
@@ -59,6 +59,9 @@ class Chat(
     internal val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
     private data class DraftKey(val sessionId: String?, val projectId: String?)
     private val drafts = mutableMapOf<DraftKey, String>()
+    // A session can exist before its first execute is accepted. Preserve that
+    // session's exact selection, even when another chat starts in the same project.
+    private val pendingFiles = mutableMapOf<DraftKey, List<ProjectText>>()
     internal val book = ProjectBook()
     private var projectId by mutableStateOf<String?>(null)
     private val excluded = mutableStateMapOf<String, Set<ProjectText>>()
@@ -165,6 +168,7 @@ class Chat(
         turnJob = runRequest({ turn = Turn.LoadError(it) }) {
             val history = api.history(next.id)
             currentCoroutineContext().ensureActive()
+            if (history.isNotEmpty()) pendingFiles.remove(DraftKey(next.id, project))
             messages.addAll(buildList { history.forEach { appendEvent(it) } })
             turn = Turn.Ready
         }
@@ -175,8 +179,14 @@ class Chat(
         val task = draft.trim()
         if (task.isEmpty() || (turn !is Turn.Ready && turn !is Turn.Interrupted)) return
         val source = projectId
-        val first = session == null
-        val project = currentProject?.copy(files = if (first) activeFiles else emptyList())
+        val project = currentProject?.let { current ->
+            val existing = session
+            val files = if (existing == null) activeFiles else {
+                // Do not include a file added or replaced since the interrupted attempt.
+                pendingFiles[DraftKey(existing.id, source)].orEmpty().filter { it in current.files }
+            }
+            current.copy(files = files)
+        }
         val reasoning = effort.takeIf { selected.supportsEffort }
         draft = ""
         messages.add(Message(task, user = true))
@@ -188,12 +198,18 @@ class Chat(
             val id = session?.id ?: api.create(source).also {
                 currentCoroutineContext().ensureActive()
                 val created = Session(it, task.take(36), source)
+                if (project != null) {
+                    if (project.files.isNotEmpty()) pendingFiles[DraftKey(it, source)] = project.files
+                    excluded.remove(project.id)
+                }
                 session = created
                 sessions = listOf(created) + sessions.filterNot { old -> old.id == created.id }
             }
+            val key = DraftKey(id, source)
             api.execute(id, task, selected.id, reasoning, project).collect { event ->
                 currentCoroutineContext().ensureActive()
                 when (event) {
+                    Event.Accepted -> pendingFiles.remove(key)
                     is Event.User -> Unit
                     is Event.Activity -> turn = Turn.Streaming(event.text)
                     else -> {
@@ -203,7 +219,6 @@ class Chat(
                 }
             }
             if (messages.last().user) throw ApiError("返答がありませんでした。")
-            if (first && source != null) excluded.remove(source)
             turn = Turn.Ready
             refreshSessions()
         }

@@ -111,8 +111,9 @@ class ChatApiTest {
             data: {"type":"say","text":"after"}
         """.trimIndent()))
         val events = api.execute("s2", "テスト", "openai/gpt-6", "high").toList()
-        assertTrue(events[0] is Event.Activity && events[1] is Event.Activity)
-        assertEquals(listOf(Event.Text("あ"), Event.Text("い", true)), events.drop(2))
+        assertEquals(Event.Accepted, events.first())
+        assertTrue(events[1] is Event.Activity && events[2] is Event.Activity)
+        assertEquals(listOf(Event.Text("あ"), Event.Text("い", true)), events.drop(3))
         val request = server.takeRequest()
         assertEquals("POST", request.method)
         assertEquals("/v1/llms/sessions/s2/agent/execute", request.path)
@@ -132,7 +133,9 @@ class ChatApiTest {
     @Test fun neverReplaysFailedTurnEvenWhenRetryAfterIsZero() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0"))
         server.enqueue(MockResponse().setBody("data: {\"type\":\"done\"}\n\n"))
-        val error = runCatching { api.execute("s", "task", "other", "high").toList() }.exceptionOrNull()
+        val events = mutableListOf<Event>()
+        val error = runCatching { api.execute("s", "task", "other", "high").toList(events) }.exceptionOrNull()
+        assertTrue(events.isEmpty())
         assertTrue(error is ApiError)
         assertEquals(1, server.requestCount)
         assertFalse(JSONObject(server.takeRequest().body.readUtf8()).has("reasoning_effort"))
@@ -146,7 +149,7 @@ class ChatApiTest {
                 api.execute("s", "task", "other", null).toList(events)
             }.exceptionOrNull()
             assertTrue(error is ApiError)
-            assertEquals(listOf(Event.Text("partial")), events)
+            assertEquals(listOf(Event.Accepted, Event.Text("partial")), events)
         }
     }
 

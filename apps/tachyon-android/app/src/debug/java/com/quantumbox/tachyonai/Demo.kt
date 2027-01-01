@@ -29,6 +29,7 @@ private class Demo : ChatApi {
     override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?) = flow {
         val events = conversations.getValue(id)
         events.add(Event.User(task))
+        emit(Event.Accepted)
         val reply = when {
             "アイデア" in task -> "週末の朝に、近所のパン屋を巡ってみませんか。お気に入りのパンを一つ選び、公園でコーヒーと一緒に楽しむプランです。"
             "メール" in task -> "件名：打ち合わせのお礼\n\n本日はお時間をいただき、ありがとうございました。お話しした内容をまとめて、明日中にお送りします。"
