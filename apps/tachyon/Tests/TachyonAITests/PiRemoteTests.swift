@@ -1083,6 +1083,23 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertNil(library.connection)
     }
 
+    func testWorkOfABotNamesItsPullRequestOnceItIsMade() async throws {
+        let connection = try await open()
+        XCTAssertNil(connection.transcript?.session.bot)
+        func list(_ url: Any) {
+            mac.sessions[0]["bot"] = ["pull_request": url]
+            mac.send(["event": ["type": "sessions"]])
+        }
+        list(NSNull())
+        await eventually("bot") { connection.sessions?.first?.bot != nil }
+        XCTAssertNil(connection.sessions?.first?.bot?.link)
+        list("https://github.com/acme/app/pull/7")
+        await eventually("link") { connection.sessions?.first?.bot?.link?.path() == "/acme/app/pull/7" }
+        list("https://example.com/acme/app/pull/7")
+        await eventually("foreign") { connection.sessions?.first?.bot?.pullRequest?.contains("example.com") == true }
+        XCTAssertNil(connection.sessions?.first?.bot?.link)
+    }
+
     func testLargeMessagesPassBothWays() async throws {
         let connection = try await open()
         let long = String(repeating: "長い文章 ", count: 40_000)

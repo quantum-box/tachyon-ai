@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -330,12 +331,41 @@ private fun Sessions(mac: MacController) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(visible(row.optString("title")), maxLines = 2, overflow = TextOverflow.Ellipsis,
                         fontWeight = FontWeight.SemiBold)
+                    if (BotWork.from(row) != null) BotLabel()
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(visible(row.optString("folder_name")), Modifier.weight(1f).padding(end = 8.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         SessionState(row.optString("state"))
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotLabel() {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Glyph(R.drawable.ic_bot, size = 16.dp, tint = MaterialTheme.colorScheme.primary)
+        Text("Botの依頼", Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+/** Takes the place of the message bar. */
+@Composable
+private fun BotWorkNote(work: BotWork) {
+    val links = LocalUriHandler.current
+    Surface(Modifier.fillMaxWidth().padding(vertical = 10.dp), shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            BotLabel()
+            Text("ここでは内容を見られます。続きの指示は Bot の会話から送ってください。",
+                style = MaterialTheme.typography.bodyMedium)
+            work.pullRequest?.let { url ->
+                TextButton(onClick = { runCatching { links.openUri(url) } }, contentPadding = PaddingValues(0.dp)) {
+                    Text("PR を開く")
                 }
             }
         }
@@ -412,24 +442,30 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
             }
         }
     }
-    AutoModeStatus(mac, session)
-    val stop = session.state == "running" && draft.isBlank()
-    Box(Modifier.padding(vertical = 10.dp)) {
-        MessageBar(chat, draft, { mac.drafts[session.id] = it }, "Mac に依頼",
-            actionLabel = if (stop) "作業を停止" else "Mac に送信",
-            enabled = !mac.busy && (stop || draft.isNotBlank()),
-            action = {
-                if (stop) mac.abort() else {
-                    focus.clearFocus()
-                    mac.prompt()
+    if (session.bot != null) {
+        // The pull request is made after the phone opened the work.
+        val row = mac.sessions.firstOrNull { it.optString("id") == session.id }
+        BotWorkNote(row?.let(BotWork::from) ?: session.bot)
+    } else {
+        AutoModeStatus(mac, session)
+        val stop = session.state == "running" && draft.isBlank()
+        Box(Modifier.padding(vertical = 10.dp)) {
+            MessageBar(chat, draft, { mac.drafts[session.id] = it }, "Mac に依頼",
+                actionLabel = if (stop) "作業を停止" else "Mac に送信",
+                enabled = !mac.busy && (stop || draft.isNotBlank()),
+                action = {
+                    if (stop) mac.abort() else {
+                        focus.clearFocus()
+                        mac.prompt()
+                    }
+                },
+                dictate = { text -> mac.drafts[session.id] = listOf(mac.drafts[session.id].orEmpty(), text)
+                    .filter(String::isNotBlank).joinToString("\n") },
+                stop = stop, voiceEnabled = !mac.busy, controlsOnFocus = true) {
+                MacInputControls(session.model, session.mode, !mac.busy, mac.supportsAiReview, mac::listModels) { target ->
+                    if (target == MacMode.Confirm) mac.mode(session, target, verified = false)
+                    else switching = target
                 }
-            },
-            dictate = { text -> mac.drafts[session.id] = listOf(mac.drafts[session.id].orEmpty(), text)
-                .filter(String::isNotBlank).joinToString("\n") },
-            stop = stop, voiceEnabled = !mac.busy, controlsOnFocus = true) {
-            MacInputControls(session.model, session.mode, !mac.busy, mac.supportsAiReview, mac::listModels) { target ->
-                if (target == MacMode.Confirm) mac.mode(session, target, verified = false)
-                else switching = target
             }
         }
     }
