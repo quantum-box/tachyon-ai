@@ -70,7 +70,7 @@ struct CloudSessionScreen: View {
                 .homeColumn().frame(maxHeight: .infinity)
             }
         }
-        .task(id: phase == .active) {
+        .task(id: phase == .active ? jobID : nil) {
             guard phase == .active else { return }
             // Creation returns an id before the list necessarily contains it.
             for retry in 0...3 where session == nil {
@@ -79,8 +79,12 @@ struct CloudSessionScreen: View {
                 await cloud.refresh()
                 if cloud.problem != nil { return }
             }
-            while session?.latest.active == true {
+        }
+        .task(id: phase == .active ? session?.pollingID : nil) {
+            guard phase == .active else { return }
+            while session?.pollingID != nil {
                 do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                guard !Task.isCancelled else { return }
                 await cloud.refresh(polling: true)
             }
         }
