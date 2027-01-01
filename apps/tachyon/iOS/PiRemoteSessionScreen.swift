@@ -54,7 +54,7 @@ struct PiRemoteSessionScreen: View {
     private var conversation: some View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaBar(edge: .top, spacing: 0) { place }
+            .safeAreaBar(edge: .top, spacing: 0) { place.homeTitleBackdrop() }
             .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
             .onChange(of: session?.id) { changes = nil }
             .task(id: [session?.id, session?.state.rawValue, connection.online ? "online" : nil,

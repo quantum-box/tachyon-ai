@@ -103,9 +103,11 @@ enum HomeSwipe {
 extension View {
     /// For a cover with its own back button. The cover leaves the way it came.
     func homeSwipeBack(enabled: Bool = true, _ back: @escaping () -> Void) -> some View {
-        gesture(HomeEdgePan(enabled: enabled, changed: { _ in }, ended: { velocity in
-            if let velocity, velocity > 0 { back() }
-        }))
+        // The margin beside the content has to take the touch too.
+        contentShape(Rectangle())
+            .gesture(HomeEdgePan(enabled: enabled, changed: { _ in }, ended: { velocity in
+                if let velocity, velocity > 0 { back() }
+            }))
     }
 }
 
