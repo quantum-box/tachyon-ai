@@ -169,6 +169,10 @@ final class PiRemoteConnection {
     private(set) var aborting = false
 
     @ObservationIgnored private let attempts: PiRemoteWorkAttempts
+    /// Drafts on their way to the work of a Bot, by session.
+    @ObservationIgnored private var working: [String: String] = [:]
+    /// What to keep when the screens close. Sending one of `working` again is safe.
+    var unsent: [String: String] { drafts.merging(working) { draft, _ in draft } }
     /// The end of the conversation when an accepted text was first tried.
     @ObservationIgnored private var acceptedAfter: [String: String?] = [:]
     @ObservationIgnored private let api: PiRemoteAPI
@@ -234,6 +238,7 @@ final class PiRemoteConnection {
         folders = []
         drafts = [:]
         sending = [:]
+        working = [:]
         accepted = [:]
         notice = nil
     }
@@ -605,9 +610,13 @@ final class PiRemoteConnection {
         let attempt: PiRemoteWorkAttempts.Attempt = attempts.last[job].flatMap { $0.text == text ? $0 : nil }
             ?? (text, UUID().uuidString, transcript?.items.last?.id)
         attempts.last[job] = attempt
+        working[id] = draft
+        defer { working[id] = nil }
         do {
             guard text.utf8.count <= 4096 else { throw PiRemoteFailure.tooLarge }
             try await api.continueWork(job: job, text: text, id: attempt.id)
+            // The draft was kept when the screens closed, so its id is too.
+            guard status != .stopped("") else { return }
             attempts.last[job] = nil
             guard openID == id else { return }
             acceptedAfter[id] = attempt.end

@@ -103,6 +103,8 @@ final class PiRemoteFakeMac {
     /// What the server was given for the work of a Bot.
     private(set) var worked: [(job: String, text: String, id: String)] = []
     var workFailure: Error?
+    /// Runs before the server answers.
+    var whileWorking: (() -> Void)?
     /// Runs after a request was answered.
     var after: ((Request) -> Void)?
 
@@ -119,6 +121,7 @@ final class PiRemoteFakeMac {
             try JSONSerialization.data(withJSONObject: serve(body))
         }, work: { [self] job, body in
             worked.append((job, body["message"] as? String ?? "", body["request_id"] as? String ?? ""))
+            whileWorking?()
             if let workFailure { throw workFailure }
         })
     }

@@ -1301,6 +1301,33 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertEqual(Set(mac.worked.map(\.id)).count, 1)
     }
 
+    func testLeavingWhileAMessageToTheWorkIsSentKeepsIt() async throws {
+        mac.sessions = [PiRemoteFakeMac.session("s1", "最初").merging(["bot": ["job": "J1", "pull_request": NSNull()]]) { $1 }]
+        for failure in [URLError(.networkConnectionLost), nil] {
+            let sent = mac.worked.count
+            let first = try await open()
+            first.drafts["s1"] = "色も直して"
+            mac.workFailure = failure
+            mac.whileWorking = { [library] in
+                library?.presented = false
+                library?.follow()
+            }
+            await first.send()
+            XCTAssertTrue(library.connections.isEmpty)
+
+            mac.workFailure = nil
+            mac.whileWorking = nil
+            let second = try await open()
+            XCTAssertEqual(second.drafts["s1"], "色も直して")
+            await second.send()
+            XCTAssertNil(second.drafts["s1"])
+            XCTAssertEqual(mac.worked.count, sent + 2)
+            XCTAssertEqual(Set(mac.worked[sent...].map(\.id)).count, 1)
+            library.presented = false
+            library.follow()
+        }
+    }
+
     func testWorkOfABotGoesOnThroughTheServer() async throws {
         mac.sessions = [PiRemoteFakeMac.session("s1", "最初").merging(["bot": ["job": "J1", "pull_request": NSNull()]]) { $1 }]
         mac.items["s1"] = [["id": "i1", "kind": "user", "text": "直して"]]

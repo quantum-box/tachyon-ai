@@ -472,7 +472,8 @@ final class PiRemoteLibrary {
     private func disconnect(_ id: String) {
         guard let current = connections.removeValue(forKey: id) else { return }
         if connection === current { connection = nil }
-        if !current.drafts.isEmpty { drafts[id] = current.drafts }
+        let unsent = current.unsent
+        if !unsent.isEmpty { drafts[id] = unsent }
         current.end()
     }
 
