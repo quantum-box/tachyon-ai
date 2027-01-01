@@ -18,7 +18,6 @@ internal sealed interface MarkdownBlock {
     companion object {
         private val fence = Regex("^(`{3,}|~{3,})([^`]*)$")
         private val heading = Regex("^(#{1,6})\\s+(.*?)(?:\\s+#+)?$")
-        private val rule = Regex("^([-*_])(?:\\s*\\1){2,}$")
         private val item = Regex("^([ \\t]*)(?:([-*+])|(\\d{1,3})[.)])[ \\t]+(.*)$")
         private val separator = Regex("^:?-+:?$")
         private val task = Regex("^\\[([ xX])\\] ")
@@ -71,7 +70,7 @@ internal sealed interface MarkdownBlock {
                             flush()
                             blocks += Heading(title.groupValues[1].length, title.groupValues[2])
                         }
-                        rule.matches(trimmed) -> { flush(); blocks += Rule }
+                        isRule(trimmed) -> { flush(); blocks += Rule }
                         entry != null -> {
                             val (space, bullet, number, text) = entry.destructured
                             val indent = (space.length + space.count { it == '\t' }) / 2
@@ -112,22 +111,28 @@ internal sealed interface MarkdownBlock {
             return blocks
         }
 
+        private fun isRule(line: String): Boolean {
+            val marks = line.filterNot(Char::isWhitespace)
+            return marks.length >= 3 && marks[0] in "-*_" && marks.all { it == marks[0] }
+        }
+
         /** Splits a table row, except at an escaped bar or one inside inline code. */
         private fun cells(row: String): List<String> {
             val cells = mutableListOf(StringBuilder())
-            var code = false
             var at = 0
             while (at < row.length) {
-                val c = row[at]
+                val ticks = if (row[at] == '`') MarkdownInline.run(row, at) else 0
+                val end = if (ticks > 0) MarkdownInline.closingTicks(row, at + ticks, ticks) else -1
                 when {
-                    c == '\\' && row.getOrNull(at + 1) == '|' -> { cells.last().append('|'); at++ }
-                    c == '|' && !code -> cells += StringBuilder()
-                    else -> {
-                        if (c == '`' && (code || row.indexOf('`', at + 1) >= 0)) code = !code
-                        cells.last().append(c)
+                    ticks > 0 -> {
+                        val next = if (end >= 0) end + ticks else at + ticks
+                        cells.last().append(row.substring(at, next).replace("\\|", "|"))
+                        at = next
                     }
+                    row.startsWith("\\|", at) -> { cells.last().append('|'); at += 2 }
+                    row[at] == '|' -> { cells += StringBuilder(); at++ }
+                    else -> cells.last().append(row[at++])
                 }
-                at++
             }
             return cells.map { it.toString().trim() }
         }
@@ -140,7 +145,6 @@ internal data class MarkdownSpan(val text: String, val styles: Set<MarkdownStyle
 
 /** Bold, italics, strikethrough, inline code and links inside one block. */
 internal object MarkdownInline {
-    private val link = Regex("\\[([^\\[\\]]*)\\]\\(<?([^\\s()<>]*(?:\\([^\\s()<>]*\\)[^\\s()<>]*)*)>?(?:\\s+\"[^\"]*\")?\\)")
     private val scheme = Regex("https?://")
 
     fun parse(text: String): List<MarkdownSpan> = spans(text, emptySet(), null)
@@ -185,12 +189,11 @@ internal object MarkdownInline {
                 continue
             }
             if (target == null && (c == '[' || c == '!' && text.getOrNull(at + 1) == '[')) {
-                val match = link.matchAt(text, if (c == '!') at + 1 else at)
-                if (match != null) {
+                val found = link(text, if (c == '!') at + 1 else at)
+                if (found != null) {
                     flush()
-                    val (label, url) = match.destructured
-                    out += spans(label.ifEmpty { url }, styles(), url)
-                    at = match.range.last + 1
+                    out += spans(found.label.ifEmpty { found.url }, styles(), found.url)
+                    at = found.end
                     continue
                 }
             }
@@ -212,7 +215,7 @@ internal object MarkdownInline {
                     continue
                 }
             }
-            val tripled = run(text, at) % 2 == 1 && open.lastOrNull()?.first == c.toString()
+            val tripled = open.lastOrNull()?.first == c.toString() && run(text, at) % 2 == 1
             val mark = if (tripled) c.toString() to MarkdownStyle.Italic else mark(text, at)
             if (mark != null) {
                 val (token, style) = mark
@@ -239,13 +242,13 @@ internal object MarkdownInline {
         return out
     }
 
-    private fun run(text: String, from: Int): Int {
+    fun run(text: String, from: Int): Int {
         var end = from
         while (end < text.length && text[end] == text[from]) end++
         return end - from
     }
 
-    private fun closingTicks(text: String, from: Int, ticks: Int): Int {
+    fun closingTicks(text: String, from: Int, ticks: Int): Int {
         var at = text.indexOf('`', from)
         while (at >= 0) {
             val length = run(text, at)
@@ -297,6 +300,42 @@ internal object MarkdownInline {
     }
 
     /** A sentence's own punctuation is not part of the address. */
+    private class Link(val label: String, val url: String, val end: Int)
+
+    /** `[label](url "title")`, where the address may hold one level of brackets. */
+    private fun link(text: String, from: Int): Link? {
+        var at = from + 1
+        while (at < text.length && text[at] != ']') {
+            if (text[at] == '[') return null
+            at++
+        }
+        if (!text.startsWith("](", at)) return null
+        val label = text.substring(from + 1, at)
+        at += 2
+        if (text.getOrNull(at) == '<') at++
+        val start = at
+        var nested = false
+        while (at < text.length && !text[at].isWhitespace() && text[at] !in "<>") {
+            if (text[at] == '(') {
+                if (nested) return null
+                nested = true
+            } else if (text[at] == ')') {
+                if (!nested) break
+                nested = false
+            }
+            at++
+        }
+        val url = text.substring(start, at)
+        if (text.getOrNull(at) == '>') at++
+        val space = at
+        while (text.getOrNull(at)?.isWhitespace() == true) at++
+        if (at > space && text.getOrNull(at) == '"') {
+            at = text.indexOf('"', at + 1) + 1
+            if (at == 0) return null
+        } else at = space
+        return if (!nested && text.getOrNull(at) == ')') Link(label, url, at + 1) else null
+    }
+
     private fun address(text: String, at: Int): String? {
         if (scheme.matchAt(text, at) == null) return null
         // Ends where Japanese text goes on without a space.

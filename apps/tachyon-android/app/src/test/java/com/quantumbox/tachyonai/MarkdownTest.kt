@@ -56,6 +56,11 @@ class MarkdownTest {
         assertEquals(listOf(Code("rust", "fn main() {")), blocks("```rust\nfn main() {"))
     }
 
+    @Test fun aBarInsideCodeDoesNotSplitTheCell() {
+        assertEquals(listOf(Table(listOf(listOf("``a|b``", "c"), listOf("`a|b`", "d"), listOf("`a", "e")))),
+            blocks("| ``a|b`` | c |\n| `a\\|b` | d |\n| `a | e |"))
+    }
+
     @Test fun ordinaryTextIsNotABlock() {
         for (text in listOf("#タグ", "-5度", "1.5倍", "| だけ", "2026年", "")) {
             assertEquals(if (text.isEmpty()) emptyList() else listOf(Paragraph(text)), blocks(text))
@@ -87,6 +92,7 @@ class MarkdownTest {
         assertEquals("(<https://a.jp/>{https://a.jp/}).", inline("(https://a.jp/)."))
         assertEquals("<https://a.jp/2>{https://a.jp/2}へ", inline("<https://a.jp/2>へ"))
         assertEquals("<https://a.jp/i.png>{図}", inline("![図](https://a.jp/i.png)"))
+        assertEquals("</a>{題}", inline("[題](/a \"説明\")"))
     }
 
     @Test fun onlyWebAndMailLinksOpen() {
@@ -96,9 +102,10 @@ class MarkdownTest {
 
     @Test fun aLongReplyIsReadQuickly() {
         val start = System.nanoTime()
-        for (piece in listOf("**太字** と `code` と [a](https://a.jp)\n", "[", "*a ", "`a ", "**a ", "(https://a.jp/")) {
-            blocks(piece.repeat(40_000 / piece.length)).forEach { if (it is Paragraph) MarkdownInline.parse(it.text) }
+        for (piece in listOf("**太字** と `code` と [a](https://a.jp)\n", "[", "*a ", "`a ", "**a ", "(https://a.jp/", "a", "*", "_", "`", "()", "- ")) {
+            blocks("[a](" + piece.repeat(40_000 / piece.length)).forEach { if (it is Paragraph) MarkdownInline.parse(it.text) }
         }
+        assertEquals(listOf(Rule), blocks("- ".repeat(20_000)))
         assertTrue((System.nanoTime() - start) / 1e9 < 5)
     }
 }

@@ -220,7 +220,7 @@ enum MarkdownInline {
                 at += url.count
                 continue
             }
-            let tripled = run(text, at) % 2 == 1 && open.last?.token == String(c)
+            let tripled = open.last?.token == String(c) && run(text, at) % 2 == 1
             if let mark = tripled ? Mark(token: String(c), style: .emphasized) : mark(text, at) {
                 let opened = open.lastIndex { $0.token == mark.token }
                 if let opened, canClose(text, at, mark.token) {
@@ -247,13 +247,13 @@ enum MarkdownInline {
         return out
     }
 
-    private static func run(_ text: [Character], _ from: Int) -> Int {
+    static func run(_ text: [Character], _ from: Int) -> Int {
         var end = from
         while end < text.count, text[end] == text[from] { end += 1 }
         return end - from
     }
 
-    private static func closingTicks(_ text: [Character], _ from: Int, _ ticks: Int) -> Int? {
+    static func closingTicks(_ text: [Character], _ from: Int, _ ticks: Int) -> Int? {
         var at = from
         while at < text.count {
             guard text[at] == "`" else { at += 1; continue }
@@ -490,20 +490,20 @@ enum MarkdownBlock: Equatable {
     /// Splits a table row, except at an escaped bar or one inside inline code.
     private static func cells(_ row: [Character]) -> [String] {
         var cells = [""]
-        var code = false
         var at = 0
         while at < row.count {
-            let c = row[at]
-            if c == "\\", at + 1 < row.count, row[at + 1] == "|" {
+            if row[at] == "`" {
+                let ticks = MarkdownInline.run(row, at)
+                let next = MarkdownInline.closingTicks(row, at + ticks, ticks).map { $0 + ticks } ?? at + ticks
+                cells[cells.count - 1] += String(row[at..<next]).replacingOccurrences(of: "\\|", with: "|")
+                at = next
+            } else if row[at] == "\\", at + 1 < row.count, row[at + 1] == "|" {
                 cells[cells.count - 1].append("|")
-                at += 1
-            } else if c == "|", !code {
-                cells.append("")
+                at += 2
             } else {
-                if c == "`", code || row[(at + 1)...].contains("`") { code.toggle() }
-                cells[cells.count - 1].append(c)
+                if row[at] == "|" { cells.append("") } else { cells[cells.count - 1].append(row[at]) }
+                at += 1
             }
-            at += 1
         }
         return cells.map { $0.trimmingCharacters(in: .whitespaces) }
     }

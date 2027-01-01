@@ -63,6 +63,11 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(MarkdownBlock.parse("```rust\nfn main() {"), [.code(language: "rust", text: "fn main() {")])
     }
 
+    func testABarInsideCodeDoesNotSplitTheCell() {
+        XCTAssertEqual(MarkdownBlock.parse("| ``a|b`` | c |\n| `a\\|b` | d |\n| `a | e |"),
+                       [.table([["``a|b``", "c"], ["`a|b`", "d"], ["`a", "e"]])])
+    }
+
     func testOrdinaryTextIsNotABlock() {
         for text in ["#タグ", "-5度", "1.5倍", "| だけ", "2026年"] {
             XCTAssertEqual(MarkdownBlock.parse(text), [.paragraph(text)])
@@ -104,8 +109,8 @@ final class MarkdownTests: XCTestCase {
 
     func testALongReplyIsReadQuickly() {
         let start = Date()
-        for piece in ["**太字** と `code` と [a](https://a.jp)\n", "[", "*a ", "`a ", "**a ", "(https://a.jp/"] {
-            for case .paragraph(let text) in MarkdownBlock.parse(String(repeating: piece, count: 10_000 / piece.count)) {
+        for piece in ["**太字** と `code` と [a](https://a.jp)\n", "[", "*a ", "`a ", "**a ", "(https://a.jp/", "a", "*", "_", "`", "()", "- "] {
+            for case .paragraph(let text) in MarkdownBlock.parse("[a](" + String(repeating: piece, count: 10_000 / piece.count)) {
                 _ = MarkdownInline.parse(text)
             }
         }
