@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -152,6 +153,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             mac?.creating == true -> if (!mac.busy) { mac.models = null; mac.creating = false }
             work.newCloud -> work.newCloud = false
             work.cloudKey != null -> work.cloudKey = null
+            work.archive -> work.archive = false
             work.management -> {
                 if (directory.digits != null) { directory.close(); directory.refresh() }
                 work.management = false
@@ -181,10 +183,25 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
         }
         // The cloud history and all live connections belong to this unlocked composition.
         val cloud = remember { chat.tenantApi?.let(::WorkspaceCloud) }
+        val archivedCloud = remember { chat.tenantApi?.let { WorkspaceCloud(it, archived = true) } }
         val cloudScope = rememberCoroutineScope()
         fun reloadCloud(more: Boolean = false) {
             cloudScope.launch {
                 try { cloud?.refresh(more) } catch (_: AuthExpired) { chat.expire() }
+            }
+        }
+        fun moveCloud(from: WorkspaceCloud, session: CloudSession) {
+            cloudScope.launch {
+                try {
+                    from.move(session)
+                    (if (from === cloud) archivedCloud else cloud)?.refresh()
+                } catch (_: AuthExpired) {
+                    chat.expire()
+                } catch (e: Exception) {
+                    ensureActive()
+                    work.failure = if (e is ApiError && e.status == 409) "作業中の会話はアーカイブできません。"
+                        else "操作できませんでした。一覧を更新して確かめてください。"
+                }
             }
         }
         LaunchedEffect(cloud) { reloadCloud() }
@@ -211,11 +228,14 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             cloud != null && (work.cloudKey != null || work.newCloud) -> {
                 CloudScreen(chat, cloud, work, exit, verify = { action -> access.verify(fresh = true, action = action) })
             }
+            work.archive -> WorkspaceArchive(chat, work, archivedCloud, exit) { moveCloud(requireNotNull(archivedCloud), it) }
             else -> {
-                WorkspaceHome(chat, work, cloud, refresh = { work.refresh(); reloadCloud() }, more = { reloadCloud(true) })
+                WorkspaceHome(chat, work, cloud, refresh = { work.refresh(); reloadCloud() }, more = { reloadCloud(true) },
+                    archiveCloud = { moveCloud(requireNotNull(cloud), it) })
                 MobileTabs(chat)
             }
         }
+        RemovalDialogs(work)
     }
 }
 

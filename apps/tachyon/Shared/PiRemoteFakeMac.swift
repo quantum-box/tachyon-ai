@@ -90,6 +90,8 @@ final class PiRemoteFakeMac {
     var supportsAIReview = true
     var supportsModelChoice = true
     var supportsModeChoice = true
+    var supportsArchive = true
+    var archived: Set<String> = []
     /// Where the phones take notices, by key.
     private(set) var tokens: [String: String] = [:]
     var models: [[String: Any]] = [["provider": "anthropic", "id": "claude-opus-5-6", "name": "Claude Opus 5.6"]]
@@ -273,8 +275,22 @@ final class PiRemoteFakeMac {
             if supportsAIReview, modes != nil { hello["aiReview"] = true }
             if supportsModelChoice { hello["model_selection"] = true }
             if supportsModeChoice { hello["mode_selection"] = true }
+            if supportsArchive { hello["session_archive"] = true }
             return hello
-        case "sessions.list": return ["sessions": sessions]
+        case "sessions.list":
+            let wanted = request.params["archived"] as? Bool == true
+            return ["sessions": sessions.filter { archived.contains($0["id"] as? String ?? "") == wanted }]
+        case "session.archive", "session.delete":
+            guard supportsArchive, let index = sessions.firstIndex(where: { $0["id"] as? String == id }) else {
+                throw Refusal(code: "not_found")
+            }
+            let deleting = request.method == "session.delete"
+            let hiding = request.params["archived"] as? Bool ?? deleting
+            guard !hiding || sessions[index]["state"] as? String == "idle",
+                  !deleting || sessions[index]["in_terminal"] as? Bool != true else { throw Refusal(code: "busy") }
+            if hiding && !deleting { archived.insert(id) } else { archived.remove(id) }
+            if deleting { sessions.remove(at: index) }
+            return [:]
         case "session.open":
             guard let session = sessions.first(where: { $0["id"] as? String == id }) else { throw Refusal(code: "not_found") }
             if opened != id { opened = id }

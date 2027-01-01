@@ -9,6 +9,8 @@ internal data class MacPower(val percent: Int, val plugged: Boolean) {
     val description get() = "電池 ${percent}%" + if (plugged) "・電源接続中" else ""
 }
 
+internal class MacRefused(val code: String?, message: String) : ApiError(message)
+
 /** What a new session in a folder could use. Not every Mac tells the default. */
 internal class FolderModels(val rows: List<JSONObject>, val usual: MacModel?)
 
@@ -33,6 +35,11 @@ internal class MacController(
         private set
     var supportsModeChoice by mutableStateOf(false)
         private set
+    var supportsArchive by mutableStateOf(false)
+        private set
+    /** What the person put away. Null until it was asked for. */
+    var archived by mutableStateOf<List<JSONObject>?>(null)
+        private set
     /** The empty chat of a session that starts with its first message. */
     var creating by mutableStateOf(false)
     var draftFolder by mutableStateOf<String?>(null)
@@ -55,7 +62,7 @@ internal class MacController(
     private val waiting = mutableMapOf<String, CompletableDeferred<JSONObject>>()
     private var opening: MutableList<JSONObject>? = null
 
-    private fun perform(block: suspend () -> Unit) {
+    private fun perform(failed: (String) -> Unit = { problem = it }, block: suspend () -> Unit) {
         if (busy || opening != null) return
         busy = true
         problem = null
@@ -66,8 +73,8 @@ internal class MacController(
                 currentCoroutineContext().ensureActive()
                 when (e) {
                     is AuthExpired -> expire()
-                    is ApiError -> problem = e.message
-                    else -> problem = "Mac と通信できませんでした。操作を繰り返す前に Mac 側の状態を確認してください。"
+                    is ApiError -> failed(e.message.orEmpty())
+                    else -> failed("Mac と通信できませんでした。操作を繰り返す前に Mac 側の状態を確認してください。")
                 }
             } finally {
                 if (isActive) busy = false
@@ -134,6 +141,8 @@ internal class MacController(
         supportsAiReview = false
         supportsModelChoice = false
         supportsModeChoice = false
+        supportsArchive = false
+        archived = null
         starting = null
         power = null
         session = null
@@ -193,7 +202,7 @@ internal class MacController(
                             if (message.has("id")) {
                                 val answer = waiting[message.getString("id")] ?: continue
                                 if (!message.isNull("error")) {
-                                    answer.completeExceptionally(ApiError(refusal(message.optJSONObject("error"))))
+                                    answer.completeExceptionally(refusal(message.optJSONObject("error")))
                                 } else answer.complete(message.getJSONObject("result"))
                             } else if (message.has("event")) {
                                 val event = message.getJSONObject("event")
@@ -220,6 +229,7 @@ internal class MacController(
                     supportsAiReview = hello.opt("aiReview") == true
                     supportsModelChoice = hello.opt("model_selection") == true
                     supportsModeChoice = hello.opt("mode_selection") == true
+                    supportsArchive = hello.opt("session_archive") == true
                     folders = hello.objects("folders")
                     update.trySend(Unit)
                     for (signal in update) {
@@ -238,13 +248,50 @@ internal class MacController(
         }
     }
 
-    private fun refusal(error: JSONObject?) = when (error?.optString("code")) {
+    private fun refusal(error: JSONObject?) = MacRefused(error?.optString("code"), when (error?.optString("code")) {
         "chatgpt_login" -> "Mac で ChatGPT のログインを確かめられませんでした。Mac でログインし直すか、別のモデルを選んでください。"
         "model_unavailable" -> "このモデルは使えませんでした。別のモデルを選んでください。"
         else -> "Mac が操作を受け付けませんでした。状態を更新してください。"
-    }
+    })
 
     fun refreshSessions() = perform { sessions = call("sessions.list").objects("sessions") }
+
+    /** Null, or why the list could not be read. */
+    suspend fun loadArchived(): String? {
+        if (!supportsArchive) return null
+        return try {
+            archived = call("sessions.list", JSONObject().put("archived", true)).objects("sessions")
+            null
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            "アーカイブした会話を Mac から読み込めませんでした。"
+        }
+    }
+
+    private fun putAway(method: String, params: JSONObject, failed: (String) -> Unit, done: () -> Unit) = perform(failed) {
+        if (!supportsArchive) throw ApiError("Mac の pi-remote を更新してください。")
+        try {
+            call(method, params)
+        } catch (e: MacRefused) {
+            throw if (e.code == "busy") ApiError(
+                "作業中の会話と、Mac のターミナルで開いている会話は片付けられません。終わってからもう一度お試しください。") else e
+        }
+        done()
+    }
+
+    /** Only the list changes. The Mac tells every phone, which brings a restored session back. */
+    fun setArchived(id: String, on: Boolean, failed: (String) -> Unit) =
+        putAway("session.archive", JSONObject().put("session", id).put("archived", on), failed) {
+            if (on) sessions = sessions.filterNot { it.optString("id") == id }
+            else archived = archived?.filterNot { it.optString("id") == id }
+        }
+
+    /** Removes the conversation from the Mac for good. Its folder stays. */
+    fun delete(id: String, failed: (String) -> Unit) = putAway("session.delete", JSONObject().put("session", id), failed) {
+        sessions = sessions.filterNot { it.optString("id") == id }
+        archived = archived?.filterNot { it.optString("id") == id }
+        drafts.remove(id)
+    }
 
     private suspend fun load(id: String) {
         val buffer = mutableListOf<JSONObject>()

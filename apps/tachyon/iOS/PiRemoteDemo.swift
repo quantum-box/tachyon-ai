@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The Mac screens against a scripted Mac in memory, for looking at them in the
 /// Simulator: launch with `--pi-remote-demo`, and optionally `empty`, `pair`, `offline`,
-/// `stopped`, `failing`, `session`, `bot`, `new`, `busy` or `locked`. It uses the real Keychain under its own name.
+/// `stopped`, `failing`, `session`, `bot`, `new`, `busy`, `archive` or `locked`. It uses the real Keychain under its own name.
 @MainActor
 final class PiRemoteDemo {
     static let shared: PiRemoteDemo? = {
@@ -47,6 +47,7 @@ final class PiRemoteDemo {
         case "stopped": mac.refusal = PiRemoteClosed(code: 4004)
         default: break
         }
+        if scene == "archive" { library.path = [.archive] }
         if ["session", "bot", "new", "busy", "offline", "stopped", "failing"].contains(scene) {
             library.path = [.mac(mac.hostID)] + (scene == "new" ? [.new] : scene == "session" || scene == "busy" ? [.session("s1")] : scene == "bot" ? [.session("s4")] : [])
         }
@@ -116,6 +117,7 @@ final class PiRemoteDemo {
         mac.items["s4"] = [["id": "1", "kind": "user", "text": "ログイン画面の文言を直してください。"],
                            ["id": "2", "kind": "tool", "name": "edit", "title": "LoginScreen.swift", "status": "done", "output": "", "diff": change],
                            ["id": "3", "kind": "assistant", "done": true, "text": "文言を直しました。"]]
+        if scene == "archive" { mac.archived = ["s3", "s4"] }
         if scene == "session" { mac.power = ["percent": 12, "plugged": false] }
         if scene == "busy" { mac.power = ["percent": 84, "plugged": true] }
         if scene == "busy" {

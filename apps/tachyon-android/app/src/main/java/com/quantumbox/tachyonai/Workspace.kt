@@ -31,6 +31,12 @@ internal class Workspace(
     var search by mutableStateOf("")
     var cloudKey by mutableStateOf<String?>(null)
     var newCloud by mutableStateOf(false)
+    var archive by mutableStateOf(false)
+    /** The session to delete once the person agreed, and why an action on a session failed. */
+    var deleting by mutableStateOf<Deletion?>(null)
+    var failure by mutableStateOf<String?>(null)
+
+    class Deletion(val title: String, val run: () -> Unit)
 
     fun reconcile() {
         val hosts = directory.hosts ?: return
@@ -77,6 +83,9 @@ internal class Workspace(
         filter = null
         search = ""
         newCloud = false
+        archive = false
+        deleting = null
+        failure = null
         cloudKey = null
     }
 }

@@ -51,6 +51,31 @@ class WorkspaceCloudTest {
         assertEquals("/v1/agent/cloud-coding-jobs/j2/cancel", stop.path)
     }
 
+    @Test fun archivingPatchesTheSessionAndListsOnlyWhatIsPutAway() = runBlocking {
+        val api = TenantApi("tenant", { "access" }, server.url("/"))
+        server.enqueue(MockResponse().setBody("""{"capabilities":$caps,"jobs":[$first]}"""))
+        cloud.refresh()
+        server.takeRequest()
+        server.enqueue(MockResponse().setBody("{}"))
+        server.enqueue(MockResponse().setBody("""{"capabilities":$caps,"jobs":[]}"""))
+        cloud.move(cloud.sessions.single())
+        val patch = server.takeRequest()
+        assertEquals("PATCH", patch.method)
+        assertEquals("/v1/agent/cloud-coding-jobs/j1/session", patch.path)
+        assertEquals("""{"archived":true}""", patch.body.readUtf8())
+        server.takeRequest()
+        assertTrue(cloud.sessions.isEmpty())
+
+        val archive = WorkspaceCloud(api, archived = true)
+        server.enqueue(MockResponse().setBody("""{"capabilities":$caps,"jobs":[$first]}"""))
+        archive.refresh()
+        assertEquals("/v1/agent/cloud-coding-jobs?limit=50&archived=true", server.takeRequest().path)
+        server.enqueue(MockResponse().setResponseCode(409))
+        assertEquals(409, (runCatching { archive.move(archive.sessions.single()) }.exceptionOrNull() as ApiError).status)
+        assertEquals("""{"archived":false}""", server.takeRequest().body.readUtf8())
+        assertEquals(1, archive.sessions.size)
+    }
+
     @Test fun pollingRefreshesOlderRunningPagesWithoutLosingTheRestOfTheList() = runBlocking {
         val older = second.replace("j2", "other").replace("\"s\"", "\"another\"")
         server.enqueue(MockResponse().setBody("""{"capabilities":$caps,"jobs":[$first],"next_cursor":"p2"}"""))
