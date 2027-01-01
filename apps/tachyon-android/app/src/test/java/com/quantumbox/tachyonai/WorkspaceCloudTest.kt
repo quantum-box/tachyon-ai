@@ -16,6 +16,15 @@ class WorkspaceCloudTest {
             assertFalse(path, temporaryFolder(path))
     }
 
+    @Test fun theAgentOfASessionIsReadAndAnUnknownOneIsLeftOut() {
+        assertEquals(WorkAgent.Pi, WorkAgent.of(JSONObject()))
+        assertEquals(WorkAgent.ClaudeCode, WorkAgent.of(JSONObject().put("agent", "claude-code")))
+        assertEquals(WorkAgent.Codex, WorkAgent.of(JSONObject().put("agent", "codex")))
+        assertEquals(WorkAgent.Antigravity, WorkAgent.of(JSONObject().put("agent", "antigravity")))
+        assertEquals(null, WorkAgent.of(JSONObject().put("agent", "another")))
+        assertEquals(null, WorkAgent.of(null as String?))
+    }
+
     @Test fun aRepositoryIsOneGroupOnEveryComputer() {
         fun place(computer: String, path: String, repository: String?) =
             ProjectPlace(computer, path.substringAfterLast('/'), path, repository)

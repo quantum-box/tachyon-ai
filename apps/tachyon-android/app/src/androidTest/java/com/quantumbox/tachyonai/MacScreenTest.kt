@@ -85,7 +85,7 @@ class MacScreenTest {
     @Test fun workOfABotLinksItsPullRequestAndGoesOn() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()
-        ui.onNode(hasStateDescription("Botの依頼")).assertIsDisplayed()
+        ui.onNode(hasStateDescription("Botの依頼、pi-rs")).assertIsDisplayed()
         ui.onNodeWithText("ログイン画面の文言を直す").performClick()
         ui.onNodeWithText("文言を直しました。").assertIsDisplayed()
         ui.onNodeWithText("PR を開く").assertIsDisplayed()
@@ -99,7 +99,7 @@ class MacScreenTest {
     @Test fun temporaryFoldersStayClosedUntilTheyAreAskedFor() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()
-        ui.onNode(hasStateDescription("確認待ち")).assertIsDisplayed()
+        ui.onNode(hasStateDescription("確認待ち、Claude Code")).assertIsDisplayed()
         ui.onNodeWithText("Reply with OK").assertDoesNotExist()
         ui.onNodeWithText("/private/var", substring = true).assertDoesNotExist()
         ui.onNodeWithText("一時フォルダ").performClick()

@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 
 @Composable
 internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: WorkspaceCloud?,
@@ -122,7 +123,8 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                             val id = row.getString("id")
                             WorkRow("${host.id}\n$id", visible(row.optString("title").ifBlank { "名前のないセッション" }).oneLine(),
                                 when (row.optString("state")) { "waiting" -> Mark.Waiting; "running" -> Mark.Running; else -> null },
-                                MacBotWork.from(row) != null, row.optLong("updated_at"), visible(host.name), macActions(work, mac, row, archived = false)) { work.selected = mac; mac.open(id) }
+                                MacBotWork.from(row) != null, WorkAgent.of(row), row.optLong("updated_at"), visible(host.name),
+                                macActions(work, mac, row, archived = false)) { work.selected = mac; mac.open(id) }
                         }, if (canStart) ({ work.begin(Place.Mac(host.id), folder = path) }) else null))
                 }
             }
@@ -132,7 +134,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                     sessions.map { session ->
                         WorkRow(session.latest.key, visible(session.title).oneLine(),
                             if (session.latest.active) Mark.Running else if (session.latest.status == "failed") Mark.Failed else null,
-                            false, runCatching { java.time.Instant.parse(session.latest.updated).toEpochMilli() }.getOrDefault(0),
+                            false, WorkAgent.of(session.latest.agent), runCatching { java.time.Instant.parse(session.latest.updated).toEpochMilli() }.getOrDefault(0),
                             "クラウド", listOf(RowAction("アーカイブ", R.drawable.ic_archive, !session.latest.active) { archiveCloud(session) })) {
                             work.cloudKey = session.latest.key
                         }
@@ -226,7 +228,22 @@ private const val FEW = 5
 
 private enum class Mark(val label: String) { Running("実行中"), Waiting("確認待ち"), Failed("失敗") }
 
-private class WorkRow(val id: String, val title: String, val mark: Mark?, val bot: Boolean,
+/** The program that does the work of a session. */
+internal enum class WorkAgent(val word: String, val label: String, val icon: Int) {
+    Pi("pi", "pi-rs", R.drawable.ic_agent_pi),
+    ClaudeCode("claude-code", "Claude Code", R.drawable.ic_agent_claude_code),
+    Codex("codex", "Codex", R.drawable.ic_agent_codex),
+    Antigravity("antigravity", "Antigravity", R.drawable.ic_agent_antigravity);
+
+    companion object {
+        /** Null for one that this version does not know. */
+        fun of(word: String?) = entries.find { it.word == word }
+        /** A computer leaves it out for pi-rs. */
+        fun of(session: JSONObject) = of(session.stringOrNull("agent") ?: Pi.word)
+    }
+}
+
+private class WorkRow(val id: String, val title: String, val mark: Mark?, val bot: Boolean, val agent: WorkAgent?,
                       val updated: Long, val computer: String, val actions: List<RowAction>, val open: () -> Unit) {
     val active get() = mark == Mark.Running || mark == Mark.Waiting
 }
@@ -311,18 +328,24 @@ private fun TemporaryHeader(count: Int, open: Boolean, toggle: () -> Unit) {
     }
 }
 
-/** One line for each session. Its state is only a mark at the end of the line, and its actions open with a long press. */
+/**
+ * One line for each session. Its state is only a mark at the end of the line, its agent a faint one under
+ * the folder, where it takes no room from the title, and its actions open with a long press.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SessionRow(row: WorkRow, enabled: Boolean, showComputer: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val state = listOfNotNull(row.mark?.label, if (row.bot) "Botの依頼" else null,
+    val state = listOfNotNull(row.mark?.label, if (row.bot) "Botの依頼" else null, row.agent?.label,
         row.computer.takeIf { showComputer }).joinToString("、")
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
         .combinedClickable(enabled = enabled, onLongClickLabel = "アーカイブと削除", onLongClick = { menu = true }, onClick = row.open)
-        .semantics { if (state.isNotEmpty()) stateDescription = state }
-        .padding(start = 34.dp), verticalAlignment = Alignment.CenterVertically) {
+        .semantics { if (state.isNotEmpty()) stateDescription = state }, verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.width(34.dp)) {
+            row.agent?.let { Glyph(it.icon, size = 13.dp, tint = colors.onSurfaceVariant.copy(alpha = .75f),
+                modifier = Modifier.padding(start = 4.5.dp)) }
+        }
         RowMenu(row.actions, menu) { menu = false }
         Text(row.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (showComputer) Text(row.computer, Modifier.padding(start = 8.dp).widthIn(max = 92.dp).clearAndSetSemantics {},

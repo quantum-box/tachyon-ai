@@ -1,5 +1,31 @@
 import Foundation
 
+/// The program that does the work of a session.
+enum WorkAgent: String, CaseIterable {
+    case pi = "pi-rs", claudeCode = "Claude Code", codex = "Codex", antigravity = "Antigravity"
+
+    var name: String { rawValue }
+    var icon: String {
+        switch self {
+        case .pi: "AgentPi"
+        case .claudeCode: "AgentClaudeCode"
+        case .codex: "AgentCodex"
+        case .antigravity: "AgentAntigravity"
+        }
+    }
+
+    /// Nil for one that this version does not know.
+    init?(_ word: String) {
+        switch word {
+        case "pi": self = .pi
+        case "claude-code": self = .claudeCode
+        case "codex": self = .codex
+        case "antigravity": self = .antigravity
+        default: return nil
+        }
+    }
+}
+
 enum WorkspaceFolder {
     /// Folders that the system clears by itself. Scripts and checks leave sessions there.
     static func temporary(_ path: String) -> Bool {
