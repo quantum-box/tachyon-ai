@@ -365,7 +365,9 @@ struct BotChatView: View {
                             rating(notice, value: "bad", icon: "hand.thumbsdown", label: "知らせなくてよかった")
                         }
                         .disabled(!chat.loaded || chat.rating != nil)
+                        #if os(macOS)
                         .padding(.leading, 42)
+                        #endif
                     }
                 }
                 .padding(.top, grouped ? -7 : 0)
