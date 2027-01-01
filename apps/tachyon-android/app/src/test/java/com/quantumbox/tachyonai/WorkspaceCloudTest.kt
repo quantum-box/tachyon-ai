@@ -16,6 +16,19 @@ class WorkspaceCloudTest {
             assertFalse(path, temporaryFolder(path))
     }
 
+    @Test fun aRepositoryIsOneGroupOnEveryComputer() {
+        fun place(computer: String, path: String, repository: String?) =
+            ProjectPlace(computer, path.substringAfterLast('/'), path, repository)
+        assertEquals(1, groupKeys(listOf(
+            place("mac", "/Users/me/git/app", "acme/app"), place("mac", "/Users/me/worktrees/fix-1", "Acme/App"),
+            place("server", "/home/user/app", null), place("cloud", "acme/app", "acme/app"))).toSet().size)
+        assertEquals("other owners, an unclear name and folders without a repository", 5, groupKeys(listOf(
+            place("mac", "/a/app", "acme/app"), place("mac", "/b/app", "me/app"), place("server", "/app", null),
+            place("mac", "/a/notes", ""), place("server", "/a/notes", ""))).toSet().size)
+        assertEquals("older computers go by the folder's name", 1, groupKeys(listOf(
+            place("mac", "/a/lib", null), place("server", "/b/Lib", null))).toSet().size)
+    }
+
     private val server = MockWebServer()
     private val cloud = WorkspaceCloud(TenantApi("tenant", { "access" }, server.url("/")))
     private val caps = """{"can_create":true,"can_select_repository":true,"can_cancel":true,"can_clone_private_repositories":false}"""

@@ -384,6 +384,28 @@ final class WorkspaceStateTests: XCTestCase {
         XCTAssertTrue(workspace.drafts.isEmpty)
     }
 
+    func testARepositoryIsOneGroupOnEveryComputer() {
+        func place(_ computer: String, _ path: String, _ repository: String?) -> WorkspaceFolder.Place {
+            .init(computer: computer, path: path, name: (path as NSString).lastPathComponent, repository: repository)
+        }
+        let keys = WorkspaceFolder.groups([
+            place("mac", "/Users/me/git/app", "acme/app"),
+            place("mac", "/Users/me/worktrees/fix-1", "Acme/App"),
+            place("server", "/home/user/app", nil),
+            place("cloud", "https://github.com/acme/app", WorkspaceFolder.repository("https://github.com/acme/app.git")),
+        ])
+        XCTAssertEqual(Set(keys).count, 1)
+
+        let apart = WorkspaceFolder.groups([
+            place("mac", "/a/app", "acme/app"), place("mac", "/b/app", "me/app"), place("server", "/app", nil),
+            place("mac", "/a/notes", ""), place("server", "/a/notes", ""),
+        ])
+        XCTAssertEqual(Set(apart).count, 5, "other owners, an unclear name and folders without a repository")
+
+        let old = WorkspaceFolder.groups([place("mac", "/a/lib", nil), place("server", "/b/Lib", nil)])
+        XCTAssertEqual(Set(old).count, 1, "older computers go by the folder's name")
+    }
+
     func testOnlyFoldersTheSystemClearsAreTemporary() {
         for path in ["/tmp", "/tmp/check", "/private/tmp/check", "/var/folders/ab/T/gpt-6.d",
                      "/private/var/folders/ab/T/tmp.2dnn", "/private/var/tmp/x"] {

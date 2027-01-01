@@ -117,6 +117,8 @@ struct PiRemoteSession: Decodable, Equatable, Identifiable, Sendable {
     let title: String
     let folder: String
     let folderName: String
+    /// `owner/name`, empty without one. Nil from an older computer, or when the folder is gone.
+    var repository: String?
     let updatedAt: Double
     var state: State
     let inTerminal: Bool

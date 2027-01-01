@@ -12,6 +12,7 @@ private fun obj(vararg pairs: Pair<String, Any>) = JSONObject().apply {
 }
 
 private const val PROJECT = "/Users/demo/git/tachyon-ai"
+private const val WORKTREE = "/Users/demo/git/worktrees/login-fix"
 private const val PI = "/Users/demo/git/pi-rs"
 private const val PATCH = "--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n # Tachyon AI\n+Run ./gradlew installDebug to install the app."
 
@@ -43,7 +44,10 @@ private class DemoSession(val id: String, val folder: String, val title: String,
         "id" to id, "title" to title, "state" to state, "folder" to folder,
         "folder_name" to folder.substringAfterLast('/'), "updated_at" to System.currentTimeMillis(),
         "in_terminal" to false,
-    ).apply { bot?.let { put("bot", it) } }
+    ).apply {
+        bot?.let { put("bot", it) }
+        if (folder == PROJECT || folder == WORKTREE) put("repository", "quantum-box/tachyon-ai")
+    }
 }
 
 private class DemoMac : Macs {
@@ -79,6 +83,10 @@ private class DemoMac : Macs {
             add("user", "ログイン画面の文言を直してください。")
             tool("edit", "LoginScreen.kt", "", diff = "@@ -1 +1 @@\n-Sign in\n+ログイン")
             add("assistant", "文言を直しました。")
+        },
+        DemoSession("5", WORKTREE, "ログインのテストを追加").apply {
+            add("user", "ログインのテストを追加してください。")
+            add("assistant", "テストを追加しました。")
         },
         DemoSession("4", "/private/var/folders/ab/T/gpt-6.d", "Reply with OK").apply {
             add("user", "Reply with OK")
