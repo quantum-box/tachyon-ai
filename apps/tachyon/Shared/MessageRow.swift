@@ -12,7 +12,6 @@ struct MessageRow: View {
     var onOpenReply: (() -> Void)?
     var onOpenArtifact: ((ArtifactReference) -> Void)?
     var groupLists = false
-    var onWorkspace: (() -> Void)?
     var onRepeat: (() -> Void)?
 
     var body: some View {
@@ -166,24 +165,6 @@ struct MessageRow: View {
 
             #endif
             assistantContent
-
-            #if os(iOS)
-            if !isStreaming, let onWorkspace, !message.text.isEmpty, !message.stopped, message.failure == nil {
-                Button(action: onWorkspace) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "terminal")
-                        Text("Workspaceで作業を依頼").font(.callout.weight(.semibold))
-                        Image(systemName: "arrow.right").font(.body.weight(.semibold))
-                    }
-                    .padding(.horizontal, 17).frame(minHeight: 48)
-                    .contentShape(Capsule())
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .padding(.vertical, 12)
-                .accessibilityIdentifier("chat.workspace")
-            }
-            #endif
 
             if !isStreaming && !message.text.isEmpty {
                 HStack(spacing: 18) {

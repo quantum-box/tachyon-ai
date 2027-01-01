@@ -6,12 +6,10 @@ enum WorkComputer: Hashable {
     case cloud
 }
 
-/// A draft belongs to a destination and to the reply it came from. Leaving the
-/// tab never submits the message or mixes one hand-off with the next one.
+/// Drafts are scoped to their destination and project. Changing tabs never submits them.
 @Observable @MainActor
 final class WorkRequest: Identifiable {
     enum ID: Hashable {
-        case chat(String)
         case new(WorkComputer?, String?)
     }
     let id: ID
@@ -51,7 +49,6 @@ final class WorkspaceState {
     var microphone = false
     private(set) var request = WorkRequest(id: .new(nil, nil))
     private(set) var drafts: [WorkRequest] = []
-    private(set) var fromChat = false
     var reviewPath: [PiRemoteLibrary.Route]?
 
     init(api: WorkspaceCloudAPI? = nil) {
@@ -65,14 +62,13 @@ final class WorkspaceState {
     }
 
     func prepare(_ library: PiRemoteLibrary, computer: WorkComputer? = nil, folder: String? = nil,
-                 branch: String? = nil, chat: (id: String, text: String)? = nil, voice: Bool = false) {
-        let destination = computer ?? (chat == nil ? filter : nil)
-        let key = chat.map { WorkRequest.ID.chat($0.id) } ?? .new(destination, folder)
+                 branch: String? = nil, voice: Bool = false) {
+        let destination = computer ?? filter
+        let key = WorkRequest.ID.new(destination, folder)
         let draft = drafts.first(where: { $0.id == key }) ??
-            WorkRequest(id: key, text: chat?.text ?? "", computer: destination, folder: folder)
+            WorkRequest(id: key, computer: destination, folder: folder)
         if !drafts.contains(where: { $0 === draft }) { draft.branch = branch ?? "" }
         show(draft, in: library)
-        fromChat = chat != nil
         microphone = voice
     }
 
@@ -80,7 +76,6 @@ final class WorkspaceState {
         drafts.removeAll { $0 === draft || (!$0.submitting && $0.text.isEmpty) }
         drafts.insert(draft, at: 0)
         request = draft
-        fromChat = false
         microphone = false
         library.path = [.new]
     }
@@ -89,14 +84,11 @@ final class WorkspaceState {
         drafts.removeAll { $0 === draft }
         guard request === draft, library.path.last == .new else { return }
         request = WorkRequest(id: .new(nil, nil))
-        fromChat = false
         library.path = path
     }
 
     func closeRequest(in library: PiRemoteLibrary) {
         guard !request.submitting else { return }
         library.path = []
-        if fromChat { library.presented = false }
-        fromChat = false
     }
 }

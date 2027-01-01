@@ -284,13 +284,6 @@ struct Transcript {
         return messages[..<index].last { $0.role == .user && $0.delivery == nil }
     }
 
-    func workPrompt(for reply: UUID) -> String? {
-        guard let answer = messages.first(where: { $0.id == reply && $0.role == .assistant }),
-              !answer.stopped, answer.failure == nil, !answer.text.isEmpty else { return nil }
-        let request = request(for: reply)?.text ?? ""
-        return (request.isEmpty ? "" : request + "\n\n") + "次の回答を参考に作業してください。\n" + answer.text
-    }
-
     /// The reply being written: the last message, or a new one after a user message.
     private mutating func replyIndex() -> Int {
         if messages.last?.role != .assistant {

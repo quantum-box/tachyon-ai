@@ -12,7 +12,7 @@ struct ChatScreen: View {
     @State private var tab: HomeTab = .chat
     @State private var history = false
     @State private var projectID: String?
-    @State private var backToHistory = false
+    @State private var confirmReturnHome = false
     @State private var showTabsInThread = false
     @State private var settings = false
     @State private var modelPicker = false
@@ -163,24 +163,20 @@ struct ChatScreen: View {
                           showTabsInThread = true
                       }, settings: { settings = true }, open: { session in
                           model.open(session.id)
-                          backToHistory = !split
                           history = false
                           showTabsInThread = split
                       }, resume: { draft in
                           model.startNewChat(resuming: draft)
                           history = false
-                          backToHistory = !split
                           inputFocused = true
                       }, newChat: { project in
                           start(project: project)
-                          backToHistory = project != nil && !split
                           inputFocused = project != nil
                       })
     }
 
     private func start(project: String? = nil) {
         model.startNewChat(in: .some(project))
-        backToHistory = false
         history = false
         projectID = project
         showTabsInThread = false
@@ -202,14 +198,7 @@ struct ChatScreen: View {
             { projectID = item.id; history = !split }
         }) {
             if thread && !split {
-                HomeButton(title: "戻る", symbol: "chevron.left") {
-                    if backToHistory || model.isRunning {
-                        openHistory(project: projectID)
-                    } else {
-                        inputFocused = false
-                        start()
-                    }
-                }
+                HomeButton(title: "Chat ホームに戻る", symbol: "chevron.left", action: returnHome)
             } else if split {
                 HomeButton(title: "設定", symbol: "gearshape") { settings = true }
             } else {
@@ -219,21 +208,32 @@ struct ChatScreen: View {
             if let project, empty {
                 HomeButton(title: "プロジェクト設定", symbol: "slider.horizontal.3") { editing = project }
             } else {
-                HomeButton(title: "新規チャット", symbol: "square.and.pencil") { start() }
+                HomeButton(title: "新規チャット", symbol: "square.and.pencil", action: returnHome)
                     .keyboardShortcut("n", modifiers: .command)
             }
         }
+    }
+
+    private func returnHome() {
+        inputFocused = false
+        dictation.cancel()
+        if model.isRunning { confirmReturnHome = true } else { start() }
     }
 
     private func conversation(split: Bool) -> some View {
         VStack(spacing: 0) {
             header(split: split)
             ChatTranscript(model: model, focusInput: { inputFocused = true }, canChoose: dictation.phase == .idle,
-                           onWorkspace: remote.signedIn ? handOff : nil, onRepeat: { repeatID = $0.id },
+                           onRepeat: { repeatID = $0.id },
                            dismissInput: { inputFocused = false })
                 .safeAreaBar(edge: .bottom, spacing: 0) { composer }
         }
         .dropDestination(for: URL.self) { urls, _ in model.attach(urls: urls); return true }
+        .confirmationDialog("生成を停止してChatホームに戻りますか？", isPresented: $confirmReturnHome,
+                            titleVisibility: .visible) {
+            Button("停止してホームに戻る", role: .destructive) { start() }
+            Button("キャンセル", role: .cancel) {}
+        }
         .confirmationDialog("同じ質問をもう一度送信しますか？", isPresented: Binding(
             get: { repeatID != nil }, set: { if !$0 { repeatID = nil } }
         ), titleVisibility: .visible, presenting: repeatID) { id in
@@ -246,14 +246,6 @@ struct ChatScreen: View {
                 Text(question.text)
             } else { Text("元の質問や添付を取得できません。") }
         }
-    }
-
-    private func handOff(_ answer: ChatMessage) {
-        guard let text = model.transcript.workPrompt(for: answer.id) else { return }
-        inputFocused = false
-        dictation.cancel()
-        workspace.prepare(remote, chat: (answer.id.uuidString, text))
-        select(.workspace)
     }
 
     private var composer: some View {

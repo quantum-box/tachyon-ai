@@ -2,7 +2,7 @@ import XCTest
 @testable import TachyonAI
 
 final class WorkspaceTests: XCTestCase {
-    func testHandOffIncludesOnlyTheChosenTurnAndNoFiles() throws {
+    func testRepeatFindsOnlyTheChosenQuestionAndItsFiles() throws {
         var conversation = Transcript()
         let file = Attachment(filename: "private.txt", contentType: "text/plain", data: Data("secret".utf8))
         conversation.appendUser("入力欄を直す", files: [file])
@@ -12,19 +12,9 @@ final class WorkspaceTests: XCTestCase {
         conversation.apply(.text("別の回答", source: .say))
 
         XCTAssertEqual(conversation.request(for: first)?.files, [file])
-        let text = try XCTUnwrap(conversation.workPrompt(for: first))
-        XCTAssertTrue(text.contains("入力欄を直す"))
-        XCTAssertTrue(text.contains("高さをそろえる"))
-        XCTAssertFalse(text.contains("別の"))
-        XCTAssertFalse(text.contains("private.txt"))
-        XCTAssertFalse(text.contains("secret"))
-        XCTAssertNil(conversation.workPrompt(for: conversation.messages[0].id))
-        conversation.markStopped()
-        XCTAssertNil(conversation.workPrompt(for: conversation.messages[3].id))
-        conversation.apply(.user("失敗例"))
-        conversation.apply(.text("未完", source: .say))
-        conversation.apply(.failure("停止"))
-        XCTAssertNil(conversation.workPrompt(for: try XCTUnwrap(conversation.messages.last?.id)))
+        XCTAssertEqual(conversation.request(for: first)?.text, "入力欄を直す")
+        XCTAssertNil(conversation.request(for: conversation.messages[0].id))
+        XCTAssertNil(conversation.request(for: UUID()))
     }
 
     func testWithdrawingProjectFilesKeepsTypedTextAndExplicitAttachments() throws {
@@ -273,31 +263,25 @@ final class WorkspaceCloudTests: XCTestCase {
 
 @MainActor
 final class WorkspaceStateTests: XCTestCase {
-    func testReturningToChatKeepsDraftWithoutOverwritingOtherReplies() {
+    func testClosingARequestStaysInWorkspaceAndPreservesSeparateDraftsPerProject() {
         let library = PiRemoteLibrary(api: { nil })
         let workspace = WorkspaceState()
-        workspace.filter = .cloud
+        workspace.filter = .mac("studio")
         library.presented = true
-        workspace.prepare(library, chat: ("answer-a", "最初の質問と回答"))
+        workspace.prepare(library, folder: "/first")
         let first = workspace.request
-        XCTAssertEqual(library.path, [.new])
-        XCTAssertNil(first.computer)
-        first.select(.mac("studio"))
-        first.folder = "/repo"
-        first.text += "（追記）"
+        first.text = "入力欄を調整"
         workspace.closeRequest(in: library)
-        XCTAssertFalse(library.presented)
+        XCTAssertTrue(library.presented)
         XCTAssertEqual(library.path, [])
 
-        library.presented = true
-        workspace.prepare(library, chat: ("answer-b", "別の依頼"))
-        XCTAssertEqual(workspace.request.text, "別の依頼")
-        XCTAssertNil(workspace.request.folder)
+        workspace.prepare(library, folder: "/second")
+        XCTAssertTrue(workspace.request.text.isEmpty)
+        workspace.request.text = "接続を確認"
         workspace.closeRequest(in: library)
-        workspace.prepare(library, chat: ("answer-a", "最初の質問と回答"))
+        workspace.prepare(library, folder: "/first")
         XCTAssertTrue(workspace.request === first)
-        XCTAssertEqual(workspace.request.text, "最初の質問と回答（追記）")
-        XCTAssertEqual(workspace.request.folder, "/repo")
+        XCTAssertEqual(workspace.request.text, "入力欄を調整")
         XCTAssertEqual(workspace.drafts.count, 2)
     }
 

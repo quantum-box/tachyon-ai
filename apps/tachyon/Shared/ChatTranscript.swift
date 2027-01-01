@@ -10,7 +10,6 @@ struct ChatTranscript: View {
     var onOpenSharedFile: ((SharedFile) -> Void)?
     var onOpenReply: ((ChatMessage) -> Void)?
     var onOpenArtifact: ((ArtifactReference) -> Void)?
-    var onWorkspace: ((ChatMessage) -> Void)?
     var onRepeat: ((ChatMessage) -> Void)?
     #if os(iOS)
     var dismissInput: (() -> Void)?
@@ -88,7 +87,6 @@ struct ChatTranscript: View {
                         onOpenReply: onOpenReply.map { show in { show(message) } },
                         onOpenArtifact: onOpenArtifact,
                         groupLists: true,
-                        onWorkspace: onWorkspace.map { open in { open(message) } },
                         onRepeat: last && !model.isRunning && canChoose ? onRepeat.map { ask in { ask(message) } } : nil)
                 }
                 if let status {
