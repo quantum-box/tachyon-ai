@@ -14,6 +14,10 @@ struct BotChatView: View {
     @State private var showingFriends = false
     @State private var showingMac = false
     @State private var atBottom = true
+    #if os(iOS)
+    @State private var following = true
+    @State private var userScrolling = false
+    #endif
 
     private var visible: Bool {
         active && !showingSchedule && !showingMemories && !showingFriends && !showingMac && library.sheet == nil
@@ -32,6 +36,7 @@ struct BotChatView: View {
                     }
                     BotDevelopmentView(developments: chat.developments)
                 }
+                .homeTitleBackdrop()
             }
             .safeAreaBar(edge: .bottom, spacing: 0) {
                 MobileBotComposer(chat: chat, dictation: dictation, focused: $focused,
@@ -210,6 +215,9 @@ struct BotChatView: View {
                     if chat.before != nil {
                         Button(chat.loadingEarlier ? "読み込み中…" : "以前の会話を読む") {
                             let anchor = chat.earlier.first?.id ?? chat.log.lines.first?.id
+                            #if os(iOS)
+                            following = false
+                            #endif
                             Task {
                                 await chat.readEarlier()
                                 if let anchor { proxy.scrollTo(anchor, anchor: .top) }
@@ -266,13 +274,26 @@ struct BotChatView: View {
             .defaultScrollAnchor(.top, for: .alignment)
             #if os(iOS)
             // The schedule card arrives after the messages. Stay at the end when it does.
-            .defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)
+            // Only the reader's own scrolling leaves the end: a card that arrives while
+            // the first layout settles also changes the distance to it.
+            .defaultScrollAnchor(following ? .bottom : nil, for: .sizeChanges)
+            .onScrollPhaseChange { _, phase, context in
+                if phase == .interacting || phase == .decelerating {
+                    userScrolling = true
+                } else if phase == .idle, userScrolling {
+                    userScrolling = false
+                    following = Self.isAtBottom(context.geometry)
+                }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height + $0.contentInsets.bottom - $0.containerSize.height } action: { _, _ in
+                if following && !userScrolling { proxy.scrollTo("bot-bottom", anchor: .bottom) }
+            }
             .scrollEdgeEffectStyle(.soft, for: .all)
             #endif
             .onScrollGeometryChange(for: Bool.self, of: Self.isAtBottom) { _, shown in atBottom = shown }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: chat.sending) {
-                if chat.sending { proxy.scrollTo("bot-bottom", anchor: .bottom) }
+                if chat.sending { goToEnd(proxy) }
             }
             .onChange(of: chat.log.lines.last?.message.text) { previous, _ in
                 // Revalidating an unchanged preview must not move someone
@@ -282,9 +303,9 @@ struct BotChatView: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if !atBottom && chat.loaded {
+                if showsJump && chat.loaded {
                     Button {
-                        withAnimation { proxy.scrollTo("bot-bottom", anchor: .bottom) }
+                        withAnimation { goToEnd(proxy) }
                     } label: {
                         Label(chat.lastUnread == nil ? "最新へ" : "新しいお知らせ", systemImage: "arrow.down")
                     }
@@ -293,6 +314,22 @@ struct BotChatView: View {
                 }
             }
         }
+    }
+
+    private var showsJump: Bool {
+        #if os(iOS)
+        !atBottom && (!following || userScrolling)
+        #else
+        !atBottom
+        #endif
+    }
+
+    private func goToEnd(_ proxy: ScrollViewProxy) {
+        #if os(iOS)
+        following = true
+        userScrolling = false
+        #endif
+        proxy.scrollTo("bot-bottom", anchor: .bottom)
     }
 
     private func rows(_ lines: [BotLine], history: Bool) -> some View {

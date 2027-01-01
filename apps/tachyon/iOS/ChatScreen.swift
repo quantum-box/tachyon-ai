@@ -249,7 +249,7 @@ struct ChatScreen: View {
             ChatTranscript(model: model, focusInput: { inputFocused = true }, canChoose: dictation.phase == .idle,
                            onRepeat: { repeatID = $0.id },
                            dismissInput: { inputFocused = false })
-                .safeAreaBar(edge: .top, spacing: 0) { header(split: split) }
+                .safeAreaBar(edge: .top, spacing: 0) { header(split: split).homeTitleBackdrop() }
                 .safeAreaBar(edge: .bottom, spacing: 0) { composer }
         }
         .dropDestination(for: URL.self) { urls, _ in model.attach(urls: urls); return true }
