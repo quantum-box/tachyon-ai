@@ -32,12 +32,12 @@ struct MobileHistory: View {
     }
 
     var body: some View {
-        Group {
+        HomeStack(showsTop: project != nil, back: { projectID = nil }) { history } top: {
             if let project {
                 ProjectDetails(model: model, project: project, back: { projectID = nil },
                                edit: { editing = project }, newChat: { newChat(project.id) },
                                row: { session in row(session) })
-            } else { history }
+            }
         }
         .fullScreenCover(item: $editing) { entry in
             ProjectEditor(model: model, project: entry) { saved in
@@ -72,11 +72,16 @@ struct MobileHistory: View {
         Binding(get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
     }
 
+    /// The open conversation has no row here until the server knows it.
+    private var returns: Bool {
+        !split && !model.sessions.contains { $0.id == model.sessionID }
+    }
+
     private var history: some View {
         VStack(spacing: 0) {
-            HomeHeader(title: term.isEmpty ? "会話履歴" : "会話を検索") {
-                if !split || !term.isEmpty {
-                    HomeButton(title: "閉じる", symbol: "xmark") { if term.isEmpty { close() } else { query = "" } }
+            HomeHeader(title: term.isEmpty ? "チャット" : "会話を検索") {
+                if returns || !term.isEmpty {
+                    HomeButton(title: term.isEmpty ? "チャットに戻る" : "検索を閉じる", symbol: "xmark") { if term.isEmpty { close() } else { query = "" } }
                 }
             } trailing: {
                 if term.isEmpty {
@@ -107,7 +112,7 @@ struct MobileHistory: View {
             .refreshable { await model.refreshSessions() }
             if term.isEmpty { account }
             else {
-                HomeAction(title: "会話履歴に戻る", color: HomeStyle.fill, foreground: HomeStyle.ink) { query = "" }
+                HomeAction(title: "チャット一覧に戻る", color: HomeStyle.fill, foreground: HomeStyle.ink) { query = "" }
                     .homeColumn().padding(.vertical, 12)
             }
         }
@@ -215,6 +220,9 @@ struct MobileHistory: View {
                     HStack {
                         Text(item.displayTitle).lineLimit(2).font(.body.weight(searching ? .semibold : .regular))
                         Spacer(minLength: 2)
+                        if model.isRunning && item.id == model.sessionID {
+                            ProgressView().controlSize(.small).accessibilityLabel("生成中")
+                        }
                         if model.hasDraft(for: item.id) { Text("下書き").foregroundStyle(.orange).font(.caption) }
                         if let date = item.updatedAt, searching || Calendar.current.isDateInToday(date) {
                             Text(Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened)

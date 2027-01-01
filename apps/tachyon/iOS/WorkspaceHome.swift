@@ -62,9 +62,9 @@ struct WorkspaceHome: View {
     var body: some View {
         VStack(spacing: 0) {
             HomeHeader(title: "Workspace") {
-                HomeButton(title: "コンピュータ", symbol: "line.3.horizontal", action: manage)
+                EmptyView()
             } trailing: {
-                HomeButton(title: "コンピュータを管理", symbol: "ellipsis", action: manage)
+                HomeButton(title: "コンピュータを管理", symbol: "laptopcomputer", action: manage)
             }
             filterBar.padding(.top, 16)
                 .onGeometryChange(for: Bool.self) { $0.size.width < 405 } action: { compactFilters = $0 }

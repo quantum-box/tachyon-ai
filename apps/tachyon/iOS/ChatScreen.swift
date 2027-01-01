@@ -12,7 +12,8 @@ struct ChatScreen: View {
     @State private var tab: HomeTab = .chat
     @State private var history = false
     @State private var projectID: String?
-    @State private var confirmReturnHome = false
+    /// What to do once the person agrees to stop the running reply.
+    @State private var afterStop: (() -> Void)?
     @State private var showTabsInThread = false
     @State private var settings = false
     @State private var modelPicker = false
@@ -43,7 +44,7 @@ struct ChatScreen: View {
             if case .mac = remote.path.last { return true }
             return remote.path.isEmpty
         case .chat:
-            return !inputFocused && (width == .regular || (!history && (!thread || showTabsInThread)))
+            return !inputFocused && (width == .regular || history || !thread || showTabsInThread)
         }
     }
 
@@ -124,6 +125,7 @@ struct ChatScreen: View {
     private func select(_ next: HomeTab) {
         guard next != tab else {
             if next == .workspace { workspace.filter = nil; remote.path = [] }
+            if next == .chat && thread { goBack() }
             return
         }
         inputFocused = false
@@ -152,8 +154,10 @@ struct ChatScreen: View {
         } else { compactChat }
     }
 
-    @ViewBuilder private var compactChat: some View {
-        if history { sidebar(split: false) } else { conversation(split: false) }
+    /// The list is under every conversation, so the back button, the edge swipe
+    /// and the Chat tab all lead to the same place.
+    private var compactChat: some View {
+        HomeStack(showsTop: !history, back: goBack) { sidebar(split: false) } top: { conversation(split: false) }
     }
 
     private func sidebar(split: Bool) -> some View {
@@ -162,17 +166,34 @@ struct ChatScreen: View {
                           history = false
                           showTabsInThread = true
                       }, settings: { settings = true }, open: { session in
-                          model.open(session.id)
-                          history = false
-                          showTabsInThread = split
+                          leave(unless: session.id == model.sessionID) {
+                              model.open(session.id)
+                              history = false
+                              showTabsInThread = split
+                          }
                       }, resume: { draft in
-                          model.startNewChat(resuming: draft)
-                          history = false
-                          inputFocused = true
+                          leave {
+                              model.startNewChat(resuming: draft)
+                              history = false
+                              inputFocused = true
+                          }
                       }, newChat: { project in
-                          start(project: project)
-                          inputFocused = project != nil
+                          leave {
+                              start(project: project)
+                              inputFocused = project != nil
+                          }
                       })
+            .confirmationDialog("生成を停止して移動しますか？", isPresented: Binding(
+                get: { afterStop != nil && (split || history) }, set: { if !$0 { afterStop = nil } }
+            ), titleVisibility: .visible, presenting: afterStop) { action in
+                Button("停止して移動", role: .destructive, action: action)
+                Button("キャンセル", role: .cancel) {}
+            }
+    }
+
+    /// Opening another conversation ends the running reply, so ask first.
+    private func leave(unless same: Bool = false, _ action: @escaping () -> Void) {
+        if model.isRunning && !same { afterStop = action } else { action() }
     }
 
     private func start(project: String? = nil) {
@@ -182,10 +203,11 @@ struct ChatScreen: View {
         showTabsInThread = false
     }
 
-    private func openHistory(project: String? = nil) {
+    /// Back to where the conversation was opened: the list, or a project in it.
+    /// A running reply goes on.
+    private func goBack() {
         inputFocused = false
         dictation.cancel()
-        projectID = project
         history = true
     }
 
@@ -198,26 +220,26 @@ struct ChatScreen: View {
             { projectID = item.id; history = !split }
         }) {
             if thread && !split {
-                HomeButton(title: "Chat ホームに戻る", symbol: "chevron.left", action: returnHome)
+                HomeButton(title: "チャット一覧に戻る", symbol: "chevron.left", action: goBack)
             } else if split {
                 HomeButton(title: "設定", symbol: "gearshape") { settings = true }
             } else {
-                HomeButton(title: "会話履歴", symbol: "line.3.horizontal") { openHistory() }
+                HomeButton(title: "チャット一覧", symbol: "line.3.horizontal", action: goBack)
             }
         } trailing: {
             if let project, empty {
                 HomeButton(title: "プロジェクト設定", symbol: "slider.horizontal.3") { editing = project }
             } else {
-                HomeButton(title: "新規チャット", symbol: "square.and.pencil", action: returnHome)
+                HomeButton(title: "新規チャット", symbol: "square.and.pencil", action: newChat)
                     .keyboardShortcut("n", modifiers: .command)
             }
         }
     }
 
-    private func returnHome() {
+    private func newChat() {
         inputFocused = false
         dictation.cancel()
-        if model.isRunning { confirmReturnHome = true } else { start() }
+        leave { start() }
     }
 
     private func conversation(split: Bool) -> some View {
@@ -229,9 +251,10 @@ struct ChatScreen: View {
                 .safeAreaBar(edge: .bottom, spacing: 0) { composer }
         }
         .dropDestination(for: URL.self) { urls, _ in model.attach(urls: urls); return true }
-        .confirmationDialog("生成を停止してChatホームに戻りますか？", isPresented: $confirmReturnHome,
-                            titleVisibility: .visible) {
-            Button("停止してホームに戻る", role: .destructive) { start() }
+        .confirmationDialog("生成を停止して新規チャットを始めますか？", isPresented: Binding(
+            get: { afterStop != nil && !split && !history }, set: { if !$0 { afterStop = nil } }
+        ), titleVisibility: .visible, presenting: afterStop) { action in
+            Button("停止して始める", role: .destructive, action: action)
             Button("キャンセル", role: .cancel) {}
         }
         .confirmationDialog("同じ質問をもう一度送信しますか？", isPresented: Binding(
@@ -249,7 +272,7 @@ struct ChatScreen: View {
     }
 
     private var composer: some View {
-        let showAction = inputFocused || model.isRunning || model.canSend
+        let showAction = model.isRunning || model.canSend
         return VStack(alignment: .leading, spacing: 0) {
             if !model.attachments.isEmpty || model.attachmentError != nil {
                 AttachmentChips(model: model).padding(.horizontal, 12).padding(.top, 10)
@@ -309,19 +332,13 @@ struct ChatScreen: View {
         if model.isRunning {
             PiRemoteRoundButton(symbol: "stop.fill", title: model.sending ? "送信を中止" : "生成を停止",
                                 color: HomeStyle.ink, enabled: true, action: model.stop)
-        } else if model.canSend && dictation.phase == .idle {
-            PiRemoteRoundButton(symbol: "arrow.up", title: "送信", color: HomeStyle.ink, enabled: true) {
+        } else {
+            PiRemoteRoundButton(symbol: "arrow.up", title: "送信", color: HomeStyle.ink,
+                                enabled: dictation.phase == .idle) {
                 model.send()
                 inputFocused = false
                 showTabsInThread = false
             }.keyboardShortcut(.return, modifiers: .command)
-        } else {
-            PiRemoteRoundButton(symbol: dictation.phase == .recording ? "stop.fill" : "waveform",
-                                title: dictation.phase == .recording ? "音声入力を終了" : "音声で入力",
-                                color: HomeStyle.ink, enabled: dictation.phase != .transcribing) {
-                inputFocused = false
-                dictation.toggle { words in model.draft += (model.draft.isEmpty ? "" : " ") + words }
-            }
         }
     }
 }

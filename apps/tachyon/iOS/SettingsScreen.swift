@@ -62,6 +62,7 @@ struct SettingsScreen: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .homeSwipeBack { dismiss() }
             .sheet(isPresented: $choosing) { MobileModelPicker(model: model) }
             .confirmationDialog("ログアウトしますか？", isPresented: $logout, titleVisibility: .visible) {
                 Button("ログアウト", role: .destructive) { dismiss(); app.account.logout() }
