@@ -122,10 +122,12 @@ struct PiRemoteSession: Decodable, Equatable, Identifiable, Sendable {
     let updatedAt: Double
     var state: State
     let inTerminal: Bool
-    /// Work that a Tachyon Bot asked the Mac to do. Only the Bot continues it.
+    /// Work that a Tachyon Bot asked the Mac to do. The server takes what continues it.
     var bot: Bot?
 
     struct Bot: Decodable, Equatable, Sendable {
+        /// The job it started with. Nil from a Mac before 0.6.5.
+        let job: String?
         let pullRequest: String?
 
         var link: URL? {

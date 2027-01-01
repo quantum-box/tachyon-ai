@@ -82,15 +82,18 @@ class MacScreenTest {
         ui.onNodeWithText("cd /Users/demo/git/pi-rs", substring = true).assertExists()
     }
 
-    @Test fun workOfABotIsReadOnlyAndLinksItsPullRequest() {
+    @Test fun workOfABotLinksItsPullRequestAndGoesOn() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()
         ui.onNode(hasStateDescription("Botの依頼")).assertIsDisplayed()
         ui.onNodeWithText("ログイン画面の文言を直す").performClick()
         ui.onNodeWithText("文言を直しました。").assertIsDisplayed()
-        ui.onNodeWithText("続きの指示は Bot の会話から", substring = true).assertIsDisplayed()
         ui.onNodeWithText("PR を開く").assertIsDisplayed()
         ui.onNodeWithText("コンピュータに依頼").assertDoesNotExist()
+        ui.onNodeWithText("続きの指示を入力").performTextInput("英語の文言も直して")
+        ui.onNodeWithContentDescription("続きを送信").performClick()
+        ui.onNodeWithText("英語の文言も直して").assertIsDisplayed()
+        ui.onNodeWithText("受け付けました", substring = true).assertIsDisplayed()
     }
 
     @Test fun temporaryFoldersStayClosedUntilTheyAreAskedFor() {

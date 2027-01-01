@@ -23,6 +23,8 @@ internal interface Macs {
     suspend fun pair(link: RemoteLink, confirm: (String) -> Unit)
     suspend fun remove(host: String)
     suspend fun connect(host: String): MacPeer
+    /** Hands a message to the work of a Bot. The server starts nothing twice for the same [request]. */
+    suspend fun continueWork(job: String, text: String, request: String)
 }
 
 private class Pairing(val mac: ByteArray, val phone: ByteArray) {
@@ -125,6 +127,10 @@ internal class MacRegistry(
         } finally {
             wire.close()
         }
+    }
+
+    override suspend fun continueWork(job: String, text: String, request: String) {
+        api.request("v1/ai/bot-work/$job/messages", JSONObject().put("message", text).put("request_id", request))
     }
 
     override suspend fun remove(host: String) {

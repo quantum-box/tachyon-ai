@@ -1283,6 +1283,89 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertNil(connection.sessions?.first?.bot?.link)
     }
 
+    func testARetryAfterLeavingIsStillTheSameMessage() async throws {
+        mac.sessions = [PiRemoteFakeMac.session("s1", "最初").merging(["bot": ["job": "J1", "pull_request": NSNull()]]) { $1 }]
+        let first = try await open()
+        first.drafts["s1"] = "色も直して"
+        mac.workFailure = URLError(.networkConnectionLost)
+        await first.send()
+        library.presented = false
+        library.follow()
+        XCTAssertTrue(library.connections.isEmpty)
+
+        let second = try await open()
+        XCTAssertFalse(first === second)
+        mac.workFailure = nil
+        await second.send()
+        XCTAssertEqual(mac.worked.count, 2)
+        XCTAssertEqual(Set(mac.worked.map(\.id)).count, 1)
+    }
+
+    func testLeavingWhileAMessageToTheWorkIsSentKeepsIt() async throws {
+        mac.sessions = [PiRemoteFakeMac.session("s1", "最初").merging(["bot": ["job": "J1", "pull_request": NSNull()]]) { $1 }]
+        for failure in [URLError(.networkConnectionLost), nil] {
+            let sent = mac.worked.count
+            let first = try await open()
+            first.drafts["s1"] = "色も直して"
+            mac.workFailure = failure
+            mac.whileWorking = { [library] in
+                library?.presented = false
+                library?.follow()
+            }
+            await first.send()
+            XCTAssertTrue(library.connections.isEmpty)
+
+            mac.workFailure = nil
+            mac.whileWorking = nil
+            let second = try await open()
+            XCTAssertEqual(second.drafts["s1"], "色も直して")
+            await second.send()
+            XCTAssertNil(second.drafts["s1"])
+            XCTAssertEqual(mac.worked.count, sent + 2)
+            XCTAssertEqual(Set(mac.worked[sent...].map(\.id)).count, 1)
+            library.presented = false
+            library.follow()
+        }
+    }
+
+    func testWorkOfABotGoesOnThroughTheServer() async throws {
+        mac.sessions = [PiRemoteFakeMac.session("s1", "最初").merging(["bot": ["job": "J1", "pull_request": NSNull()]]) { $1 }]
+        mac.items["s1"] = [["id": "i1", "kind": "user", "text": "直して"]]
+        let connection = try await open()
+        XCTAssertEqual(connection.workJob, "J1")
+        connection.drafts["s1"] = " 色も直して "
+        mac.workFailure = URLError(.networkConnectionLost)
+        await connection.send()
+        XCTAssertNotNil(connection.notice)
+        XCTAssertEqual(connection.drafts["s1"], " 色も直して ")
+        mac.workFailure = nil
+        await connection.send()
+        XCTAssertEqual(mac.worked.map(\.job), ["J1", "J1"])
+        XCTAssertEqual(mac.worked.map(\.text), ["色も直して", "色も直して"])
+        // The same text is the same message, so the server starts it once.
+        XCTAssertEqual(Set(mac.worked.map(\.id)).count, 1)
+        XCTAssertEqual(connection.accepted["s1"], "色も直して")
+        connection.drafts["s1"] = "もう一つ"
+        XCTAssertFalse(connection.canSend("s1"))
+
+        mac.emit(["type": "state", "state": "running"], in: "s1")
+        await eventually("started") { connection.accepted["s1"] == nil }
+        XCTAssertFalse(connection.canSend("s1"))
+        mac.emit(["type": "state", "state": "idle"], in: "s1")
+        await eventually("ended") { connection.canSend("s1") }
+        mac.workFailure = URLError(.networkConnectionLost)
+        await connection.send()
+        XCTAssertEqual(Set(mac.worked.map(\.id)).count, 2)
+        // The work ran although its answer was lost. The retry waits for nothing.
+        mac.emit(["type": "item", "item": ["id": "i2", "kind": "user", "text": "もう一つ"]], in: "s1")
+        await eventually("ran") { connection.transcript?.items.last?.id == "i2" }
+        mac.workFailure = nil
+        await connection.send()
+        XCTAssertEqual(Set(mac.worked.map(\.id)).count, 2)
+        XCTAssertNil(connection.accepted["s1"])
+        XCTAssertFalse(mac.requests.contains { $0.method == "session.prompt" })
+    }
+
     func testLargeMessagesPassBothWays() async throws {
         let connection = try await open()
         let long = String(repeating: "長い文章 ", count: 40_000)

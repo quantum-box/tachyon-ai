@@ -17,9 +17,16 @@ internal class FolderModels(val rows: List<JSONObject>, val usual: MacModel?)
 /** The key of the draft for a session that has not started. No session has it. */
 internal const val NEW_DRAFT = "new"
 
+/** Text for the work of a Bot, and how long the conversation was when it was first tried. */
+internal class WorkMessage(val text: String, val items: Int) {
+    val request = UUID.randomUUID().toString()
+}
+
 internal class MacController(
     private val macs: Macs,
     private val scope: CoroutineScope,
+    /** What was last tried for the work of a Bot, by job. The same text is the same message. */
+    private val attempts: MutableMap<String, WorkMessage> = mutableMapOf(),
     private val expire: () -> Unit,
 ) {
     var enabled by mutableStateOf(false)
@@ -55,6 +62,8 @@ internal class MacController(
     var diff by mutableStateOf<String?>(null)
     var models by mutableStateOf<List<JSONObject>?>(null)
     val drafts = mutableStateMapOf<String, String>()
+    /** What the server took, by session. */
+    private val accepted = mutableStateMapOf<String, WorkMessage>()
 
     private var connection: Job? = null
     private var work: Job? = null
@@ -165,6 +174,7 @@ internal class MacController(
         sessions = emptyList()
         folders = emptyList()
         drafts.clear()
+        accepted.clear()
         draftFolder = null
         digits = null
         problem = null
@@ -383,6 +393,49 @@ internal class MacController(
         act("session.prompt", turn(draft)) {
             if (drafts[id] == draft) drafts.remove(id)
         }
+    }
+
+    fun botWork(session: MacSession): MacBotWork? = session.bot?.let { opened ->
+        // The pull request is made after the phone opened the work.
+        sessions.firstOrNull { it.optString("id") == session.id }?.let(MacBotWork::from) ?: opened
+    }
+
+    /** Nothing else writes to such a conversation, so a new item means that the text arrived. */
+    fun awaiting(session: MacSession): String? = accepted[session.id]?.takeIf {
+        session.state == "idle" && session.items.size == it.items
+    }?.text
+
+    /** The worker on the Mac runs it as the Bot's next instruction would be:
+     * in the same place, within the same limits, toward the same pull request. */
+    fun continueWork() {
+        val current = session ?: return
+        val job = botWork(current)?.job ?: return
+        val draft = drafts[current.id] ?: return
+        val text = draft.trim()
+        if (text.isEmpty() || current.state != "idle" || awaiting(current) != null) return
+        perform {
+            if (text.toByteArray().size > 4096) throw ApiError("文章が長すぎます。短くしてから送ってください。")
+            // An unanswered try may have run since, so a retry keeps the length from before it.
+            val attempt = attempts[job]?.takeIf { it.text == text } ?: WorkMessage(text, current.items.size)
+            attempts[job] = attempt
+            try {
+                macs.continueWork(job, text, attempt.request)
+            } catch (e: ApiError) {
+                throw workFailure(e)
+            }
+            currentCoroutineContext().ensureActive()
+            attempts.remove(job)
+            accepted[current.id] = attempt
+            if (drafts[current.id] == draft) drafts.remove(current.id)
+        }
+    }
+
+    private fun workFailure(error: ApiError) = when {
+        error is ConnectionLost -> ApiError("届いたか確認できませんでした。同じ内容をもう一度送っても、二重には始まりません。")
+        error.status == 403 -> ApiError("続きを頼む権限がないか、Bot の開発機能がオフになっています。")
+        error.status == 404 -> ApiError("この作業には送れませんでした。Bot の会話から頼んだ、いま選んでいる会社の作業だけに送れます。")
+        error.status == 409 -> ApiError("前の作業がまだ終わっていません。少し待ってからもう一度お試しください。")
+        else -> error
     }
 
     fun abort() = act("session.abort")

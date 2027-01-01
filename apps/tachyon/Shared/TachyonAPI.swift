@@ -564,7 +564,7 @@ final class TachyonAPI {
         guard settings.apiKey == nil,
               let scope = BotMacScope(endpoint: settings.apiURL, tenant: auth.tenantID,
                                       accessToken: auth.credentials?.accessToken) else { return nil }
-        return PiRemoteAPI(scope: scope.storageKey) { [self] body in
+        func send(_ path: String, _ body: [String: Any]?) async throws -> Data {
             guard auth.contextID == context else { throw AuthService.AuthError.notLoggedIn }
             let config = try await auth.config()
             guard auth.contextID == context,
@@ -572,12 +572,14 @@ final class TachyonAPI {
                               accessToken: config.bearerToken) == scope else {
                 throw AuthService.AuthError.notLoggedIn
             }
-            var request = try makeRequest(config, body == nil ? "GET" : "POST", PiRemoteAPI.path, body: body)
+            var request = try makeRequest(config, body == nil ? "GET" : "POST", path, body: body)
             request.cachePolicy = .reloadIgnoringLocalCacheData
             let (data, response) = try await session.data(for: request, delegate: BotMacRedirectGuard())
             try Self.check(response, data)
             return data
         }
+        return PiRemoteAPI(scope: scope.storageKey, call: { try await send(PiRemoteAPI.path, $0) },
+                           work: { _ = try await send("v1/ai/bot-work/\($0)/messages", $1) })
     }
 
     /// As with Mac control, bind privileged work to a signed-in user and

@@ -78,11 +78,13 @@ internal data class MacModel(val id: String, val provider: String, val name: Str
     }
 }
 
-/** Work that a Tachyon Bot asked the Mac to do. Only the Bot continues it. */
-internal class MacBotWork(val pullRequest: String?) {
+/** Work that a Tachyon Bot asked the Mac to do. A Mac before 0.6.5 does not tell the job
+ * it started with, which the server needs to continue it. */
+internal class MacBotWork(val job: String?, val pullRequest: String?) {
     companion object {
         fun from(session: JSONObject): MacBotWork? = session.optJSONObject("bot")?.let { bot ->
-            MacBotWork((bot.opt("pull_request") as? String)?.takeIf { it.startsWith("https://github.com/") })
+            MacBotWork((bot.opt("job") as? String)?.takeIf { it.matches(Regex("[0-9A-Za-z_-]+")) },
+                (bot.opt("pull_request") as? String)?.takeIf { it.startsWith("https://github.com/") })
         }
     }
 }

@@ -128,6 +128,7 @@ final class PiRemoteLibrary {
     private(set) var connections: [String: PiRemoteConnection] = [:]
     private(set) var connection: PiRemoteConnection?
     @ObservationIgnored private var drafts: [String: [String: String]] = [:]
+    @ObservationIgnored private var attempts = PiRemoteWorkAttempts()
     @ObservationIgnored private var inBackground = false
     var signedIn: Bool { api != nil }
     private(set) var pairing: PiRemotePairing?
@@ -190,6 +191,7 @@ final class PiRemoteLibrary {
         if let entryKey { defaults.removeObject(forKey: entryKey) }
         closeAll()
         drafts = [:]
+        attempts = PiRemoteWorkAttempts()
         cancelPairing()
         verifier.clear()
         presented = false
@@ -451,7 +453,7 @@ final class PiRemoteLibrary {
         }
         for mac in visible {
             if connections[mac.id] == nil {
-                let next = PiRemoteConnection(mac: mac, api: api, timing: timing, connect: connect)
+                let next = PiRemoteConnection(mac: mac, api: api, timing: timing, attempts: attempts, connect: connect)
                 next.drafts = drafts.removeValue(forKey: mac.id) ?? [:]
                 connections[mac.id] = next
             }
@@ -470,7 +472,8 @@ final class PiRemoteLibrary {
     private func disconnect(_ id: String) {
         guard let current = connections.removeValue(forKey: id) else { return }
         if connection === current { connection = nil }
-        if !current.drafts.isEmpty { drafts[id] = current.drafts }
+        let unsent = current.unsent
+        if !unsent.isEmpty { drafts[id] = unsent }
         current.end()
     }
 
