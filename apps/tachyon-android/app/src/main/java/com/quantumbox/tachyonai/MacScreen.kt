@@ -467,7 +467,8 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
                     }
                 }
                 is MacRow.Item -> row.item.let { item ->
-                    Message(visible(item.text), item.kind == "user", if (item.kind == "assistant") "pi" else "お知らせ")
+                    Message(visible(item.text), item.kind == "user", if (item.kind == "assistant") "pi" else "お知らせ",
+                        markdown = item.kind == "assistant")
                 }
             }
         }

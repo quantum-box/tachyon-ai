@@ -17,6 +17,18 @@ class BotLibraryTest {
 
     @After fun close() = server.shutdown()
 
+    @Test fun aReplyThatReadFieldDataNeverLinksOut() {
+        val log = BotLog()
+        fun say(type: String, text: String, read: Boolean) = log.append(JSONObject().put("type", type)
+            .put(if (type == "say") "text" else "result", text).put("field_read", read))
+        say("say", "[資料](https://a.jp)", false)
+        assertFalse(log.rows.single().inertLinks)
+        say("attempt_completion", "[資料](https://a.jp)", true)
+        assertTrue(log.rows.single().inertLinks)
+        say("say", "続き", false)
+        assertTrue(log.rows.single().inertLinks)
+    }
+
     @Test fun createPrivateBotAndManageItsOwnDraft() = runBlocking {
         server.enqueue(MockResponse().setBody(json.toString()))
         library.save(bot.copy(id = ""))
@@ -69,6 +81,7 @@ class BotLibraryTest {
         assertEquals(1, body.length())
         assertEquals("質問", body.getString("message"))
         assertEquals(listOf("質問", "こんにちは", "候補\n• 売上", "通知"), log.rows.map { it.text })
+        assertEquals(listOf(false, false, true, false), log.rows.map { it.inertLinks })
         assertTrue(log.rows.all { it.options.isEmpty() })
 
         server.enqueue(MockResponse().setBody("""{"messages":[${chunks.joinToString(",")}],"start":"x","has_earlier":true,"answering":false}"""))
