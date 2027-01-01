@@ -11,6 +11,8 @@ struct PiRemoteNewSessionScreen: View {
     @State private var models: PiRemoteModels?
     @State private var confirmCloud = false
     @State private var namingBranch = false
+    /// Opened to speak. Recording starts later, after the permission.
+    @State private var spoken = false
     @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -99,14 +101,14 @@ struct PiRemoteNewSessionScreen: View {
             chooseDefault()
             if workspace.microphone, let dictation {
                 workspace.microphone = false
+                spoken = true
                 if dictation.phase == .idle { dictation.toggle { _ in } }
             }
         }
         .task {
             // The keyboard waits for the screen to arrive.
-            guard (dictation?.phase ?? .idle) == .idle else { return }
             try? await Task.sleep(for: .milliseconds(300))
-            if !Task.isCancelled, library.path.last == .new, sheet == nil { focused = true }
+            if !Task.isCancelled, !spoken, (dictation?.phase ?? .idle) == .idle, library.path.last == .new, sheet == nil { focused = true }
         }
         .alert("ブランチ", isPresented: $namingBranch) {
             TextField("既定のブランチ", text: $draft.branch).textInputAutocapitalization(.never).autocorrectionDisabled()
