@@ -30,6 +30,7 @@ class MacControllerTest {
         val worked = mutableListOf<Triple<String, String, String>>()
         var workFailure: ApiError? = null
         var bot: JSONObject? = null
+        val apps = mutableListOf<JSONObject>()
 
         override suspend fun hosts() = devices
         override suspend fun pair(link: RemoteLink, confirm: (String) -> Unit) {
@@ -114,6 +115,13 @@ class MacControllerTest {
                         if (aiReview) put("aiReview", true)
                         bot?.let { getJSONObject("session").put("bot", it).put("state", "idle") }
                     }
+                }
+                "session.app" -> {
+                    val params = message.getJSONObject("params")
+                    apps.add(params)
+                    if (params.getString("action") == "open") JSONObject("""{"status":"page","html":"<p>","csp":{},
+                        "arguments":{"n":1},"tool_result":{"content":["3 left"]}}""")
+                    else JSONObject("""{"status":"confirmation_required","tool_name":"order"}""")
                 }
                 "session.prompt" -> {
                     if (failOnPrompt) return close()
@@ -327,6 +335,39 @@ class MacControllerTest {
         runCurrent()
         assertTrue(mac.online)
         assertEquals(2, host.connections.size)
+        mac.close()
+    }
+
+    @Test fun aPageOfAToolResultComesFromTheComputer() = runTest {
+        val host = Host()
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.refresh()
+        runCurrent()
+        mac.connect(mac.hosts!!.single())
+        runCurrent()
+        mac.open("s")
+        runCurrent()
+        val tool = MacItem.read(JSONObject("""{"id":"t1","kind":"tool","name":"mcp__stock__show","status":"done",
+            "output":"3 left","app":{"server":"stock"}}"""))
+        assertEquals("stock", tool.app)
+        assertNull(MacItem.read(JSONObject("""{"id":"t2","kind":"tool","name":"bash","app":null}""")).app)
+
+        val session = mac.session!!
+        val page = McpAppPage(McpAppView(tool.id, tool.app!!, "{}", "{}"), this,
+            { item, request -> mac.operateApp(session, item, request) }, { fail() }, {}, {})
+        page.open(McpAppPage.PLACEHOLDER, dark = false)
+        runCurrent()
+        val config = JSONObject(page.html!!)
+        assertEquals(1, config.getJSONObject("arguments").getInt("n"))
+        assertEquals("3 left", config.getJSONObject("result").getJSONArray("content").getString(0))
+        page.receive(JSONObject("""{"type":"call","id":"1","tool":"order","arguments":{}}""")
+            .put("token", config.getString("token")).toString())
+        runCurrent()
+        assertEquals(listOf("open", "call"), host.apps.map { it.getString("action") })
+        assertTrue(host.apps.all { it.getString("session") == "s" && it.getString("item") == "t1" })
+        page.decide(page.questions.single(), false)
+        runCurrent()
+        assertEquals("nothing runs without the person", 2, host.apps.size)
         mac.close()
     }
 

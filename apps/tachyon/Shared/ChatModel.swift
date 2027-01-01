@@ -88,6 +88,8 @@ struct ChatMessage: Identifiable {
     var sharedFiles: [SharedFile] = []
     /// What this reply made or changed: the last version of each artifact.
     var artifacts: [ArtifactReference] = []
+    /// Pages of connected services, shown with the reply.
+    var apps: [McpAppView] = []
     /// What an assistant reply used, summed over its model round trips.
     var usage: TokenUsage?
     /// Recorded for a live reply. History may not include which model ran.
@@ -202,6 +204,8 @@ struct Transcript {
             messages[index].options = []
         case .artifact(let name, _, let args):
             runArtifactTool(name, args: args)
+        case .app(let view):
+            messages[replyIndex()].apps.append(view)
         case .activity, .openPage, .readPage, .workspace:
             break
         }
@@ -241,7 +245,7 @@ struct Transcript {
     mutating func finishReply() {
         guard let last = messages.last, last.delivery == nil else { return }
         if last.role == .assistant {
-            guard last.failure == nil, !last.stopped, last.options.isEmpty, last.artifacts.isEmpty,
+            guard last.failure == nil, !last.stopped, last.options.isEmpty, last.artifacts.isEmpty, last.apps.isEmpty,
                   last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         }
         apply(.failure("返答がありませんでした。もう一度お試しください。"))
@@ -545,6 +549,14 @@ final class ChatModel: ObservableObject {
     }
 
     private let api: TachyonAPI
+    /// The pages shown in the open conversation.
+    private(set) lazy var apps = McpApps { [weak self] app, body in
+        guard let self, let sessionID else { throw CancellationError() }
+        return try await api.operateApp(sessionID: sessionID, appID: app, body)
+    } suggest: { [weak self] text in
+        guard let self else { return }
+        draft = draft.isEmpty ? text : draft + "\n" + text
+    }
     @Published private(set) var bots: BotLibrary
     /// The configured default chat model, known once the model list has loaded.
     private var defaultModel: String?
@@ -1137,6 +1149,7 @@ final class ChatModel: ObservableObject {
         }
         generation += 1
         turn = nil
+        apps.clear()
         transcript = Transcript()
         isRunning = false
         isLoadingHistory = false

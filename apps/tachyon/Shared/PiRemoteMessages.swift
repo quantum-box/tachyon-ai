@@ -147,6 +147,8 @@ struct PiRemoteItem: Decodable, Equatable, Identifiable, Sendable {
         var status: Status
         var output: String
         var diff: String?
+        /// The MCP server whose page shows the result.
+        var app: String?
     }
 
     enum Content: Equatable, Sendable {
@@ -161,8 +163,10 @@ struct PiRemoteItem: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     var content: Content
 
+    private struct App: Decodable { let server: String }
+
     private enum Key: String, CodingKey {
-        case id, kind, text, done, name, title, status, output, diff, level
+        case id, kind, text, done, name, title, status, output, diff, level, app
     }
 
     init(id: String, content: Content) {
@@ -181,7 +185,8 @@ struct PiRemoteItem: Decodable, Equatable, Identifiable, Sendable {
         case "tool":
             let diff = text(.diff)
             content = .tool(Tool(name: text(.name), title: text(.title), status: .init(rawValue: text(.status)) ?? .done,
-                                 output: text(.output), diff: diff.isEmpty ? nil : diff))
+                                 output: text(.output), diff: diff.isEmpty ? nil : diff,
+                                 app: (try? c.decodeIfPresent(App.self, forKey: .app))?.server))
         case "notice": content = .notice(text(.text), error: text(.level) == "error")
         default: content = .unknown
         }

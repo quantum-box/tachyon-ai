@@ -282,13 +282,13 @@ final class BotTests: XCTestCase {
         XCTAssertEqual(items.map(\.marker), ["1.", "2."])
         XCTAssertEqual(blocks[1], .list(indent: 1, items: [.init(marker: "•", text: "子")]))
         XCTAssertEqual(blocks[4], .paragraph("本文"))
-        let live = MarkdownInline.list(items, inertLinks: false)
-        let inert = MarkdownInline.list(items, inertLinks: true)
-        XCTAssertTrue(live.runs.contains { $0.link != nil })
-        XCTAssertFalse(inert.runs.contains { $0.link != nil || $0.imageURL != nil })
-        XCTAssertTrue(inert.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized })
-        XCTAssertEqual(String(inert.characters), String(live.characters))
-        XCTAssertTrue(String(inert.characters).contains("\n2."))
+        // Each item is parsed on its own, without its marker.
+        let live = items.map { MarkdownInline.parse($0.text) }
+        let inert = items.map { MarkdownInline.parse($0.text, inertLinks: true) }
+        XCTAssertTrue(live[0].runs.contains { $0.link != nil })
+        XCTAssertFalse(inert.contains { $0.runs.contains { $0.link != nil || $0.imageURL != nil } })
+        XCTAssertTrue(inert[0].runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized })
+        XCTAssertEqual(inert.map { String($0.characters) }, live.map { String($0.characters) })
         let long = String(repeating: "- 項目\n", count: 70)
         XCTAssertEqual(MarkdownBlock.parse(long, groupLists: true).count, 5)
         XCTAssertEqual(MarkdownBlock.parse(long).count, 70)

@@ -24,6 +24,8 @@ sealed interface Event {
     data class Text(val text: String, val completion: Boolean = false) : Event
     data class Options(val options: List<String>) : Event
     data class Activity(val text: String) : Event
+    /** A connected service offers a page for its result. */
+    data class App(val view: McpAppView) : Event
 }
 
 open class ApiError(message: String, val status: Int? = null) : Exception(message)
@@ -39,6 +41,8 @@ interface ChatApi {
     suspend fun create(projectId: String? = null): String
     suspend fun history(id: String): List<Event>
     fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject? = null): Flow<Event>
+    /** What the page of a tool result asks of its own server. */
+    suspend fun operateApp(id: String, app: String, body: JSONObject): JSONObject = throw ApiError(BAD_RESPONSE)
 }
 
 class TachyonApi(
@@ -84,12 +88,21 @@ class TachyonApi(
             body.items("messages").flatMap { it.events(live = false) }
         }
 
+    override suspend fun operateApp(id: String, app: String, body: JSONObject): JSONObject {
+        if (id.isBlank() || id == "." || id == "..") throw ApiError(BAD_RESPONSE)
+        return tenant.fetch(
+            url("sessions").addPathSegment(id).addPathSegment("mcp-apps").addPathSegment(app).build(), body
+        ) { JSONObject(it.string()) }
+    }
+
     override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?): Flow<Event> {
         val tools = JSONArray()
         for (name in listOf("web_search", "url_fetch")) {
             tools.put(JSONObject().put("type", "builtin").put("name", name))
         }
         val payload = JSONObject().put("task", task).put("model", model).put("tool_access", tools)
+            // The transcript shows the pages of connected services.
+            .put("mcp_apps", true)
         project?.applyTo(payload)
         if (model.supportsReasoning() && effort in listOf("low", "medium", "high")) {
             payload.put("reasoning_effort", effort)
@@ -129,6 +142,7 @@ private fun JSONObject.events(live: Boolean): List<Event> = buildList {
                 else -> "ツールを実行中…"
             }))
         }
+        "tool_result" -> McpAppView.read(optJSONObject("mcp_app"))?.let { add(Event.App(it)) }
         "error" -> {
             val code = string("code") ?: optJSONObject("error")?.string("type")
             val message = if (code == "PAYMENT_REQUIRED") PAYMENT_REQUIRED else "返答を生成できませんでした。"

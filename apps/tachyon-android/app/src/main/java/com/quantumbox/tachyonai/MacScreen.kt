@@ -430,6 +430,13 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
             .filter(String::isNotBlank).joinToString("\n")
     }
     MacChatHeader(mac, session, back)
+    val apps = key(session) {
+        rememberMcpApps({ item, request -> mac.operateApp(session, item, request) }, chat::expire) {
+            mac.drafts[session.id] = listOf(mac.drafts[session.id].orEmpty(), it)
+                .filter(String::isNotBlank).joinToString("\n")
+        }
+    }
+    val newestApp by remember(session) { derivedStateOf { session.items.lastOrNull { it.app != null }?.id } }
     val list = rememberLazyListState()
     val atEnd = !list.canScrollForward
     val rows by remember(session) { derivedStateOf { MacRow.of(session.items) } }
@@ -448,7 +455,16 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
         contentPadding = PaddingValues(vertical = 22.dp)) {
         items(rows) { row ->
             when (row) {
-                is MacRow.Tools -> ToolRows(row, session.folder)
+                is MacRow.Tools -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ToolRows(row, session.folder)
+                    row.steps.forEach { step ->
+                        step.app?.let { server ->
+                            key(step.id) {
+                                McpAppPanel(apps, McpAppView(step.id, server, "{}", "{}"), step.id == newestApp)
+                            }
+                        }
+                    }
+                }
                 is MacRow.Item -> row.item.let { item ->
                     Message(visible(item.text), item.kind == "user", if (item.kind == "assistant") "pi" else "お知らせ")
                 }

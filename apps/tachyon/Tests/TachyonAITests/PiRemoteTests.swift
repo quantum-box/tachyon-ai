@@ -1076,6 +1076,39 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertNil(connection.drafts["s1"])
     }
 
+    func testAPageOfAToolResultComesFromTheMac() async throws {
+        mac.sessions = [PiRemoteFakeMac.session("s1", "在庫")]
+        mac.items["s1"] = [
+            ["id": "t1", "kind": "tool", "name": "mcp__stock__show", "status": "done", "output": "3 left",
+             "app": ["server": "stock"]],
+            ["id": "t2", "kind": "tool", "name": "bash", "status": "done", "output": ""],
+        ]
+        mac.pages["t1"] = ["status": "page", "html": "<p>", "csp": [String: Any](),
+                           "arguments": ["some_key": 1], "tool_result": ["content": [[String: Any]]()]]
+        let connection = try await open()
+        let items = try XCTUnwrap(connection.transcript?.items)
+        XCTAssertEqual(PiRemoteToolGroup.newestApp(items), "t1")
+        guard case .tools(let group)? = PiRemoteToolGroup.rows(items).first else { return XCTFail("no tools") }
+        XCTAssertEqual(group.apps.map(\.id), ["t1"])
+        XCTAssertEqual(group.apps.first?.service, "stock")
+
+        let page = McpAppPage(view: group.apps[0], operate: { try await connection.app($0, in: "s1", $1) }, suggest: { _ in })
+        await page.open(dark: false)
+        XCTAssertEqual(page.state, .open)
+        page.close()
+        let asked = try await connection.app("t1", in: "s1", ["action": "open"])
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: asked) as? [String: Any])
+        XCTAssertEqual(json["arguments"] as? [String: Int], ["some_key": 1])
+        do {
+            _ = try await connection.app("t1", in: "s2", ["action": "open"])
+            XCTFail("another session's page")
+        } catch {}
+
+        connection.drafts["s1"] = "書きかけ"
+        connection.suggest("発注して", in: "s1")
+        XCTAssertEqual(connection.drafts["s1"], "書きかけ\n発注して")
+    }
+
     func testARestartedMacGetsNothingTwice() async throws {
         let connection = try await open()
         mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval("p1")], in: "s1")

@@ -66,6 +66,13 @@ final class BotChat {
     }
     private(set) var friends: BotFriends
     let developments: BotDevelopments
+    /// The pages shown in this chat.
+    @ObservationIgnored private(set) lazy var apps = McpApps { [api, id = bot.id] app, body in
+        try await api.operateApp(id, app: app, body)
+    } suggest: { [weak self] text in
+        guard let self else { return }
+        draft = draft.isEmpty ? text : draft + "\n" + text
+    }
     private weak var library: BotLibrary?
     let api: BotAPI
     var draft: String
@@ -137,6 +144,7 @@ final class BotChat {
     func leave() {
         left = true
         friends.invalidate()
+        apps.clear()
         stream?.cancel()
         stream = nil
     }
@@ -215,6 +223,7 @@ final class BotChat {
         if BotLibrary.accessLost(error) { library?.forgetPreviews() }
         historyRevision += 1
         previewExpiry = nil
+        apps.clear()
         stream?.cancel()
         awaitingHistory = nil
         if BotLibrary.accessLost(error) { failedSends = [] }

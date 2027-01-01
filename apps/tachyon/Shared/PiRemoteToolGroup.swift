@@ -96,6 +96,17 @@ struct PiRemoteToolGroup: Equatable, Identifiable, Sendable {
         return title + (running ? "中" : "")
     }
 
+    /// Results that an MCP server shows on a page of its own.
+    var apps: [McpAppView] {
+        steps.compactMap { step in step.tool.app.map { McpAppView(appId: step.id, serverName: $0) } }
+    }
+
+    static func newestApp(_ items: [PiRemoteItem]) -> String? {
+        items.last { item in
+            if case .tool(let tool) = item.content { tool.app != nil } else { false }
+        }?.id
+    }
+
     var problems: String? {
         let parts = [(count(.failed), "失敗"), (count(.denied), "拒否")].filter { $0.0 > 0 }
         return parts.isEmpty ? nil : parts.map { "\($0.0)件\($0.1)" }.joined(separator: " · ")

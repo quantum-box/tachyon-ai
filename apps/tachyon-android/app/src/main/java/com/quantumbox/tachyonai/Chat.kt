@@ -2,12 +2,14 @@ package com.quantumbox.tachyonai
 
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
+import org.json.JSONObject
 
 data class Message(
     val raw: String,
     val user: Boolean = false,
     val options: List<String> = emptyList(),
     val completion: Boolean? = null,
+    val apps: List<McpAppView> = emptyList(),
 ) {
     val text get() = if (user) raw else SharedText.reply(raw)
 }
@@ -28,6 +30,7 @@ private fun MutableList<Message>.appendEvent(event: Event) {
                     )
                 }
                 is Event.Options -> previous.copy(options = event.options)
+                is Event.App -> previous.copy(apps = previous.apps + event.view)
                 else -> previous
             }
         }
@@ -54,6 +57,9 @@ class Chat(
 
     val tenantApi = (api as? TachyonApi)?.tenant
     internal val bots by lazy { BotLibrary(tenantApi) }
+    /** Asks the server of a page shown in the open conversation. */
+    internal suspend fun operateApp(app: String, body: JSONObject) =
+        api.operateApp(session?.id ?: throw ApiError(BAD_RESPONSE), app, body)
     fun expire() { if (scope.isActive) expired() }
 
     internal val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))

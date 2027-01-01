@@ -82,6 +82,8 @@ final class PiRemoteFakeMac {
     /// Events of the opened session that can still be repeated.
     private var log: [[String: Any]] = []
     private(set) var opened: String?
+    /// The pages (MCP Apps) of tool results, by item.
+    var pages: [String: [String: Any]] = [:]
     var diff = ""
     var notices = true
     var power: [String: Any]? = ["percent": 57, "plugged": false]
@@ -348,6 +350,15 @@ final class PiRemoteFakeMac {
             }
             approvals[id]?.removeAll { $0["id"] as? String == approval }
             return [:]
+        case "session.app":
+            guard let page = pages[request.params["item"] as? String ?? ""] else { throw Refusal(code: "not_found") }
+            switch request.params["action"] as? String {
+            case "open": return page
+            case "call" where request.params["confirmed"] as? Bool != true:
+                return ["status": "confirmation_required", "tool_name": request.params["tool_name"] ?? ""]
+            case "call", "read": return ["status": "result", "result": ["content": [[String: Any]]()]]
+            default: throw Refusal(code: "invalid")
+            }
         case "session.diff": return ["diff": diff, "truncated": false]
         default: throw Refusal(code: "invalid")
         }

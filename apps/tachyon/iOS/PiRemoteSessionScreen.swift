@@ -27,6 +27,7 @@ struct PiRemoteSessionScreen: View {
     }
 
     @State private var changes: WorkspaceDiff?
+    @State private var apps: McpApps?
     private var session: PiRemoteSession? { connection.transcript?.session }
     /// The list hears of a pull request that was made after this opened.
     private var bot: PiRemoteSession.Bot? {
@@ -57,6 +58,14 @@ struct PiRemoteSessionScreen: View {
             .safeAreaBar(edge: .top, spacing: 0) { place.homeTitleBackdrop() }
             .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
             .onChange(of: session?.id) { changes = nil }
+            .onChange(of: session?.id, initial: true) {
+                apps?.clear()
+                apps = session.map { session in
+                    McpApps(operate: { [connection] in try await connection.app($0, in: session.id, $1) },
+                            suggest: { [connection] in connection.suggest($0, in: session.id) })
+                }
+            }
+            .onDisappear { apps?.clear() }
             .task(id: [session?.id, session?.state.rawValue, connection.online ? "online" : nil,
                        connection.transcript?.items.last?.id]) {
                 guard let session, connection.online else { return }
@@ -106,6 +115,9 @@ struct PiRemoteSessionScreen: View {
                                 sheet = .text(title, lines)
                             }
                             .equatable()
+                            if let apps {
+                                ForEach(group.apps) { McpAppRow(page: apps.page($0)) }
+                            }
                         }
                     }
                     if let text = connection.sending[id] {
@@ -139,6 +151,7 @@ struct PiRemoteSessionScreen: View {
             }
             .simultaneousGesture(TapGesture().onEnded { focused = false })
             .id(transcript.session.id)
+            .environment(\.newestMcpApp, PiRemoteToolGroup.newestApp(transcript.items))
         } else if connection.online {
             ProgressView("会話を読み込んでいます…")
         } else {
