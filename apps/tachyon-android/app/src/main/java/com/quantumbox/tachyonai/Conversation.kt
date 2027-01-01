@@ -294,8 +294,15 @@ private fun Transcript(chat: Chat) {
     }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            val apps = rememberMcpApps(chat::operateApp, chat::expire) {
+                chat.draft = if (chat.draft.isBlank()) it else chat.draft + "\n" + it
+            }
+            val newestApp = chat.messages.lastOrNull { it.apps.isNotEmpty() }?.apps?.last()
             chat.messages.forEachIndexed { index, message ->
-                Message(remember(message.raw) { message.text }, message.user, "Tachyon AI")
+                if (message.raw.isNotEmpty() || message.apps.isEmpty()) {
+                    Message(remember(message.raw) { message.text }, message.user, "Tachyon AI")
+                }
+                message.apps.forEach { view -> key(view.id) { McpAppPanel(apps, view, view == newestApp) } }
                 if (!message.user && index == chat.messages.lastIndex && chat.turn == Turn.Ready) {
                     message.options.forEach { option ->
                         OutlinedButton(onClick = { chat.draft = option }, enabled = chat.draft.isBlank()) { Text(option) }

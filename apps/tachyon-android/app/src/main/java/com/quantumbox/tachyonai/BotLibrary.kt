@@ -49,6 +49,7 @@ internal data class BotRow(
     val options: List<String> = emptyList(),
     val notice: BotNotice? = null,
     val failed: Boolean = false,
+    val app: McpAppView? = null,
 ) {
     val text get() = if (user) raw else SharedText.reply(raw)
 }
@@ -86,6 +87,8 @@ internal class BotLog {
                 } else BotRow(text, options = options))
             }
             "error" -> rows.add(BotRow(chunk.stringOrNull("message") ?: "返答を完了できませんでした。", failed = true))
+            // Nothing else of a tool result is read.
+            "tool_result" -> rows.add(BotRow("", app = McpAppView.read(chunk.optJSONObject("mcp_app")) ?: return))
             "tool_call", "usage", "done" -> Unit
             else -> return
         }
