@@ -358,9 +358,14 @@ private final class McpAppGuardian: NSObject, WKScriptMessageHandler, WKNavigati
 
 private final class McpAppWebView: WKWebView {
     #if os(macOS)
-    /// The transcript scrolls under the pointer, unless the page is cut off and scrolls itself.
+    /// The transcript scrolls under the pointer. A page that is cut off scrolls itself once it is clicked.
     override func scrollWheel(with event: NSEvent) {
-        if bounds.height < 720 { nextResponder?.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+        let clicked = (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
+        if clicked, bounds.height >= 720 {
+            super.scrollWheel(with: event)
+        } else {
+            nextResponder?.scrollWheel(with: event)
+        }
     }
     #endif
 }
