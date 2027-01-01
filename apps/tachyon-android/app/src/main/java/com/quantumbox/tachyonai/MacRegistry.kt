@@ -88,7 +88,7 @@ internal class MacRegistry(
     }.filter { enabled || it.paired }
 
     private suspend fun ticket(host: String, key: String?): String {
-        if (!enabled) throw ApiError("この会社では Mac の遠隔操作が無効です。")
+        if (!enabled) throw ApiError("この会社ではコンピュータの遠隔操作が無効です。")
         val params = JSONObject().put("action", "ticket").put("host_id", host)
             .put("role", if (key == null) "pairing" else "client").put("public_key", key)
         return api.request(HOSTS, params).getJSONObject("ticket").getString("ticket").also { require(it.isNotBlank()) }
@@ -110,7 +110,7 @@ internal class MacRegistry(
                 while (true) {
                     when (wire.receive().getString("type")) {
                         "paired" -> break
-                        "refused" -> throw ApiError("Mac で登録が拒否されました。")
+                        "refused" -> throw ApiError("コンピュータで登録が拒否されました。")
                     }
                 }
             }
@@ -134,7 +134,7 @@ internal class MacRegistry(
     }
 
     override suspend fun connect(host: String): MacPeer {
-        val keys = stored(host) ?: throw ApiError("Mac を再登録してください。")
+        val keys = stored(host) ?: throw ApiError("コンピュータを再登録してください。")
         val wire = RemoteWire.open(ticket(host, keys.key), keys.phone, keys.mac)
         return object : MacPeer {
             override suspend fun send(message: JSONObject) { wire.send(message) }

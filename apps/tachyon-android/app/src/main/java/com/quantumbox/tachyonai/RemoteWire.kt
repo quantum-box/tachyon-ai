@@ -89,7 +89,7 @@ private class Relay : WebSocketListener() {
     private fun accept(socket: WebSocket, size: Int, frame: Frame) {
         heard = System.nanoTime()
         if (size > RemoteFraming.MAX_FRAME || !queue.trySend(frame).isSuccess) {
-            queue.close(IOException("Mac からのデータが大きすぎます。"))
+            queue.close(IOException("コンピュータからのデータが大きすぎます。"))
             socket.cancel()
         }
     }
@@ -101,12 +101,12 @@ private class Relay : WebSocketListener() {
         accept(webSocket, bytes.size, Frame.Binary(bytes))
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-        queue.close(IOException("Mac との接続が終了しました。"))
+        queue.close(IOException("コンピュータとの接続が終了しました。"))
         webSocket.close(1000, null)
     }
 
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-        queue.close(IOException("Mac に接続できませんでした。"))
+        queue.close(IOException("コンピュータに接続できませんでした。"))
     }
 
     fun cancel() = queue.cancel()
@@ -127,7 +127,7 @@ private class Relay : WebSocketListener() {
         while (true) {
             delay(25_000)
             if (System.nanoTime() - heard >= 60_000_000_000L || !socket.send("ping")) {
-                queue.close(IOException("Mac からの返事がありません。"))
+                queue.close(IOException("コンピュータからの返事がありません。"))
                 socket.cancel()
                 return
             }
@@ -193,7 +193,7 @@ class RemoteWire private constructor(
         fun publicKey(privateKey: ByteArray) = RemoteNoise.publicKey(privateKey).toByteString().hex()
 
         private fun sendFrame(socket: WebSocket, bytes: ByteArray) {
-            if (!socket.send(bytes.toByteString())) throw IOException("Mac に送信できませんでした。")
+            if (!socket.send(bytes.toByteString())) throw IOException("コンピュータに送信できませんでした。")
         }
 
         suspend fun open(
@@ -219,7 +219,7 @@ class RemoteWire private constructor(
             } catch (failure: Exception) {
                 relay.cancel()
                 socket.cancel()
-                if (failure is TimeoutCancellationException) throw IOException("Mac との接続がタイムアウトしました。")
+                if (failure is TimeoutCancellationException) throw IOException("コンピュータとの接続がタイムアウトしました。")
                 throw failure
             }
         }

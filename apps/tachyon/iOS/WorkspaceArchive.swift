@@ -25,9 +25,9 @@ final class WorkspaceRemoval {
 
     static func text(_ error: Error) -> String {
         switch error {
-        case PiRemoteFailure.uncertain: "Mac に届いたか確認できませんでした。一覧を更新して確かめてください。"
+        case PiRemoteFailure.uncertain: "コンピュータに届いたか確認できませんでした。一覧を更新して確かめてください。"
         case PiRemoteFailure.refused("busy", _):
-            "作業中の会話と、Mac のターミナルで開いている会話は片付けられません。終わってからもう一度お試しください。"
+            "作業中の会話と、コンピュータのターミナルで開いている会話は片付けられません。終わってからもう一度お試しください。"
         case is PiRemoteFailure: PiRemoteFailure.text(error)
         default: WorkspaceCloud.message(error)
         }
@@ -51,7 +51,7 @@ private struct WorkspaceRemovalAlerts: ViewModifier {
                 }
                 Button("キャンセル", role: .cancel) {}
             } message: { _ in
-                Text("Mac に保存された会話の記録を消します。元に戻せません。作業フォルダやコードは消えません。")
+                Text("コンピュータに保存された会話の記録を消します。元に戻せません。作業フォルダやコードは消えません。")
             }
             .alert("操作できませんでした", isPresented: Binding(
                 get: { removal.failure != nil }, set: { if !$0 { removal.failure = nil } }
@@ -81,7 +81,7 @@ struct MacSessionMenu: View {
                 .disabled(!connection.online || session.state != .idle || session.inTerminal)
             }
         } else {
-            Button("Mac の pi-remote を更新すると、削除とアーカイブができます", systemImage: "arrow.down.circle") {}.disabled(true)
+            Button("コンピュータの pi-remote を更新すると、削除とアーカイブができます", systemImage: "arrow.down.circle") {}.disabled(true)
         }
     }
 }

@@ -20,7 +20,7 @@ internal class RowAction(val label: String, @param:DrawableRes val icon: Int?, v
 
 internal fun macActions(work: Workspace, mac: MacController, row: JSONObject, archived: Boolean): List<RowAction> {
     if (!mac.supportsArchive) return listOf(
-        RowAction("Mac の pi-remote を更新すると、削除とアーカイブができます", null, enabled = false) {})
+        RowAction("コンピュータの pi-remote を更新すると、削除とアーカイブができます", null, enabled = false) {})
     val id = row.getString("id")
     val idle = row.optString("state") !in listOf("running", "waiting")
     val failed = { text: String -> work.failure = text }
@@ -57,7 +57,7 @@ internal fun RemovalDialogs(work: Workspace) {
     work.deleting?.let { deletion ->
         AlertDialog(onDismissRequest = { work.deleting = null },
             title = { Text("「${deletion.title}」を削除しますか？", maxLines = 4, overflow = TextOverflow.Ellipsis) },
-            text = { Text("Mac に保存された会話の記録を消します。元に戻せません。作業フォルダやコードは消えません。") },
+            text = { Text("コンピュータに保存された会話の記録を消します。元に戻せません。作業フォルダやコードは消えません。") },
             confirmButton = {
                 TextButton(onClick = { work.deleting = null; deletion.run() },
                     colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("削除する") }

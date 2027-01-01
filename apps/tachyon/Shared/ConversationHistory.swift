@@ -69,7 +69,7 @@ struct ConversationHistory<ProjectHeader: View>: View {
                 Section {
                     Button(action: openMacs) {
                         HStack {
-                            Label("Mac", systemImage: "laptopcomputer")
+                            Label("コンピュータ", systemImage: "laptopcomputer")
                             Spacer(minLength: 0)
                             Image(systemName: "chevron.right")
                                 .font(.footnote.weight(.semibold))
@@ -79,7 +79,7 @@ struct ConversationHistory<ProjectHeader: View>: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHint("Mac で動いている pi を操作します")
+                    .accessibilityHint("コンピュータで動いている pi を操作します")
                 }
             }
             BotSidebar(library: model.bots, search: query)

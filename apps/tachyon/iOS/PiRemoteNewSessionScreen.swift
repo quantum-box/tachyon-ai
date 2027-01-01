@@ -179,11 +179,11 @@ struct PiRemoteNewSessionScreen: View {
             else if connection.folders.isEmpty { hint("利用できるフォルダがありません。") }
             else if draft.folder != nil && folder == nil { hint("選択したフォルダは利用できません。選び直してください。") }
             else if !connection.supportsModeChoice || !connection.supportsModelChoice {
-                hint("開始前にモデルとモードを選ぶには、Mac の pi-remote を更新してください。")
+                hint("開始前にモデルとモードを選ぶには、コンピュータの pi-remote を更新してください。")
             }
         } else if !isCloud {
             if library.enabled {
-                Button("Mac を追加", systemImage: "plus") { workspace.pairing = true }.frame(minHeight: 44)
+                Button("コンピュータを追加", systemImage: "plus") { workspace.pairing = true }.frame(minHeight: 44)
             } else if let problem = cloud.problem ?? library.error {
                 hint(problem)
             } else if !cloud.loading {
@@ -212,7 +212,7 @@ struct PiRemoteNewSessionScreen: View {
                         }.disabled(cloud.permissions?.canStart != true)
                     }
                     if library.enabled {
-                        Button("Mac を追加", systemImage: "plus") { workspace.pairing = true }
+                        Button("コンピュータを追加", systemImage: "plus") { workspace.pairing = true }
                     }
                     Button("コンピュータを管理", systemImage: "desktopcomputer") { library.path.append(.computers) }
                 } label: { chip(isCloud ? "cloud" : "laptopcomputer", name.map { PiRemoteText.line($0) } ?? "コンピュータを選択") }

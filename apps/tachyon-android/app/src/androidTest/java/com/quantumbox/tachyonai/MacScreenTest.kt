@@ -44,7 +44,7 @@ class MacScreenTest {
         ui.onNodeWithText("操作を確認する", substring = true).assertIsDisplayed()
         ui.onNodeWithText("GPT-6").assertDoesNotExist()
         ui.onNodeWithText("AI確認").assertDoesNotExist()
-        ui.onNodeWithText("Mac に依頼").performTextInput("残す下書き")
+        ui.onNodeWithText("コンピュータに依頼").performTextInput("残す下書き")
         chooseControl("GPT-6")
         chooseControl("Claude Sonnet 5")
         ui.onNodeWithText("Claude Sonnet 5").assertIsDisplayed()
@@ -90,7 +90,7 @@ class MacScreenTest {
         ui.onNodeWithText("文言を直しました。").assertIsDisplayed()
         ui.onNodeWithText("続きの指示は Bot の会話から", substring = true).assertIsDisplayed()
         ui.onNodeWithText("PR を開く").assertIsDisplayed()
-        ui.onNodeWithText("Mac に依頼").assertDoesNotExist()
+        ui.onNodeWithText("コンピュータに依頼").assertDoesNotExist()
     }
 
     @Test fun temporaryFoldersStayClosedUntilTheyAreAskedFor() {
@@ -145,9 +145,9 @@ class MacScreenTest {
         ui.onNodeWithText("何を頼みますか？").assertIsDisplayed()
         ui.onNodeWithContentDescription("作業フォルダ、pi-rs").assertIsDisplayed()
         ui.waitUntil(5_000) { ui.onAllNodes(hasSetTextAction() and isFocused()).fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithContentDescription("Mac に送信").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("コンピュータに送信").assertIsNotEnabled()
         ui.onNode(hasSetTextAction()).performTextInput("依頼の下書き")
-        ui.onNodeWithContentDescription("Mac に送信").assertIsEnabled()
+        ui.onNodeWithContentDescription("コンピュータに送信").assertIsEnabled()
         ui.onNodeWithContentDescription("戻る").performClick()
         ui.onNodeWithText("作業を依頼する").performClick()
         // The list has a search field of its own.
@@ -175,11 +175,11 @@ class MacScreenTest {
         chooseControl("GPT-6")
         chooseControl("Claude Sonnet 5")
         ui.onNodeWithText("作業を依頼する").performTextInput("デモを確認")
-        ui.onNodeWithContentDescription("Mac に送信").performClick()
+        ui.onNodeWithContentDescription("コンピュータに送信").performClick()
         ui.onNodeWithContentDescription("作業を停止").performClick()
         ui.onNodeWithText("待機中").assertDoesNotExist()
         ui.onNodeWithContentDescription("作業を停止").assertDoesNotExist()
-        ui.onNodeWithText("Mac に依頼").performClick()
+        ui.onNodeWithText("コンピュータに依頼").performClick()
         ui.onNodeWithText("AI確認").assertIsDisplayed()
         ui.onNodeWithText("Claude Sonnet 5").assertIsDisplayed()
     }

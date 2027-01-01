@@ -13,21 +13,21 @@ enum PiRemoteFailure: Error, Equatable {
 
     static func text(_ error: Error) -> String {
         switch error as? PiRemoteFailure {
-        case .disconnected, .ended: return "Mac とつながっていません。つながってからもう一度お試しください。"
+        case .disconnected, .ended: return "コンピュータとつながっていません。つながってからもう一度お試しください。"
         case .uncertain:
-            return "Mac に届いたか確認できませんでした。会話の内容を確かめてから、必要ならもう一度送ってください。"
-        case .silent: return "Mac から返事がありません。もう一度お試しください。"
+            return "コンピュータに届いたか確認できませんでした。会話の内容を確かめてから、必要ならもう一度送ってください。"
+        case .silent: return "コンピュータから返事がありません。もう一度お試しください。"
         case .tooLarge: return "文章が長すぎて送れません。"
-        case .version: return "この iPhone と Mac の pi の版が合いません。両方を最新にしてください。"
+        case .version: return "この iPhone とコンピュータの pi の版が合いません。両方を最新にしてください。"
         case .refused("chatgpt_login", _):
-            return "Mac で ChatGPT のログインを確かめられませんでした。Mac でログインし直すか、別のモデルを選んでください。"
+            return "コンピュータで ChatGPT のログインを確かめられませんでした。コンピュータでログインし直すか、別のモデルを選んでください。"
         case .refused("model_unavailable", _): return "このモデルは使えませんでした。別のモデルを選んでください。"
         case .refused("busy", _): return "いまは受け付けられません。作業が終わってからもう一度お試しください。"
-        case .refused("not_found", _): return "Mac で見つかりませんでした。一覧を更新してください。"
+        case .refused("not_found", _): return "コンピュータで見つかりませんでした。一覧を更新してください。"
         case .refused(_, let message):
             let detail = PiRemoteText.line(message)
-            return "Mac で処理できませんでした。" + (detail.isEmpty ? "" : "\n" + detail)
-        case .unreadable, nil: return "Mac からの返事を読めませんでした。アプリと pi を最新にしてください。"
+            return "コンピュータで処理できませんでした。" + (detail.isEmpty ? "" : "\n" + detail)
+        case .unreadable, nil: return "コンピュータからの返事を読めませんでした。アプリと pi を最新にしてください。"
         }
     }
 }
@@ -46,18 +46,18 @@ enum PiRemoteRetry: Equatable {
             case (4001, _), (_, 409): return .offline
             case (4003, _) where wasOnline: return .now
             case (4004, _):
-                return .stop("この iPhone からの操作は許可されていません。Mac で登録が解除された可能性があります。")
-            case (_, 429): return .later("この Mac につないでいる端末が多すぎます。空くのを待っています。")
+                return .stop("この iPhone からの操作は許可されていません。コンピュータで登録が解除された可能性があります。")
+            case (_, 429): return .later("このコンピュータにつないでいる端末が多すぎます。空くのを待っています。")
             default: return .later("接続が切れました。つなぎ直しています。")
             }
         case PiRemoteWire.Failure.handshake, PiRemoteWire.Failure.wrongMac:
-            return .later("登録した Mac だと確認できませんでした。続くときは、この Mac を削除して登録し直してください。")
+            return .later("登録したコンピュータだと確認できませんでした。続くときは、このコンピュータを削除して登録し直してください。")
         case PiRemoteFailure.version, PiRemoteFailure.refused("invalid", _):
             return .stop(PiRemoteFailure.text(PiRemoteFailure.version))
         case AuthService.AuthError.notLoggedIn, TachyonAPI.APIError.http(401, _, _):
             return .stop("ログインし直してください。")
         case TachyonAPI.APIError.http(403, _, _), TachyonAPI.APIError.http(404, _, _):
-            return .stop("この Mac には接続できません。登録が解除されたか、このテナントでは使えない設定です。")
+            return .stop("このコンピュータには接続できません。登録が解除されたか、このテナントでは使えない設定です。")
         case let error as URLError where error.code == .notConnectedToInternet:
             return .later("インターネットに接続できません。つながるのを待っています。")
         default: return .later("接続が切れました。つなぎ直しています。")
