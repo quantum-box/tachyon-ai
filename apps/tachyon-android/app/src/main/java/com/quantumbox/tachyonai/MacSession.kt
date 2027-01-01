@@ -76,6 +76,15 @@ internal data class MacModel(val id: String, val provider: String, val name: Str
     }
 }
 
+/** Work that a Tachyon Bot asked the Mac to do. Only the Bot continues it. */
+internal class MacBotWork(val pullRequest: String?) {
+    companion object {
+        fun from(session: JSONObject): MacBotWork? = session.optJSONObject("bot")?.let { bot ->
+            MacBotWork((bot.opt("pull_request") as? String)?.takeIf { it.startsWith("https://github.com/") })
+        }
+    }
+}
+
 internal class MacSession(val id: String, data: JSONObject) {
     private val details = data.getJSONObject("session")
     private val epoch = data.get("epoch")
@@ -88,6 +97,7 @@ internal class MacSession(val id: String, data: JSONObject) {
 
     val title = details.optString("title").ifBlank { details.optString("folder_name") }
     val folder: String = details.optString("folder")
+    val bot = MacBotWork.from(details)
     var state by mutableStateOf(details.getString("state"))
     var mode by mutableStateOf(MacMode.read(data))
         private set

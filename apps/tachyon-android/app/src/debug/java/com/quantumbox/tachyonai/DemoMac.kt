@@ -15,7 +15,7 @@ private const val PROJECT = "/Users/demo/git/tachyon-ai"
 private const val PI = "/Users/demo/git/pi-rs"
 private const val PATCH = "--- a/README.md\n+++ b/README.md\n@@ -1 +1,2 @@\n # Tachyon AI\n+Run ./gradlew installDebug to install the app."
 
-private class DemoSession(val id: String, val folder: String, val title: String) {
+private class DemoSession(val id: String, val folder: String, val title: String, val bot: JSONObject? = null) {
     var seq = 0L
     var state = "idle"
     var mode = "ai"
@@ -42,7 +42,7 @@ private class DemoSession(val id: String, val folder: String, val title: String)
         "id" to id, "title" to title, "state" to state, "folder" to folder,
         "folder_name" to folder.substringAfterLast('/'), "updated_at" to System.currentTimeMillis(),
         "in_terminal" to false,
-    )
+    ).apply { bot?.let { put("bot", it) } }
 }
 
 private class DemoMac : Macs {
@@ -72,7 +72,13 @@ private class DemoMac : Macs {
             add("assistant", "見つからなかった Cargo.lock を作り直して、もう一度テストします。")
             tool("bash", "cd $PI && cargo test --offline", "test result: ok. 12 passed; 0 failed")
             add("assistant", "デモのテストはすべて成功しました。")
-        }
+        },
+        DemoSession("3", PROJECT, "ログイン画面の文言を直す",
+            obj("pull_request" to "https://github.com/quantum-box/tachyon-ai/pulls")).apply {
+            add("user", "ログイン画面の文言を直してください。")
+            tool("edit", "LoginScreen.kt", "", diff = "@@ -1 +1 @@\n-Sign in\n+ログイン")
+            add("assistant", "文言を直しました。")
+        },
     )
 
     override suspend fun hosts() = listOf(demo)

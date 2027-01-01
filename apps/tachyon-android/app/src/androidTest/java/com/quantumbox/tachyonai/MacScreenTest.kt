@@ -68,6 +68,17 @@ class MacScreenTest {
         ui.onNodeWithText("cd /Users/demo/git/pi-rs", substring = true).assertExists()
     }
 
+    @Test fun workOfABotIsReadOnlyAndLinksItsPullRequest() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("Botの依頼").assertIsDisplayed()
+        ui.onNodeWithText("ログイン画面の文言を直す").performClick()
+        ui.onNodeWithText("文言を直しました。").assertIsDisplayed()
+        ui.onNodeWithText("続きの指示は Bot の会話から", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("PR を開く").assertIsDisplayed()
+        ui.onNodeWithText("Mac に依頼").assertDoesNotExist()
+    }
+
     @Test fun demoMacReviewAndFollowUp() {
         openSession()
         ui.onNodeWithText("操作を確認する", substring = true).performClick()

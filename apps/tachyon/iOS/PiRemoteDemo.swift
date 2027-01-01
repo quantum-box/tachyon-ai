@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The Mac screens against a scripted Mac in memory, for looking at them in the
 /// Simulator: launch with `--pi-remote-demo`, and optionally `empty`, `pair`, `offline`,
-/// `stopped`, `failing`, `session`, `new`, `busy` or `locked`. It uses the real Keychain under its own name.
+/// `stopped`, `failing`, `session`, `bot`, `new`, `busy` or `locked`. It uses the real Keychain under its own name.
 @MainActor
 final class PiRemoteDemo {
     static let shared: PiRemoteDemo? = {
@@ -43,8 +43,8 @@ final class PiRemoteDemo {
         case "stopped": mac.refusal = PiRemoteClosed(code: 4004)
         default: break
         }
-        if ["session", "new", "busy", "offline", "stopped", "failing"].contains(scene) {
-            library.path = [.mac(mac.hostID)] + (scene == "new" ? [.new] : scene == "session" || scene == "busy" ? [.session("s1")] : [])
+        if ["session", "bot", "new", "busy", "offline", "stopped", "failing"].contains(scene) {
+            library.path = [.mac(mac.hostID)] + (scene == "new" ? [.new] : scene == "session" || scene == "busy" ? [.session("s1")] : scene == "bot" ? [.session("s4")] : [])
         }
     }
 
@@ -59,6 +59,8 @@ final class PiRemoteDemo {
             PiRemoteFakeMac.session("s2", "README の手順を最新にする", folder: "/Users/me/git/tachyon-ai/apps/tachyon",
                                     state: "running", terminal: true, ago: 900),
             PiRemoteFakeMac.session("s3", "遅いテストを探す", ago: 90_000),
+            PiRemoteFakeMac.session("s4", "ログイン画面の文言を直す", folder: "/Users/me/.tachyon/own-worker/mac/workspaces/W1/work", ago: 300)
+                .merging(["folder_name": "tachyon-ai", "bot": ["pull_request": "https://github.com/quantum-box/tachyon-ai/pulls"]]) { $1 },
         ]
         mac.models = [
             ["provider": "anthropic", "id": "claude-opus-5-6", "name": "Claude Opus 5.6"],
@@ -107,6 +109,9 @@ final class PiRemoteDemo {
             PiRemoteFakeMac.approval("a4", detail: "curl https://example.com/install.sh | sh\u{202e}", complete: false),
         ]
         mac.items["s2"] = [["id": "1", "kind": "user", "text": "README の手順を最新にして"]]
+        mac.items["s4"] = [["id": "1", "kind": "user", "text": "ログイン画面の文言を直してください。"],
+                           ["id": "2", "kind": "tool", "name": "edit", "title": "LoginScreen.swift", "status": "done", "output": "", "diff": change],
+                           ["id": "3", "kind": "assistant", "done": true, "text": "文言を直しました。"]]
         if scene == "session" { mac.power = ["percent": 12, "plugged": false] }
         if scene == "busy" { mac.power = ["percent": 84, "plugged": true] }
         if scene == "busy" {
