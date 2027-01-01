@@ -295,6 +295,20 @@ final class PiRemoteToolGroupTests: XCTestCase {
         XCTAssertEqual(try group([tool("1", "bash", "a", .denied), tool("2", "bash", "b", .denied)]).summary, "")
     }
 
+    func testCompactTitleDoesNotRevealArgumentsAndTracksProgress() throws {
+        let live = try group([tool("1", "bash", "private argument", .running)])
+        XCTAssertEqual(live.compactTitle, "コマンドを実行中")
+        let commands = try group((1...15).map { tool(String($0), "bash") })
+        XCTAssertEqual(commands.id, live.id)
+        XCTAssertEqual(commands.compactTitle, "15件のコマンドを実行")
+        let mixed = try group([tool("1", "read"), tool("2", "bash", "x", .failed), tool("3", "bash", "y", .running)])
+        XCTAssertEqual(mixed.compactTitle, "3件の操作を実行中")
+        XCTAssertEqual(mixed.problems, "1件失敗")
+        let rejected = try group([tool("1", "edit", "private filename", .denied)])
+        XCTAssertEqual(rejected.compactTitle, "1件の操作")
+        XCTAssertEqual(rejected.problems, "1件拒否")
+    }
+
     func testTitleLeavesOutOnlyTheSessionsFolder() {
         func title(_ text: String, _ name: String = "bash") -> String {
             PiRemoteToolGroup.title(.init(name: name, title: text, status: .done, output: "", diff: nil), folder: "/Users/me/git/pi-rs")

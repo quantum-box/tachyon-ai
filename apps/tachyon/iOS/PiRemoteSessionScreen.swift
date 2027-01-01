@@ -340,7 +340,7 @@ private struct PiRemoteItemRow: View, Equatable {
     }
 }
 
-/// Leave recent progress visible without losing access to any earlier tool.
+/// Keep the transcript compact. Never reveal command arguments or output until requested.
 private struct PiRemoteToolGroupRow: View, Equatable {
     let group: PiRemoteToolGroup
     let folder: String
@@ -351,25 +351,35 @@ private struct PiRemoteToolGroupRow: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if group.steps.count > 3 {
-                Button { expanded.toggle() } label: {
-                    HStack {
-                        Text(expanded ? "直近の3件を表示" : group.summary)
-                        if let problem = group.problems { Text(problem).foregroundStyle(.red) }
-                        Image(systemName: expanded ? "chevron.up" : "chevron.down")
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: group.symbol)
+                        .foregroundStyle(group.running ? Color.accentColor : .secondary)
+                        .accessibilityHidden(true)
+                    Text(group.compactTitle).lineLimit(1).truncationMode(.middle)
+                    if let problem = group.problems {
+                        Text(problem).foregroundStyle(.red).layoutPriority(1)
                     }
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            ForEach(group.steps.suffix(expanded ? group.steps.count : 3)) { step in
-                PiRemoteToolRow(tool: step.tool, folder: folder, showAll: showAll)
-                    .overlay(alignment: .leading) {
-                        if step.id != group.steps.last?.id {
-                            Rectangle().fill(.quaternary).frame(width: 1)
-                                .padding(.top, 35).padding(.leading, 11).allowsHitTesting(false)
+            .buttonStyle(.plain)
+            .accessibilityValue(expanded ? "開いています" : "閉じています")
+            if expanded {
+                ForEach(group.steps) { step in
+                    PiRemoteToolRow(tool: step.tool, folder: folder, showAll: showAll)
+                        .overlay(alignment: .leading) {
+                            if step.id != group.steps.last?.id {
+                                Rectangle().fill(.quaternary).frame(width: 1)
+                                    .padding(.top, 35).padding(.leading, 11).allowsHitTesting(false)
+                            }
                         }
-                    }
+                }
             }
         }
     }
