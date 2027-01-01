@@ -320,21 +320,25 @@ internal fun BotLabel() {
     }
 }
 
-/** Takes the place of the message bar. */
 @Composable
-private fun BotWorkNote(work: MacBotWork) {
+private fun BotWorkNote(work: MacBotWork, running: Boolean) {
     val links = LocalUriHandler.current
-    Surface(Modifier.fillMaxWidth().padding(vertical = 10.dp), shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val note = when {
+        work.job == null -> "続きは Bot の会話から送れます。ここから送るには、Mac の pi-remote を 0.6.5 以降にしてください。"
+        running -> "作業が終わると、続きを送れます。"
+        else -> null
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
             BotLabel()
-            Text("ここでは内容を見られます。続きの指示は Bot の会話から送ってください。",
-                style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.weight(1f))
             work.pullRequest?.let { url ->
-                TextButton(onClick = { runCatching { links.openUri(url) } }, contentPadding = PaddingValues(0.dp)) {
-                    Text("PR を開く")
-                }
+                TextButton(onClick = { runCatching { links.openUri(url) } }) { Text("PR を開く") }
             }
+        }
+        note?.let {
+            Text(it, Modifier.padding(bottom = 6.dp), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -367,12 +371,20 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
     var reviewing by remember { mutableStateOf<Approval?>(null) }
     var switching by remember(session.mode) { mutableStateOf<MacMode?>(null) }
     val focus = LocalFocusManager.current
+    val awaiting = mac.awaiting(session)
+    val dictate = { text: String ->
+        mac.drafts[session.id] = listOf(mac.drafts[session.id].orEmpty(), text)
+            .filter(String::isNotBlank).joinToString("\n")
+    }
     MacChatHeader(mac, session, back)
     val list = rememberLazyListState()
     val atEnd = !list.canScrollForward
     val rows by remember(session) { derivedStateOf { MacRow.of(session.items) } }
     LaunchedEffect(session.items.size, session.items.lastOrNull()?.text?.length) {
         if (rows.isNotEmpty() && atEnd) list.scrollToItem(rows.lastIndex)
+    }
+    LaunchedEffect(awaiting) {
+        if (awaiting != null) list.scrollToItem(rows.size)
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth().pointerInput(focus) {
         awaitEachGesture {
@@ -386,6 +398,15 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
                 is MacRow.Tools -> ToolRows(row, session.folder)
                 is MacRow.Item -> row.item.let { item ->
                     Message(visible(item.text), item.kind == "user", if (item.kind == "assistant") "pi" else "お知らせ")
+                }
+            }
+        }
+        awaiting?.let { text ->
+            item {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                    Message(visible(text), true, "")
+                    Text("受け付けました。Mac で順番が来ると始まります。", Modifier.padding(top = 6.dp),
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -409,10 +430,18 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
             }
         }
     }
-    if (session.bot != null) {
-        // The pull request is made after the phone opened the work.
-        val row = mac.sessions.firstOrNull { it.optString("id") == session.id }
-        BotWorkNote(row?.let(MacBotWork::from) ?: session.bot)
+    val work = mac.botWork(session)
+    if (work != null) {
+        BotWorkNote(work, session.state != "idle")
+        if (work.job != null) Box(Modifier.padding(bottom = 10.dp)) {
+            MessageBar(chat, draft, { mac.drafts[session.id] = it }, "続きの指示を入力", actionLabel = "続きを送信",
+                enabled = !mac.busy && draft.isNotBlank() && session.state == "idle" && awaiting == null,
+                action = {
+                    focus.clearFocus()
+                    mac.continueWork()
+                },
+                dictate = dictate, voiceEnabled = !mac.busy)
+        }
     } else {
         AutoModeStatus(mac, session)
         val stop = session.state == "running" && draft.isBlank()
@@ -426,8 +455,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
                         mac.prompt()
                     }
                 },
-                dictate = { text -> mac.drafts[session.id] = listOf(mac.drafts[session.id].orEmpty(), text)
-                    .filter(String::isNotBlank).joinToString("\n") },
+                dictate = dictate,
                 stop = stop, voiceEnabled = !mac.busy, controlsOnFocus = true) {
                 MacInputControls(session.model, session.mode, !mac.busy, mac.supportsAiReview, mac::listModels) { target ->
                     if (target == MacMode.Confirm) mac.mode(session, target, verified = false)

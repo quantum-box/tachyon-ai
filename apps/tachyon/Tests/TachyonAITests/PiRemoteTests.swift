@@ -1170,6 +1170,36 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertNil(connection.sessions?.first?.bot?.link)
     }
 
+    func testWorkOfABotGoesOnThroughTheServer() async throws {
+        mac.sessions = [PiRemoteFakeMac.session("s1", "最初").merging(["bot": ["job": "J1", "pull_request": NSNull()]]) { $1 }]
+        mac.items["s1"] = [["id": "i1", "kind": "user", "text": "直して"]]
+        let connection = try await open()
+        XCTAssertEqual(connection.workJob, "J1")
+        connection.drafts["s1"] = " 色も直して "
+        mac.workFailure = URLError(.networkConnectionLost)
+        await connection.send()
+        XCTAssertNotNil(connection.notice)
+        XCTAssertEqual(connection.drafts["s1"], " 色も直して ")
+        mac.workFailure = nil
+        await connection.send()
+        XCTAssertEqual(mac.worked.map(\.job), ["J1", "J1"])
+        XCTAssertEqual(mac.worked.map(\.text), ["色も直して", "色も直して"])
+        // The same text is the same message, so the server starts it once.
+        XCTAssertEqual(Set(mac.worked.map(\.id)).count, 1)
+        XCTAssertEqual(connection.accepted["s1"], "色も直して")
+        connection.drafts["s1"] = "もう一つ"
+        XCTAssertFalse(connection.canSend("s1"))
+
+        mac.emit(["type": "state", "state": "running"], in: "s1")
+        await eventually("started") { connection.accepted["s1"] == nil }
+        XCTAssertFalse(connection.canSend("s1"))
+        mac.emit(["type": "state", "state": "idle"], in: "s1")
+        await eventually("ended") { connection.canSend("s1") }
+        await connection.send()
+        XCTAssertEqual(Set(mac.worked.map(\.id)).count, 2)
+        XCTAssertFalse(mac.requests.contains { $0.method == "session.prompt" })
+    }
+
     func testLargeMessagesPassBothWays() async throws {
         let connection = try await open()
         let long = String(repeating: "長い文章 ", count: 40_000)

@@ -96,6 +96,9 @@ final class PiRemoteFakeMac {
     private static let usual = ["provider": "anthropic", "id": "claude-opus-5-6", "name": "Claude Opus 5.6"]
     /// Models chosen for new sessions, by session.
     private var chosen: [String: [String: Any]] = [:]
+    /// What the server was given for the work of a Bot.
+    private(set) var worked: [(job: String, text: String, id: String)] = []
+    var workFailure: Error?
     /// Runs after a request was answered.
     var after: ((Request) -> Void)?
 
@@ -108,9 +111,12 @@ final class PiRemoteFakeMac {
     // MARK: - Server
 
     func api(_ scope: String = "account") -> PiRemoteAPI {
-        PiRemoteAPI(scope: scope) { [self] body in
+        PiRemoteAPI(scope: scope, call: { [self] body in
             try JSONSerialization.data(withJSONObject: serve(body))
-        }
+        }, work: { [self] job, body in
+            worked.append((job, body["message"] as? String ?? "", body["request_id"] as? String ?? ""))
+            if let workFailure { throw workFailure }
+        })
     }
 
     private var listed: [String: Any] {

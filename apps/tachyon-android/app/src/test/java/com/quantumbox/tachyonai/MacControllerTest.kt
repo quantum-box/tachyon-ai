@@ -23,12 +23,19 @@ class MacControllerTest {
         var modeChoice = false
         val creates = mutableListOf<JSONObject>()
         val modes = mutableListOf<JSONObject>()
+        val worked = mutableListOf<Triple<String, String, String>>()
+        var workFailure: ApiError? = null
+        var bot: JSONObject? = null
 
         override suspend fun hosts() = devices
         override suspend fun pair(link: RemoteLink, confirm: (String) -> Unit) {
             devices = devices + MacHost(link.host, "New Mac", true)
         }
         override suspend fun remove(host: String) = error("Not requested")
+        override suspend fun continueWork(job: String, text: String, request: String) {
+            worked += Triple(job, text, request)
+            workFailure?.let { throw it }
+        }
         override suspend fun connect(host: String): MacPeer {
             connections += host
             if (failConnect) throw ApiError("Unavailable")
@@ -84,7 +91,10 @@ class MacControllerTest {
                           "approvals":[{"id":"a","tool":"edit","folder":"project","detail":"README",
                             "complete":true,"can_allow_session":true,"expires_at":4102444800000}]
                         }
-                    """).apply { if (aiReview) put("aiReview", true) }
+                    """).apply {
+                        if (aiReview) put("aiReview", true)
+                        bot?.let { getJSONObject("session").put("bot", it).put("state", "idle") }
+                    }
                 }
                 "session.prompt" -> {
                     if (failOnPrompt) return close()
@@ -94,6 +104,40 @@ class MacControllerTest {
             }
             inbox.send(JSONObject().put("id", message.getString("id")).put("result", result))
         }
+    }
+
+    @Test fun workOfABotGoesOnThroughTheServer() = runTest {
+        val host = Host().apply { bot = JSONObject().put("job", "J1") }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        mac.open("s")
+        runCurrent()
+        mac.drafts["s"] = " 色も直して "
+        host.workFailure = ConnectionLost("lost")
+        mac.continueWork()
+        runCurrent()
+        assertNotNull(mac.problem)
+        assertEquals(" 色も直して ", mac.drafts["s"])
+        host.workFailure = null
+        mac.continueWork()
+        runCurrent()
+        assertEquals(listOf("J1" to "色も直して", "J1" to "色も直して"), host.worked.map { it.first to it.second })
+        // The same text is the same message, so the server starts it once.
+        assertEquals(1, host.worked.map { it.third }.toSet().size)
+        val session = mac.session!!
+        assertEquals("色も直して", mac.awaiting(session))
+        mac.drafts["s"] = "もう一つ"
+        mac.continueWork()
+        runCurrent()
+        assertEquals(2, host.worked.size)
+        session.state = "running"
+        assertNull(mac.awaiting(session))
+        mac.continueWork()
+        runCurrent()
+        assertEquals(2, host.worked.size)
+        assertFalse("session.prompt" in host.calls)
+        mac.close()
     }
 
     @Test fun switchingTabsRestoresDraftsOnlyForTheSamePairedComputer() = runTest {

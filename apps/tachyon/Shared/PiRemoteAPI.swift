@@ -25,7 +25,8 @@ struct PiRemoteHosts: Decodable, Equatable {
     let hosts: [PiRemoteHost]
 }
 
-/// Which devices belong to whom. Nothing about a conversation goes through here.
+/// Which devices belong to whom. Of the conversations, only what the person
+/// adds to the work of a Bot goes through here.
 @MainActor
 struct PiRemoteAPI {
     static let path = "v1/ai/remote-hosts"
@@ -34,6 +35,8 @@ struct PiRemoteAPI {
     let scope: String
     /// GET without a body, POST with one.
     let call: ([String: Any]?) async throws -> Data
+    /// Hands a message to the work of a Bot, by the job it started with.
+    var work: ((_ job: String, _ body: [String: Any]) async throws -> Void)? = nil
 
     func hosts() async throws -> PiRemoteHosts {
         try BotAPI.decode(await call(nil))
@@ -61,6 +64,12 @@ struct PiRemoteAPI {
         #endif
         _ = try await call(["action": "subscribe", "host_id": host, "public_key": publicKey,
                             "push_token": token ?? NSNull(), "sandbox": sandbox])
+    }
+
+    /// The server starts nothing twice for the same `id`.
+    func continueWork(job: String, text: String, id: String) async throws {
+        guard let work, job.wholeMatch(of: #/[0-9A-Za-z_-]+/#) != nil else { throw TachyonAPI.APIError.badResponse }
+        try await work(job, ["message": text, "request_id": id])
     }
 
     func unpair(host: String, client: String) async throws {

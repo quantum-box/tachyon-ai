@@ -74,7 +74,7 @@ private class DemoMac : Macs {
             add("assistant", "デモのテストはすべて成功しました。")
         },
         DemoSession("3", PROJECT, "ログイン画面の文言を直す",
-            obj("pull_request" to "https://github.com/quantum-box/tachyon-ai/pulls")).apply {
+            obj("job" to "demo", "pull_request" to "https://github.com/quantum-box/tachyon-ai/pulls")).apply {
             add("user", "ログイン画面の文言を直してください。")
             tool("edit", "LoginScreen.kt", "", diff = "@@ -1 +1 @@\n-Sign in\n+ログイン")
             add("assistant", "文言を直しました。")
@@ -89,6 +89,8 @@ private class DemoMac : Macs {
     override suspend fun remove(host: String) {
         demo = demo.copy(paired = false)
     }
+
+    override suspend fun continueWork(job: String, text: String, request: String) {}
 
     override suspend fun connect(host: String): MacPeer {
         check(demo.paired && demo.id == host)

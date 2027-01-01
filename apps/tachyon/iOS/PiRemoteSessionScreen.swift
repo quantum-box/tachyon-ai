@@ -117,6 +117,12 @@ struct PiRemoteSessionScreen: View {
                             Text("送信中…").font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                    if let text = connection.accepted[id] {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            HomeBubble(text: text).opacity(0.6)
+                            Text("受け付けました。Mac で順番が来ると始まります。").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                     if transcript.session.state == .running && !transcript.items.contains(where: { item in
                         if case .tool(let tool) = item.content { return tool.status == .running }
                         return false
@@ -164,7 +170,8 @@ struct PiRemoteSessionScreen: View {
                connection.transcript?.approvals.isEmpty == true {
                 DiffSummaryButton(changes: changes) { sheet = .diff }
             }
-            if let bot { botNote(bot) } else if session != nil { composer }
+            if let bot { botNote(bot) }
+            if session != nil, bot == nil || connection.workJob != nil { composer }
         }
         .padding(.top, 6)
     }
@@ -197,35 +204,54 @@ struct PiRemoteSessionScreen: View {
         .accessibilityHint("内容を見て、許可か拒否を選びます")
     }
 
-    /// Takes the place of the composer.
     private func botNote(_ bot: PiRemoteSession.Bot) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("Botの依頼", systemImage: "bubble.left.and.text.bubble.right").font(.footnote.weight(.semibold)).foregroundStyle(.tint)
-            Text("ここでは内容を見られます。続きの指示は Bot の会話から送ってください。").font(.callout)
-            if let link = bot.link {
-                Link(destination: link) { Label("PR を開く", systemImage: "arrow.up.right.square") }.font(.callout)
+        VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack { botLabel; Spacer(); pullRequest(bot) }
+                VStack(alignment: .leading, spacing: 4) { botLabel; pullRequest(bot) }
+            }
+            if connection.workJob == nil {
+                Text("続きは Bot の会話から送れます。ここから送るには、Mac の pi-remote を 0.6.5 以降にしてください。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if running {
+                Text("作業が終わると、続きを送れます。").font(.footnote).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .homeSurface(24)
+        .padding(.horizontal, 8)
         .homeColumn(inset: 20)
-        .padding(.bottom, 8)
+        .padding(.bottom, 4)
+    }
+
+    private var botLabel: some View {
+        Label("Botの依頼", systemImage: "bubble.left.and.text.bubble.right")
+            .font(.footnote.weight(.semibold)).foregroundStyle(.tint)
+    }
+
+    @ViewBuilder private func pullRequest(_ bot: PiRemoteSession.Bot) -> some View {
+        if let link = bot.link {
+            Link(destination: link) {
+                Label("PR を開く", systemImage: "arrow.up.right.square").frame(minHeight: 44).contentShape(.rect)
+            }
+            .font(.footnote)
+        }
     }
 
     private var composer: some View {
         let text = Binding(get: { connection.drafts[id] ?? "" }, set: { connection.drafts[id] = $0 })
         let idle = (dictation?.phase ?? .idle) == .idle
+        // A running turn of the worker takes no text, and no stop from here.
+        let running = running && bot == nil
         let showAction = focused || running || connection.canSend(id) || dictation == nil
         return VStack(alignment: .leading, spacing: 0) {
             if let dictation { HomeDictationStatus(dictation: dictation) }
             HomeComposerRows(focused: focused, twoActions: showAction && dictation != nil) {
-                TextField("追加の指示を入力", text: text, axis: .vertical)
+                TextField(bot == nil ? "追加の指示を入力" : "続きの指示を入力", text: text, axis: .vertical)
                     .lineLimit(1...(focused ? (typeSize.isAccessibilitySize ? 3 : 6) : 1))
                     .focused($focused)
             } controls: {
                 WorkTextImport(text: text)
-                if focused {
+                if focused, bot == nil {
                     Button { sheet = .models } label: {
                         let model = connection.transcript?.model
                         HomeChoice(title: model?.name?.mobileModelName ?? model?.id ?? "モデル")

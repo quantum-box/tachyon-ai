@@ -151,9 +151,15 @@ final class PiRemoteConnection {
     static let newDraft = "new"
     /// Text that the Mac has not confirmed yet, by session.
     private(set) var sending: [String: String] = [:]
+    /// Text that the server took for the work of a Bot, until the Mac starts on it.
+    private(set) var accepted: [String: String] = [:]
     private(set) var answering: String?
     private(set) var aborting = false
 
+    /// What was last tried for the work of a Bot. The same text is the same message.
+    @ObservationIgnored private var attempts: [String: (text: String, id: String)] = [:]
+    /// The end of the conversation when a text was accepted.
+    @ObservationIgnored private var acceptedAfter: [String: String?] = [:]
     @ObservationIgnored private let api: PiRemoteAPI
     @ObservationIgnored private let connect: PiRemoteConnect
     @ObservationIgnored private let timing: PiRemoteTiming
@@ -214,6 +220,8 @@ final class PiRemoteConnection {
         folders = []
         drafts = [:]
         sending = [:]
+        accepted = [:]
+        attempts = [:]
         notice = nil
     }
 
@@ -433,6 +441,7 @@ final class PiRemoteConnection {
     func leave() {
         guard let id = openID else { return }
         turn += 1
+        accepted[id] = nil
         openID = nil
         transcript = nil
         openError = nil
@@ -462,6 +471,7 @@ final class PiRemoteConnection {
             }
             transcript = next
             openError = nil
+            settle()
             for event in buffered { receive(event) }
         } catch {
             guard mine == turn else { return }
@@ -488,6 +498,7 @@ final class PiRemoteConnection {
         switch transcript?.apply(event) {
         case .applied:
             gaps = 0
+            settle()
             if case .state(let state) = event.event, let index = sessions?.firstIndex(where: { $0.id == openID }) {
                 sessions?[index].state = state
             }
@@ -511,8 +522,21 @@ final class PiRemoteConnection {
 
     // MARK: - Actions
 
+    /// The job that takes what the person writes to the work of a Bot.
+    var workJob: String? { api.work == nil ? nil : transcript?.session.bot?.job }
+
+    /// Nothing else writes to such a conversation, so a new item means that
+    /// the accepted text arrived.
+    private func settle() {
+        guard let id = openID, accepted[id] != nil, let transcript,
+              transcript.session.state != .idle || transcript.items.last?.id != acceptedAfter[id] ?? nil else { return }
+        accepted[id] = nil
+    }
+
     func canSend(_ id: String) -> Bool {
-        online && transcript != nil && sending[id] == nil
+        if transcript?.session.bot != nil,
+           workJob == nil || transcript?.session.state != .idle || accepted[id] != nil { return false }
+        return online && transcript != nil && sending[id] == nil
             && !(drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -523,6 +547,7 @@ final class PiRemoteConnection {
         sending[id] = draft
         notice = nil
         defer { sending[id] = nil }
+        if let job = workJob { return await continueWork(job, draft, in: id) }
         do {
             let _: Nothing = try await call(.prompt, [
                 "session": id, "text": draft.trimmingCharacters(in: .whitespacesAndNewlines), "aiReview": true,
@@ -532,6 +557,41 @@ final class PiRemoteConnection {
         } catch {
             if (drafts[id] ?? "").isEmpty { drafts[id] = draft }
             if openID == id { notice = PiRemoteFailure.text(error) }
+        }
+    }
+
+    /// The worker on the Mac runs it as the Bot's next instruction would be:
+    /// in the same place, within the same limits, toward the same pull request.
+    private func continueWork(_ job: String, _ draft: String, in id: String) async {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attempt = attempts[id].flatMap { $0.text == text ? $0 : nil } ?? (text, UUID().uuidString)
+        attempts[id] = attempt
+        let end = transcript?.items.last?.id
+        do {
+            guard text.utf8.count <= 4096 else { throw PiRemoteFailure.tooLarge }
+            try await api.continueWork(job: job, text: text, id: attempt.id)
+            attempts[id] = nil
+            guard openID == id else { return }
+            acceptedAfter[id] = end
+            accepted[id] = text
+            settle()
+        } catch {
+            // Signing out or changing the company dropped it.
+            guard attempts[id]?.id == attempt.id else { return }
+            if (drafts[id] ?? "").isEmpty { drafts[id] = draft }
+            if openID == id { notice = Self.workFailure(error) }
+        }
+    }
+
+    static func workFailure(_ error: Error) -> String {
+        switch error {
+        case PiRemoteFailure.tooLarge: return PiRemoteFailure.text(error)
+        case TachyonAPI.APIError.http(403, _, _): return "続きを頼む権限がないか、Bot の開発機能がオフになっています。"
+        case TachyonAPI.APIError.http(404, _, _):
+            return "この作業には送れませんでした。Bot の会話から頼んだ、いま選んでいる会社の作業だけに送れます。"
+        case TachyonAPI.APIError.http(409, _, _): return "前の作業がまだ終わっていません。少し待ってからもう一度お試しください。"
+        case is URLError: return "届いたか確認できませんでした。同じ内容をもう一度送っても、二重には始まりません。"
+        default: return error.localizedDescription
         }
     }
 
