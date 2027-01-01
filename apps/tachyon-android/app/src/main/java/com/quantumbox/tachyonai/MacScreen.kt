@@ -7,7 +7,6 @@ import android.os.Build
 import android.os.SystemClock
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -168,12 +167,10 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             } else if (event == Lifecycle.Event.ON_START) access.comeBack { directory.refresh() }
         }
         lifecycle.addObserver(observer)
-        if (!chat.isDemo) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose {
             lifecycle.removeObserver(observer)
             access.lock()
             work.close()
-            if (!chat.isDemo) activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
     LaunchedEffect(Unit) { access.enter { directory.refresh() } }
