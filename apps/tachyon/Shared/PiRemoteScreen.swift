@@ -146,6 +146,8 @@ struct WorkspaceDetail: View {
             WorkspaceArchive(library: library, workspace: workspace)
         case .allowed:
             WorkspaceAllowed(library: library)
+        case .usage:
+            WorkspaceUsage(library: library)
         case .cloud(let id):
             CloudSessionScreen(library: library, cloud: workspace.cloud, jobID: id, dictation: dictation)
                 .id(id)
@@ -361,6 +363,15 @@ private struct PiRemoteMacList: View {
                             Text("実行中 \(sessions.filter { $0.state == .running }.count)件・承認待ち \(sessions.filter { $0.state == .waiting }.count)件")
                         }.frame(minHeight: ChatLayout.target).contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                    if connection.supportsUsage {
+                        Button {
+                            library.path = [.usage]
+                        } label: {
+                            LabeledContent(WorkspaceUsage.title) {
+                                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                            }.frame(minHeight: ChatLayout.target).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
                 }
             }
         }

@@ -195,6 +195,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             work.cloudKey != null -> work.cloudKey = null
             work.archive -> work.archive = false
             work.allowed -> work.allowed = false
+            work.usage -> work.usage = false
             work.management -> {
                 if (directory.digits != null) { directory.close(); directory.refresh() }
                 work.management = false
@@ -270,6 +271,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
                 CloudScreen(chat, cloud, work, exit, archive = { moveCloud(cloud, it) }, verify = access::enter)
             }
             work.allowed -> WorkspaceAllowed(work, exit)
+            work.usage -> WorkspaceUsage(work, exit)
             work.archive -> WorkspaceArchive(chat, work, archivedCloud, exit) { moveCloud(requireNotNull(archivedCloud), it) }
             else -> {
                 WorkspaceHome(chat, work, cloud, refresh = { work.refresh(); reloadCloud() }, more = { reloadCloud(true) },

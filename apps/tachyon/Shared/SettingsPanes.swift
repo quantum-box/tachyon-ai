@@ -28,14 +28,17 @@ struct TenantPane: View {
     }
 }
 
-/// What has been used: the open conversation, and everything through this app.
+/// What has been used: the open conversation, everything through this app, and paired computers' AI quotas.
 struct UsagePane: View {
     @ObservedObject var model: ChatModel
+    var remote: PiRemoteLibrary?
 
     var body: some View {
         Section {
             LabeledContent("今の会話", value: model.transcript.usage?.summary ?? "—")
             LabeledContent("累計", value: model.totalUsage.totalTokens > 0 ? model.totalUsage.summary : "—")
+        } header: {
+            Text("チャット")
         } footer: {
             Text("累計は、このアプリで受け取った返答の合計です。料金は API が金額を返したときだけ含まれます (米ドル)。")
         }
@@ -45,6 +48,10 @@ struct UsagePane: View {
                 model.resetTotalUsage()
             }
             .disabled(model.totalUsage.totalTokens == 0)
+        }
+
+        if let remote, remote.signedIn {
+            WorkspaceUsageSettingsSection(library: remote)
         }
     }
 }

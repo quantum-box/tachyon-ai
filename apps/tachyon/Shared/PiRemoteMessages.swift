@@ -69,6 +69,78 @@ struct PiRemoteHello: Decodable, Sendable {
     let folderAdd: Bool?
     /// Photos can go with a message.
     let images: Bool?
+    /// Account quota usage of installed agents can be queried.
+    let usage: Bool?
+}
+
+struct PiRemoteUsage: Decodable, Equatable, Sendable {
+    let checkedAt: Int64?
+    let providers: [PiRemoteProviderUsage]
+
+    var checkedDate: Date? { checkedAt.map { Date(timeIntervalSince1970: TimeInterval($0)) } }
+}
+
+struct PiRemoteProviderUsage: Decodable, Equatable, Identifiable, Sendable {
+    let agent: String
+    let name: String
+    let plan: String?
+    let groups: [PiRemoteUsageGroup]
+    let credits: PiRemoteUsageCredits?
+    let note: String?
+
+    var id: String { agent }
+    var workAgent: WorkAgent? { WorkAgent(agent) }
+}
+
+struct PiRemoteUsageGroup: Decodable, Equatable, Identifiable, Sendable {
+    let name: String
+    let detail: String?
+    let windows: [PiRemoteUsageWindow]
+
+    var id: String { name }
+}
+
+struct PiRemoteUsageWindow: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let window: String
+    let windowMinutes: Int?
+    let remainingPercent: Double
+    let usedPercent: Double
+    let resetsAt: Int64?
+
+    var resetDate: Date? { resetsAt.map { Date(timeIntervalSince1970: TimeInterval($0)) } }
+
+    var label: String {
+        switch window {
+        case "5h": return "5時間枠"
+        case "weekly": return "週間枠"
+        case "daily": return "日次枠"
+        default:
+            if let minutes = windowMinutes {
+                if minutes >= 1440, minutes % 1440 == 0 { return "\(minutes / 1440)日枠" }
+                if minutes >= 60, minutes % 60 == 0 { return "\(minutes / 60)時間枠" }
+                return "\(minutes)分枠"
+            }
+            return window
+        }
+    }
+
+    var remainingText: String {
+        let rounded = Int(remainingPercent.rounded())
+        return "残り \(rounded)%"
+    }
+}
+
+struct PiRemoteUsageCredits: Decodable, Equatable, Sendable {
+    let hasCredits: Bool
+    let unlimited: Bool
+    let balance: String?
+
+    var summary: String? {
+        if unlimited { return "クレジット: 無制限" }
+        if hasCredits, let balance, !balance.isEmpty { return "クレジット残高: \(balance)" }
+        return nil
+    }
 }
 
 struct PiRemotePower: Decodable, Equatable, Sendable {

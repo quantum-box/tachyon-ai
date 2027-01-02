@@ -111,7 +111,43 @@ final class PiRemoteFakeMac {
     var supportsImages = true
     /// Agents of these sessions take no photos. "new" is for sessions that start.
     var textOnly: Set<String> = []
+    var supportsUsage = true
     var rules: [[String: Any]] = []
+    var usage: [String: Any] = [
+        "checked_at": 1_799_000_000,
+        "providers": [
+            [
+                "agent": "antigravity",
+                "name": "Antigravity (Google AI)",
+                "groups": [
+                    [
+                        "name": "Gemini Models",
+                        "detail": "Gemini Neon, Gemini Carbon, Gemini Helium",
+                        "windows": [
+                            ["id": "gemini-5h", "window": "5h", "window_minutes": 300,
+                             "remaining_percent": 92.0, "used_percent": 8.0, "resets_at": 1_799_014_400],
+                            ["id": "gemini-weekly", "window": "weekly", "window_minutes": 10080,
+                             "remaining_percent": 71.0, "used_percent": 29.0, "resets_at": 1_799_400_000],
+                        ],
+                    ],
+                ],
+            ],
+            [
+                "agent": "codex",
+                "name": "Codex",
+                "plan": "Pro",
+                "groups": [
+                    [
+                        "name": "Codex",
+                        "windows": [
+                            ["id": "codex-primary", "window": "weekly", "window_minutes": 10080,
+                             "remaining_percent": 40.0, "used_percent": 60.0, "resets_at": 1_799_371_675],
+                        ],
+                    ],
+                ],
+            ],
+        ],
+    ]
     var archived: Set<String> = []
     /// Where the phones take notices, by key.
     private(set) var tokens: [String: String] = [:]
@@ -327,6 +363,7 @@ final class PiRemoteFakeMac {
             if supportsAllowAlways { hello["allow_always"] = true }
             if supportsFolderAdd { hello["folder_add"] = true }
             if supportsImages { hello["images"] = true }
+            if supportsUsage { hello["usage"] = true }
             return hello
         case "sessions.list":
             let wanted = request.params["archived"] as? Bool == true
@@ -427,6 +464,9 @@ final class PiRemoteFakeMac {
             approvals[id]?.removeAll { $0["id"] as? String == approval }
             return [:]
         case "rules.list": return ["rules": rules]
+        case "usage.read":
+            guard supportsUsage else { throw Refusal(code: "invalid") }
+            return usage
         case "rules.remove":
             let count = rules.count
             rules.removeAll { $0["id"] as? String == request.params["rule"] as? String }

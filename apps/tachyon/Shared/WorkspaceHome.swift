@@ -333,6 +333,9 @@ struct WorkspaceHome: View {
             if library.connections.values.contains(where: \.supportsAllowAlways) {
                 HomeButton(title: WorkspaceAllowed.title, symbol: "shield") { library.path = [.allowed] }
             }
+            if library.connections.values.contains(where: \.supportsUsage) {
+                HomeButton(title: WorkspaceUsage.title, symbol: "chart.bar") { library.path = [.usage] }
+            }
             HomeButton(title: "コンピュータを管理", symbol: "laptopcomputer", action: manage)
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
@@ -374,6 +377,11 @@ struct WorkspaceHome: View {
                         if library.connections.values.contains(where: \.supportsAllowAlways) {
                             HomeButton(title: WorkspaceAllowed.title, symbol: "shield", surrounded: false) {
                                 library.path = [.allowed]
+                            }
+                        }
+                        if library.connections.values.contains(where: \.supportsUsage) {
+                            HomeButton(title: WorkspaceUsage.title, symbol: "chart.bar", surrounded: false) {
+                                library.path = [.usage]
                             }
                         }
                     }

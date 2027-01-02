@@ -116,6 +116,7 @@ final class PiRemoteConnection {
         case join = "join.answer"
         case allowed = "rules.list", forget = "rules.remove"
         case addFolder = "folders.add"
+        case usage = "usage.read"
 
         enum Repeat { case fresh, read, act }
 
@@ -124,7 +125,7 @@ final class PiRemoteConnection {
         var policy: Repeat {
             switch self {
             case .hello, .list, .open, .close: .fresh
-            case .models, .folderModels, .diff, .allowed: .read
+            case .models, .folderModels, .diff, .allowed, .usage: .read
             case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete, .app, .join, .forget, .addFolder: .act
             }
         }
@@ -157,8 +158,11 @@ final class PiRemoteConnection {
     private(set) var supportsFolderAdd = false
     /// Photos can go with a message.
     private(set) var supportsImages = false
+    private(set) var supportsUsage = false
     /// What runs without asking. Nil until it was asked for.
     private(set) var allowed: [PiRemoteAllowed]?
+    /// Account quota usage reported by installed agents. Nil until asked for.
+    private(set) var usage: PiRemoteUsage?
     var modes: [PiRemoteMode] { supportsAIReview ? PiRemoteMode.allCases : [.confirm, .auto] }
     /// As of now, so only while connected. Nil for an older Mac, or one without a battery.
     var power: PiRemotePower? { online ? lastPower : nil }
@@ -381,6 +385,7 @@ final class PiRemoteConnection {
         supportsAllowAlways = hello.allowAlways == true
         supportsFolderAdd = hello.folderAdd == true
         supportsImages = hello.images == true
+        supportsUsage = hello.usage == true
         gaps = 0
         misses = 0
         status = .online
@@ -498,6 +503,11 @@ final class PiRemoteConnection {
         struct Rules: Decodable, Sendable { let rules: [PiRemoteAllowed] }
         let list: Rules = try await call(.allowed)
         allowed = list.rules
+    }
+
+    func refreshUsage() async throws {
+        guard supportsUsage else { throw PiRemoteFailure.version }
+        usage = try await call(.usage, patience: .seconds(30))
     }
 
     /// The Mac asks again before this command.
