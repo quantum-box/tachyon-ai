@@ -172,6 +172,98 @@ private struct ChatView: View {
     }
 
     private var chat: some View {
+        panes
+            .background {
+                // ⌘B shows and hides the conversation list, as in other Mac apps.
+                Button("サイドバー") {
+                    withAnimation(reduceMotion ? nil : .default) { columns = columns == .detailOnly ? .all : .detailOnly }
+                }
+                .keyboardShortcut("b", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            }
+            .zoomedFont(.body)
+            .environment(\.zoom, model.zoom)
+            // Set here: a window that AppKit opened reports no phase of its own.
+            .environment(\.scenePhase, workspace.phase)
+            .onChange(of: model.bots.chat?.bot.id) { if model.bots.chat != nil { showChats() } }
+            .environment(\.openURL, OpenURLAction(handler: openLink))
+            .background { WindowBackdrop().ignoresSafeArea() }
+            .toolbar { tools }
+            .onAppear {
+                inputFocused = true
+                pane.show(session: model.sessionID)
+                // The agent may open pages beside the chat.
+                model.clientTools = [
+                    ClientTools.openInBrowserDefinition(sites: Settings.load().sites),
+                    ClientTools.readBrowserPageDefinition,
+                ]
+                // After the current update: a tab created mid-update, while the reply streams
+                // in, adds a web view to a layout pass already under way.
+                model.onOpenPage = { [pane] url in DispatchQueue.main.async { pane.open(url) } }
+                model.onReadPage = { await readPageForAgent() }
+                model.onArtifact = { [pane] artifact, reference in
+                    // After the current update, as with web pages.
+                    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+                    return await pane.open(artifact, version: reference.version)
+                }
+                model.onConfirmWrite = { project, request in await confirmWrite(project, request) }
+            }
+            .alert(
+                "ファイルを書き込みますか？",
+                isPresented: Binding(get: { writeRequest != nil }, set: { if !$0 { answerWrite(.deny) } }),
+                presenting: writeRequest
+            ) { confirmation in
+                Button(confirmation.request.exists ? "上書きする" : "作成する") { answerWrite(.once) }
+                    .keyboardShortcut(.defaultAction)
+                Button("「\(confirmation.project.name)」では常に許可") { answerWrite(.always) }
+                Button("やめる", role: .cancel) { answerWrite(.deny) }
+            } message: { confirmation in
+                Text(writeMessage(confirmation))
+            }
+            .alert(
+                "このページを AI に渡しますか？",
+                isPresented: Binding(get: { shareRequest != nil }, set: { if !$0 { answerShare(.deny) } }),
+                presenting: shareRequest
+            ) { request in
+                Button("渡す") { answerShare(.once) }
+                    .keyboardShortcut(.defaultAction)
+                Button("\(request.url.host() ?? "このサイト") は常に許可") { answerShare(.always) }
+                Button("渡さない", role: .cancel) { answerShare(.deny) }
+            } message: { request in
+                Text("「\(request.title.isEmpty ? request.url.host() ?? "" : request.title)」\n\(request.url.absoluteString)\n\nAI が右のペインのページの文字を読もうとしています。ログイン中のページなら、その内容も送られます。「常に許可」はこのサイトだけに効き、ペインの「…」メニューで解除できます。")
+            }
+            // At the smallest sizes the two minimum column widths no longer fit.
+            // Keep the conversation usable; explicitly reopening the list makes room.
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.width > 0 && proxy.size.width < expandedMinWidth
+            } action: { compact in
+                if compact && columns != .detailOnly {
+                    collapsedForSize = true
+                    columns = .detailOnly
+                } else if !compact && collapsedForSize {
+                    collapsedForSize = false
+                    columns = .all
+                }
+            }
+            .onChange(of: columns) {
+                if columns == .all {
+                    collapsedForSize = false
+                    widenWindow(expandedMinWidth)
+                }
+            }
+            .onChange(of: pane.isShown) {
+                widenWindow(pane.isShown ? Self.widthWithPane : Self.conversationMinWidth)
+            }
+            .onChange(of: model.sessionID) { old, new in
+                // A new chat gets its ID mid-send; its tabs stay with it.
+                pane.show(session: new, adopting: old == nil && model.isRunning)
+            }
+    }
+
+    /// Apart from what is attached to it: the compiler gives up on all of it at once.
+    private var panes: some View {
         NavigationSplitView(columnVisibility: $columns) {
             VStack(spacing: 0) {
                 Picker("表示", selection: $workspace.shown) {
@@ -221,115 +313,32 @@ private struct ChatView: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { detailWidth = $0 }
         }
-        .background {
-            // ⌘B shows and hides the conversation list, as in other Mac apps.
-            Button("サイドバー") {
-                withAnimation(reduceMotion ? nil : .default) { columns = columns == .detailOnly ? .all : .detailOnly }
+    }
+
+    @ToolbarContentBuilder private var tools: some ToolbarContent {
+        ToolbarItem(placement: .primaryAction) {
+            BotMenu(library: model.bots) { showChats() }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button(action: startNewChat) {
+                Label(workspace.shown ? "新しいセッション" : "新規チャット", systemImage: "square.and.pencil")
             }
-            .keyboardShortcut("b", modifiers: .command)
-            .opacity(0)
-            .frame(width: 0, height: 0)
-            .accessibilityHidden(true)
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(!workspace.shown && model.bots.chat == nil && model.sessionID == nil && model.messages.isEmpty && !model.hasCurrentDraft)
+            .help(workspace.shown ? "新しいセッション" : "新規チャット")
         }
-        .zoomedFont(.body)
-        .environment(\.zoom, model.zoom)
-        // Set here: a window that AppKit opened reports no phase of its own.
-        .environment(\.scenePhase, workspace.phase)
-        .onChange(of: model.bots.chat?.bot.id) { if model.bots.chat != nil { workspace.shown = false } }
-        .environment(\.openURL, OpenURLAction(handler: openLink))
-        .background { WindowBackdrop().ignoresSafeArea() }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                BotMenu(library: model.bots) { workspace.shown = false }
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                withAnimation(reduceMotion ? nil : .default) { pane.isShown.toggle() }
+            } label: {
+                Label("ブラウザ", systemImage: "sidebar.right")
             }
-            ToolbarItem(placement: .primaryAction) {
-                Button(action: startNewChat) {
-                    Label(workspace.shown ? "新しいセッション" : "新規チャット", systemImage: "square.and.pencil")
-                }
-                .keyboardShortcut("n", modifiers: .command)
-                .disabled(!workspace.shown && model.bots.chat == nil && model.sessionID == nil && model.messages.isEmpty && !model.hasCurrentDraft)
-                .help(workspace.shown ? "新しいセッション" : "新規チャット")
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    withAnimation(reduceMotion ? nil : .default) { pane.isShown.toggle() }
-                } label: {
-                    Label("ブラウザ", systemImage: "sidebar.right")
-                }
-                .keyboardShortcut("b", modifiers: [.command, .shift])
-                .help(pane.isShown ? "ブラウザを隠す (⇧⌘B)" : "ブラウザを表示 (⇧⌘B)")
-            }
-        }
-        .onAppear {
-            inputFocused = true
-            pane.show(session: model.sessionID)
-            // The agent may open pages beside the chat.
-            model.clientTools = [
-                ClientTools.openInBrowserDefinition(sites: Settings.load().sites),
-                ClientTools.readBrowserPageDefinition,
-            ]
-            // After the current update: a tab created mid-update, while the reply streams
-            // in, adds a web view to a layout pass already under way.
-            model.onOpenPage = { [pane] url in DispatchQueue.main.async { pane.open(url) } }
-            model.onReadPage = { await readPageForAgent() }
-            model.onArtifact = { [pane] artifact, reference in
-                // After the current update, as with web pages.
-                await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
-                return await pane.open(artifact, version: reference.version)
-            }
-            model.onConfirmWrite = { project, request in await confirmWrite(project, request) }
-        }
-        .alert(
-            "ファイルを書き込みますか？",
-            isPresented: Binding(get: { writeRequest != nil }, set: { if !$0 { answerWrite(.deny) } }),
-            presenting: writeRequest
-        ) { confirmation in
-            Button(confirmation.request.exists ? "上書きする" : "作成する") { answerWrite(.once) }
-                .keyboardShortcut(.defaultAction)
-            Button("「\(confirmation.project.name)」では常に許可") { answerWrite(.always) }
-            Button("やめる", role: .cancel) { answerWrite(.deny) }
-        } message: { confirmation in
-            Text(writeMessage(confirmation))
-        }
-        .alert(
-            "このページを AI に渡しますか？",
-            isPresented: Binding(get: { shareRequest != nil }, set: { if !$0 { answerShare(.deny) } }),
-            presenting: shareRequest
-        ) { request in
-            Button("渡す") { answerShare(.once) }
-                .keyboardShortcut(.defaultAction)
-            Button("\(request.url.host() ?? "このサイト") は常に許可") { answerShare(.always) }
-            Button("渡さない", role: .cancel) { answerShare(.deny) }
-        } message: { request in
-            Text("「\(request.title.isEmpty ? request.url.host() ?? "" : request.title)」\n\(request.url.absoluteString)\n\nAI が右のペインのページの文字を読もうとしています。ログイン中のページなら、その内容も送られます。「常に許可」はこのサイトだけに効き、ペインの「…」メニューで解除できます。")
-        }
-        // At the smallest sizes the two minimum column widths no longer fit.
-        // Keep the conversation usable; explicitly reopening the list makes room.
-        .onGeometryChange(for: Bool.self) { proxy in
-            proxy.size.width > 0 && proxy.size.width < expandedMinWidth
-        } action: { compact in
-            if compact && columns != .detailOnly {
-                collapsedForSize = true
-                columns = .detailOnly
-            } else if !compact && collapsedForSize {
-                collapsedForSize = false
-                columns = .all
-            }
-        }
-        .onChange(of: columns) {
-            if columns == .all {
-                collapsedForSize = false
-                widenWindow(expandedMinWidth)
-            }
-        }
-        .onChange(of: pane.isShown) {
-            widenWindow(pane.isShown ? Self.widthWithPane : Self.conversationMinWidth)
-        }
-        .onChange(of: model.sessionID) { old, new in
-            // A new chat gets its ID mid-send; its tabs stay with it.
-            pane.show(session: new, adopting: old == nil && model.isRunning)
+            .keyboardShortcut("b", modifiers: [.command, .shift])
+            .help(pane.isShown ? "ブラウザを隠す (⇧⌘B)" : "ブラウザを表示 (⇧⌘B)")
         }
     }
+
+    private func showChats() { workspace.shown = false }
 
     /// The open page for the agent, after asking the user unless they always allow it.
     private func readPageForAgent() async -> (text: String, isError: Bool) {
