@@ -785,7 +785,7 @@ private fun Review(mac: MacController, session: MacSession, approval: Approval, 
                 label = { Text("${session.agent} への指示（任意）") })
         }
     }, confirmButton = {
-        Column {
+        Column(horizontalAlignment = Alignment.End) {
             if (!seen) Text("最後までスクロールしてください。", style = MaterialTheme.typography.labelSmall)
             if (approval.complete) {
                 for (decision in listOf(Decision.Once, Decision.Session)) {
@@ -803,11 +803,11 @@ private fun Review(mac: MacController, session: MacSession, approval: Approval, 
                         }) }
                 }
             }
+            // Below the others: beside them, a long label would lie over it.
+            TextButton(enabled = mac.online && !mac.busy, onClick = {
+                mac.answer(session, approval, Decision.Deny, seen, false, instruction)
+                close()
+            }) { Text(if (instruction.isBlank()) "拒否" else "拒否して指示を送る") }
         }
-    }, dismissButton = {
-        TextButton(enabled = mac.online && !mac.busy, onClick = {
-            mac.answer(session, approval, Decision.Deny, seen, false, instruction)
-            close()
-        }) { Text(if (instruction.isBlank()) "拒否" else "拒否して指示を送る") }
     })
 }
