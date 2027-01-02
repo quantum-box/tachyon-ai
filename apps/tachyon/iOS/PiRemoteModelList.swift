@@ -67,7 +67,7 @@ struct PiRemoteModelList: View {
             }
             .font(.subheadline.weight(.medium)).foregroundStyle(HomeStyle.ink)
             .padding(.horizontal, 14).frame(minHeight: 36)
-            .background(HomeStyle.fill, in: .capsule)
+            .background(Color(uiColor: .systemGray5), in: .capsule)
             .contentShape(.contextMenuPreview, Capsule())
             .frame(minHeight: 44).contentShape(Rectangle())
         }
@@ -104,7 +104,11 @@ struct PiRemoteModelList: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(chosen ? .isSelected : [])
+            // The row lifts with its own background, wider than its text.
+            .padding(.horizontal, 12).background(HomeStyle.paper)
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14))
             .contextMenu { menu(model) }
+            .padding(.horizontal, -12)
             if !last { Divider() }
         }
     }
