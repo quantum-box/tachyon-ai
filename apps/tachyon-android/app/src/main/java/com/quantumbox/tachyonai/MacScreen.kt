@@ -645,7 +645,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                 onModel = {
                     when {
                         !mac.supportsModelChoice -> outdated = true
-                        else -> known?.let { mac.models = it.rows } ?: mac.listModels(requireNotNull(path))
+                        else -> known?.takeIf { it.whole }?.let { mac.models = it.rows } ?: mac.listModels(requireNotNull(path))
                     }
                 }) { target ->
                 when {

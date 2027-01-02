@@ -12,7 +12,8 @@ internal data class MacPower(val percent: Int, val plugged: Boolean) {
 internal class MacRefused(val code: String?, message: String) : ApiError(message)
 
 /** What a new session in a folder could use. Not every Mac tells the default. */
-internal class FolderModels(val rows: List<JSONObject>, private val current: MacModel?) {
+/** [whole] is false when an agent could not be asked. Its models may be there the next time. */
+internal class FolderModels(val rows: List<JSONObject>, private val current: MacModel?, val whole: Boolean = true) {
     /** What a new session with this agent uses until another is chosen. */
     fun usual(agent: WorkAgent) = if (agent == WorkAgent.Pi) current
         else rows.map(MacModel::from).firstOrNull { WorkAgent.of(it) == agent }
@@ -365,11 +366,10 @@ internal class MacController(
         if (!supportsModelChoice) return null
         return try {
             val result = call("models.forFolder", JSONObject().put("folder", folder))
-            // A list with gaps may be whole the next time.
-            val rows = result.objects("models").takeIf { it.isNotEmpty() && result.opt("other_unavailable") != true }
-                ?: return null
+            val rows = result.objects("models").ifEmpty { return null }
             val current = result.optJSONObject("current")?.let(MacModel::from)
-            FolderModels(rows, rows.map(MacModel::from).firstOrNull { current?.matches(it) == true } ?: current)
+            FolderModels(rows, rows.map(MacModel::from).firstOrNull { current?.matches(it) == true } ?: current,
+                whole = result.opt("other_unavailable") != true)
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             null
