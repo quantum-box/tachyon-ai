@@ -79,7 +79,9 @@ struct LoginView: View {
         ScrollView {
             VStack(spacing: 24) {
                 ChatMark(size: 80)
+                    #if os(iOS)
                     .shadow(color: .blue.opacity(0.2), radius: 16, y: 8)
+                    #endif
                 VStack(spacing: 8) {
                     Text("Tachyon AI")
                         .font(.largeTitle.weight(.bold))
@@ -97,9 +99,18 @@ struct LoginView: View {
                         Text(account.isLoggingIn ? "ログイン中…" : "ログイン")
                             .fontWeight(.semibold)
                     }
+                    #if os(iOS)
                     .frame(maxWidth: .infinity, minHeight: 30)
+                    #else
+                    .frame(minWidth: 120)
+                    #endif
                 }
+                #if os(iOS)
                 .buttonStyle(.glassProminent)
+                #else
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                #endif
                 .controlSize(.large)
                 .disabled(account.isLoggingIn)
 
