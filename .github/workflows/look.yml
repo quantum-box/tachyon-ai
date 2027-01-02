@@ -1,0 +1,39 @@
+name: Look
+on: { push: { branches: [cfeature/session-shine-look] } }
+permissions: { contents: read }
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults: { run: { shell: bash, working-directory: apps/tachyon } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          gem list xcodeproj | grep -q xcodeproj || sudo gem install xcodeproj
+          ruby UITests/add.rb
+          id=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print([d["udid"] for r in json.load(sys.stdin)["devices"].values() for d in r if d["name"].startswith("iPhone 17")][0])')
+          xcrun simctl boot $id; xcrun simctl bootstatus $id; xcrun simctl ui $id appearance dark
+          set -o pipefail
+          xcodebuild test -project TachyonAI.xcodeproj -scheme Look -destination "id=$id" -resultBundlePath r.xcresult CODE_SIGNING_ALLOWED=NO > log.txt 2>&1 || bad=1
+          grep -E "error:|FAR|LINKS|Test Case|BUILD|TEST" log.txt | cut -c1-600 | head -60
+          mkdir -p shots; xcrun xcresulttool export attachments --path r.xcresult --output-path shots || true
+          cp log.txt shots/; exit ${bad:-0}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: ios, path: apps/tachyon/shots, retention-days: 2 }
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults: { run: { shell: bash, working-directory: apps/tachyon } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          xcodebuild -project TachyonAI.xcodeproj -scheme TachyonAIMac -configuration Debug -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build | grep -E "error|BUILD" || true
+          mkdir -p shots; app="$(ls -d build/dd/Build/Products/Debug/*.app | head -1)"
+          binary="$app/Contents/MacOS/$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)"
+          plutil -insert TachyonChatOnly -bool YES "$app/Contents/Info.plist"
+          "$binary" --chat --pi-remote-demo busy > shots/log 2>&1 &
+          sleep 9; for i in 1 2 3 4; do screencapture -x shots/$i.png; done; kill %1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac, path: apps/tachyon/shots, retention-days: 2 }

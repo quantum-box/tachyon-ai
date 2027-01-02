@@ -193,7 +193,7 @@ struct PiRemoteDemoView: View {
 
     var body: some View {
         Button("Mac") { library.presented = true }
-            .fullScreenCover(isPresented: $library.presented) { PiRemoteScreen(library: library) }
+            .fullScreenCover(isPresented: $library.presented) { PiRemoteScreen(library: library).foregroundStyle(HomeStyle.ink).tint(.accentColor).tint(HomeStyle.ink) }
             .task { await demo.start() }
     }
 }
