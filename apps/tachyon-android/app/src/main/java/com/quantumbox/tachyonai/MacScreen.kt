@@ -528,7 +528,7 @@ private fun ColumnScope.MacChat(chat: Chat, work: Workspace, mac: MacController,
                 },
                 dictate = dictate,
                 stop = stop, voiceEnabled = !mac.busy, controlsOnFocus = true) {
-                MacInputControls(session.model, session.mode, !mac.busy, mac.supportsAiReview, mac::listModels) { target ->
+                MacInputControls(session.model, session.mode, !mac.busy, mac.supportsAiReview, onModel = mac::listModels) { target ->
                     if (target == MacMode.Confirm) mac.mode(session, target, verified = false)
                     else switching = target
                 }
@@ -564,7 +564,11 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
     val focus = LocalFocusManager.current
     val draft = mac.drafts[NEW_DRAFT].orEmpty()
     val chosen = mac.draftFolder
-    var model by remember { mutableStateOf<MacModel?>(null) }
+    var agent by remember { mutableStateOf(WorkAgent.Pi) }
+    var picked by remember { mutableStateOf<MacModel?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    // Counts up to ask the computer for its models again.
+    var tries by remember { mutableIntStateOf(0) }
     var mode by remember { mutableStateOf(MacMode.AiReview) }
     var choosing by remember { mutableStateOf(false) }
     var warning by remember { mutableStateOf(false) }
@@ -575,11 +579,13 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
             mac.folders.firstOrNull { it.optString("path") == last.optString("folder") }
         } ?: mac.folders.firstOrNull()
     val path = folder?.optString("path")
-    val known by produceState<FolderModels?>(null, path, mac.supportsModelChoice) {
+    val known by produceState<FolderModels?>(null, path, mac.supportsModelChoice, mac.online, tries) {
         value = null
+        loading = true
         value = path?.let { mac.folderModels(it) }
+        loading = false
     }
-    val usual = known?.usual
+    val model = picked ?: known?.usual(agent)
     val name = folder?.let { row -> visible(row.optString("name").ifBlank { row.optString("path") }) }
 
     MobileHeader("新しいセッション", listOfNotNull(visible(mac.active?.name ?: "コンピュータ"), mac.power?.description).joinToString(" · "),
@@ -600,29 +606,46 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         Text("始める前に選ぶには、コンピュータの pi-remote を更新して再接続してください。始めたあとは、いまのままでも変更できます。",
             Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy, Modifier.weight(1f, fill = false))
-        Picker(Modifier.weight(1f, fill = false), R.drawable.ic_folder, name ?: "作業フォルダがありません", "作業フォルダ",
+    if (agent != WorkAgent.Pi && model == null) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (loading) "${agent.label} の準備を確認しています…"
+                else "このコンピュータで ${agent.label} を使えません。インストールとサインインを確認してください。",
+                Modifier.weight(1f).padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            if (!loading) TextButton(onClick = { tries++ }) { Text("もう一度確認") }
+        }
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (mac.supportsModelChoice || agent != WorkAgent.Pi) AgentPicker(agent, WorkAgent.entries, !mac.busy) {
+            if (it != agent) picked = null
+            agent = it
+        }
+        PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy)
+        Picker(Modifier.widthIn(max = 220.dp), R.drawable.ic_folder, name ?: "作業フォルダがありません", "作業フォルダ",
             !mac.busy && mac.folders.size > 1, true) { choosing = true }
     }
     val request = rememberOpeningFocus()
     Box(Modifier.padding(top = 4.dp, bottom = 10.dp)) {
         MessageBar(chat, if (mac.starting == null) draft else "", { mac.drafts[NEW_DRAFT] = it }, "作業を依頼する", actionLabel = "コンピュータに送信",
             request = request,
-            enabled = !mac.busy && path != null && draft.isNotBlank() && mac.supportsAiReview,
+            enabled = !mac.busy && path != null && draft.isNotBlank() && mac.supportsAiReview &&
+                (agent == WorkAgent.Pi || model != null),
             action = {
                 focus.clearFocus()
-                val start = { verified: Boolean -> mac.create(requireNotNull(path), draft, model, mode, verified) }
+                val start = { verified: Boolean ->
+                    // The computer has its own default for pi-rs.
+                    mac.create(requireNotNull(path), draft, if (agent == WorkAgent.Pi) picked else model, mode, verified)
+                }
                 if (mode == MacMode.Auto) access.verify { start(true) } else start(false)
             },
             dictate = { text -> mac.drafts[NEW_DRAFT] = listOf(mac.drafts[NEW_DRAFT].orEmpty(), text)
                 .filter(String::isNotBlank).joinToString("\n") },
             voiceEnabled = !mac.busy) {
-            MacInputControls(model ?: usual, mode, !mac.busy && path != null, mac.supportsAiReview,
+            MacInputControls(model, mode, !mac.busy && path != null, mac.supportsAiReview,
+                modelEnabled = !mac.busy && path != null && (agent == WorkAgent.Pi || model != null),
                 onModel = {
                     when {
                         !mac.supportsModelChoice -> outdated = true
-                        else -> known?.let { mac.models = it.rows } ?: mac.listModels(requireNotNull(path))
+                        else -> known?.takeIf { it.whole }?.let { mac.models = it.rows } ?: mac.listModels(requireNotNull(path))
                     }
                 }) { target ->
                 when {
@@ -638,8 +661,8 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         access.verify(fresh = true) { mode = MacMode.Auto }
     }
     mac.models?.let { models ->
-        ModelDialog(models, model ?: usual, { mac.models = null }) {
-            model = MacModel.from(it)
+        ModelDialog(models.filter { WorkAgent.of(MacModel.from(it)) == agent }, model, { mac.models = null }) {
+            picked = MacModel.from(it)
             mac.models = null
         }
     }
@@ -654,7 +677,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                             val own = row.getString("path")
                             Choice(row.optString("name").ifBlank { own }, own, own == path) {
                                 // Each folder has its own models and default.
-                                if (own != path) model = null
+                                if (own != path) picked = null
                                 mac.draftFolder = own
                                 choosing = false
                             }
@@ -690,7 +713,7 @@ private fun ModelDialog(models: List<JSONObject>, current: MacModel?, close: () 
             LazyColumn {
                 items(models) { row ->
                     val model = MacModel.from(row)
-                    Choice(model.name, model.provider, current?.matches(model) == true) { select(row) }
+                    Choice(model.name, WorkAgent.of(model.provider)?.label ?: model.provider, current?.matches(model) == true) { select(row) }
                 }
             }
         }, confirmButton = { TextButton(onClick = close) { Text("閉じる") } })

@@ -173,7 +173,7 @@ private fun ColumnScope.NewCloud(chat: Chat, cloud: WorkspaceCloud, work: Worksp
     val selected = work.cloudRepo
     var branch by remember(selected) { mutableStateOf(selected?.branch.orEmpty()) }
     var naming by remember { mutableStateOf(false) }
-    var agent by remember { mutableStateOf("pi") }
+    var agent by remember { mutableStateOf(WorkAgent.Pi) }
     var choosing by remember { mutableStateOf(false) }
     val drafts = chat.workDrafts
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 22.dp),
@@ -187,11 +187,12 @@ private fun ColumnScope.NewCloud(chat: Chat, cloud: WorkspaceCloud, work: Worksp
     }
     Text("自動でプッシュや PR 作成は行いません。上限は20ターン、予算は10米ドルです。利用料が発生します。",
         Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AgentPicker(agent, WorkAgent.cloud, enabled) { agent = it }
         PlacePicker(work, Place.Cloud, canCloud = true, enabled)
-        Picker(Modifier.weight(1f, fill = false), R.drawable.ic_folder, selected?.name?.substringAfterLast('/') ?: "リポジトリを選択",
+        Picker(Modifier.widthIn(max = 220.dp), R.drawable.ic_folder, selected?.name?.substringAfterLast('/') ?: "リポジトリを選択",
             "リポジトリ", enabled, false) { choosing = true }
-        if (selected != null) Picker(Modifier.weight(1f, fill = false), R.drawable.ic_diff, branch.ifBlank { "既定のブランチ" },
+        if (selected != null) Picker(Modifier.widthIn(max = 220.dp), R.drawable.ic_diff, branch.ifBlank { "既定のブランチ" },
             "ブランチ", enabled, false) { naming = true }
     }
     val request = rememberOpeningFocus()
@@ -200,19 +201,10 @@ private fun ColumnScope.NewCloud(chat: Chat, cloud: WorkspaceCloud, work: Worksp
             enabled = enabled && selected != null && drafts.cloud.isNotBlank(),
             action = {
                 focus.clearFocus()
-                selected?.let { start(it, branch, agent, drafts.cloud) }
+                selected?.let { start(it, branch, agent.word, drafts.cloud) }
             },
             dictate = { text -> drafts.cloud = listOf(drafts.cloud, text).filter(String::isNotBlank).joinToString("\n") },
-            voiceEnabled = enabled, request = request) {
-            var open by remember { mutableStateOf(false) }
-            Box {
-                Picker(Modifier, R.drawable.ic_sparkles, if (agent == "pi") "Pi" else "Codex", "エージェント", enabled, true) { open = true }
-                DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.surface) {
-                    for (name in listOf("pi", "codex")) DropdownMenuItem({ Text(if (name == "pi") "Pi" else "Codex") },
-                        { agent = name; open = false }, trailingIcon = { if (name == agent) Icon(Icons.Default.Check, "選択中") })
-                }
-            }
-        }
+            voiceEnabled = enabled, request = request) {}
     }
     if (naming) AlertDialog(onDismissRequest = { naming = false }, title = { Text("ブランチ") },
         text = { OutlinedTextField(branch, { branch = it }, singleLine = true, label = { Text("既定のブランチ") }) },

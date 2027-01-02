@@ -403,6 +403,29 @@ final class WorkspaceStateTests: XCTestCase {
         XCTAssertNil(try agent("another"))
     }
 
+    @MainActor func testAnAgentIsChosenBeforeItsModel() {
+        let claude = PiRemoteModel(provider: "claude-code", id: "default", name: "Default")
+        let codex = PiRemoteModel(provider: "codex", id: "gpt-6", name: "GPT-6")
+        let own = PiRemoteModel(provider: "openai-chatgpt", id: "gpt-6", name: "GPT-6")
+        let models = PiRemoteModels(models: [own, claude, codex], current: own)
+        XCTAssertEqual(models.of(.pi), [own])
+        XCTAssertEqual(models.usual(.pi), own)
+        XCTAssertEqual(models.usual(.codex), codex)
+        XCTAssertNil(models.usual(.antigravity))
+
+        let draft = WorkRequest(id: .new(nil, nil), computer: .mac("first"))
+        draft.select(.claudeCode)
+        draft.model = claude
+        draft.select(.codex)
+        XCTAssertNil(draft.model)
+        draft.select(.cloud)
+        XCTAssertEqual(draft.agent, .codex)
+        draft.select(.mac("first"))
+        draft.select(.antigravity)
+        draft.select(.cloud)
+        XCTAssertEqual(draft.agent, .pi, "the cloud does not run it")
+    }
+
     func testARepositoryIsOneGroupOnEveryComputer() {
         func place(_ computer: String, _ path: String, _ repository: String?) -> WorkspaceFolder.Place {
             .init(computer: computer, path: path, name: (path as NSString).lastPathComponent, repository: repository)
