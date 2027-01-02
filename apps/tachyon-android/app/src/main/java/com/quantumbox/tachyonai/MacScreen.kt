@@ -633,16 +633,6 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
     var prefersWorktree by remember { mutableStateOf(preferences.getBoolean("worktree", false)) }
     val canWorktree = folder?.optBoolean("new_worktree") == true
     val worktree = prefersWorktree && canWorktree
-    // Shows what can be chosen for a folder that was just picked.
-    val places = rememberScrollState()
-    var picks by remember { mutableIntStateOf(0) }
-    LaunchedEffect(picks) {
-        if (picks > 0) {
-            // The row has its new width after this frame.
-            withFrameNanos {}
-            places.animateScrollTo(places.maxValue)
-        }
-    }
     val name = folder?.let { row -> visible(row.optString("name").ifBlank { row.optString("path") }) }
 
     MobileHeader("新しいセッション", listOfNotNull(visible(mac.active?.name ?: "コンピュータ"), mac.power?.description).joinToString(" · "),
@@ -671,18 +661,28 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
             if (!loading) TextButton(onClick = { tries++ }) { Text("もう一度確認") }
         }
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(places), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (mac.supportsModelChoice || agent != WorkAgent.Pi) AgentPicker(agent, WorkAgent.entries, !mac.busy) {
-            if (it != agent) picked = null
-            agent = it
+    // All of them show without scrolling, as nobody looks for a choice past the edge.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val wide = maxWidth >= 600.dp
+        val project: @Composable RowScope.() -> Unit = {
+            // A long name is cut, not the choice beside it.
+            Picker(Modifier.weight(1f, fill = false).widthIn(max = 220.dp), R.drawable.ic_folder, name ?: "作業フォルダがありません",
+                "作業フォルダ", !mac.busy && mac.folders.size > 1, true) { choosing = true }
+            if (canWorktree) WorktreePicker(worktree, !mac.busy) {
+                prefersWorktree = it
+                preferences.edit().putBoolean("worktree", it).apply()
+            }
         }
-        PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy)
-        Picker(Modifier.widthIn(max = 220.dp), R.drawable.ic_folder, name ?: "作業フォルダがありません", "作業フォルダ",
-            !mac.busy && mac.folders.size > 1, true) { choosing = true }
-        if (canWorktree) WorktreePicker(worktree, !mac.busy) {
-            prefersWorktree = it
-            picks++
-            preferences.edit().putBoolean("worktree", it).apply()
+        Column {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (mac.supportsModelChoice || agent != WorkAgent.Pi) AgentPicker(agent, WorkAgent.entries, !mac.busy) {
+                    if (it != agent) picked = null
+                    agent = it
+                }
+                PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy)
+                if (wide) project()
+            }
+            if (!wide) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { project() }
         }
     }
     val request = rememberOpeningFocus()
@@ -741,8 +741,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                                 // Each folder has its own models and default.
                                 if (own != path) picked = null
                                 mac.draftFolder = own
-                                picks++
-                                choosing = false
+                                                    choosing = false
                             }
                         }
                     }
