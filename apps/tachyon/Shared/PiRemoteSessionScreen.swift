@@ -640,7 +640,6 @@ private struct PiRemoteApprovalCard: View {
     @State private var reachedEnd = false
     /// A tap meant for the request before this one must not answer it.
     @State private var settled = false
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     private static let radius: CGFloat = 16
     private var limit: CGFloat { small ? 100 : 240 }
@@ -655,7 +654,7 @@ private struct PiRemoteApprovalCard: View {
             if approval.fitsCard { content }
             TimelineView(.periodic(from: .now, by: 1)) { time in answers(time.date) }
         }
-        .padding(14)
+        .padding([.horizontal, .top], 14).padding(.bottom, 8)
         .background(.background, in: .rect(cornerRadius: Self.radius))
         .overlay {
             RoundedRectangle(cornerRadius: Self.radius).strokeBorder(.orange.opacity(0.7), lineWidth: 1.5)
@@ -719,29 +718,36 @@ private struct PiRemoteApprovalCard: View {
         let seen = approval.fitsCard && reachedEnd && settled
         let rules = connection.rules(for: approval, seenAll: seen, at: now)
         let expired = approval.expires <= now
-        let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-        return VStack(spacing: 8) {
+        return VStack(alignment: .leading, spacing: 2) {
             if let hint = hint(expired: expired) {
-                Text(hint).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                Text(hint).font(.caption).foregroundStyle(.secondary)
             }
-            row {
-                button("拒否", .red.opacity(0.1), .red) { await connection.answer(approval, .deny, seenAll: seen, verifier: verifier) }
-                    .disabled(rules.deny != .enabled || !settled)
-                if approval.fitsCard {
-                    button("今回だけ許可", .blue, .white) {
-                        await connection.answer(approval, .allowOnce, seenAll: seen, verifier: verifier)
-                    }
-                    .disabled(rules.allowOnce != .enabled)
-                } else {
-                    button(approval.complete ? "全文を見て許可" : "内容を見る", HomeStyle.fill, HomeStyle.ink) { open() }
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons(rules, seen: seen) }
+                VStack(alignment: .trailing, spacing: 0) { buttons(rules, seen: seen) }
             }
-            if approval.fitsCard, rules.allowSession != .absent {
-                button(approval.sessionTitle, HomeStyle.fill, HomeStyle.ink) {
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder private func buttons(_ rules: PiRemoteApprovalRules, seen: Bool) -> some View {
+        button("拒否", .red.opacity(0.1), .red) { await connection.answer(approval, .deny, seenAll: seen, verifier: verifier) }
+            .disabled(rules.deny != .enabled || !settled)
+        if !approval.fitsCard {
+            button(approval.complete ? "全文を見て許可" : "内容を見る", HomeStyle.fill, HomeStyle.ink) { open() }
+        } else {
+            if rules.allowSession != .absent {
+                button("セッション中許可", HomeStyle.fill, HomeStyle.ink) {
                     await connection.answer(approval, .allowSession, seenAll: seen, verifier: verifier)
                 }
+                .accessibilityLabel(approval.sessionTitle)
+                .help(approval.sessionTitle)
                 .disabled(rules.allowSession != .enabled)
             }
+            button("今回だけ許可", .blue, .white) {
+                await connection.answer(approval, .allowOnce, seenAll: seen, verifier: verifier)
+            }
+            .disabled(rules.allowOnce != .enabled)
         }
     }
 
@@ -766,11 +772,12 @@ private struct PiRemoteCardButton: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.callout.weight(.semibold)).multilineTextAlignment(.center)
+            Text(title).font(.footnote.weight(.semibold)).fixedSize()
                 .foregroundStyle(ink)
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: ChatLayout.target)
-                .background(color, in: .rect(cornerRadius: 12))
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(color, in: .capsule)
+                // Small to look at, but not to hit.
+                .frame(minHeight: ChatLayout.target)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

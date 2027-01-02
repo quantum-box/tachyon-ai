@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.*
@@ -798,7 +799,7 @@ private fun ApprovalCard(mac: MacController, session: MacSession, approval: Appr
     Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
         color = if (isSystemInDarkTheme()) Color(0xFF2C241C) else Color(0xFFFFF8EB),
         contentColor = attention, border = BorderStroke(1.dp, attention.copy(.26f))) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(start = 14.dp, top = 14.dp, end = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth().clickable(onClickLabel = "全文と、ほかの選択肢を開く", onClick = open),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Emblem(R.drawable.ic_shield, attention, 32.dp)
@@ -830,24 +831,31 @@ private fun ApprovalCard(mac: MacController, session: MacSession, approval: Appr
                 approval.fitsCard && settled && !reachedEnd -> "最後までスクロールすると許可できます。"
                 else -> null
             }?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(enabled = ready && settled, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = colors.errorContainer, contentColor = colors.onErrorContainer),
-                    onClick = { mac.answer(session, approval, Decision.Deny, seen, false) }) { Text("拒否") }
-                if (approval.fitsCard) Button(enabled = approval.allows(Decision.Once, ready, seen, true, now),
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp),
-                    onClick = { allow(Decision.Once) }) { Text("今回だけ許可") }
-                else FilledTonalButton(modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    shape = RoundedCornerShape(14.dp), onClick = open) {
-                    Text(if (approval.complete) "全文を見て許可" else "内容を見る")
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                CardButton("拒否", ready && settled, colors.errorContainer, colors.onErrorContainer) {
+                    mac.answer(session, approval, Decision.Deny, seen, false)
+                }
+                if (!approval.fitsCard) CardButton(if (approval.complete) "全文を見て許可" else "内容を見る", true,
+                    colors.secondaryContainer, colors.onSecondaryContainer, action = open)
+                else {
+                    if (session.canAllowSession(approval)) CardButton("セッション中許可",
+                        approval.allows(Decision.Session, ready, seen, true, now),
+                        colors.secondaryContainer, colors.onSecondaryContainer, approval.sessionLabel) { allow(Decision.Session) }
+                    CardButton("今回だけ許可", approval.allows(Decision.Once, ready, seen, true, now),
+                        colors.primary, colors.onPrimary) { allow(Decision.Once) }
                 }
             }
-            if (approval.fitsCard && session.canAllowSession(approval)) FilledTonalButton(
-                enabled = approval.allows(Decision.Session, ready, seen, true, now),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp),
-                onClick = { allow(Decision.Session) }) { Text(approval.sessionLabel) }
         }
+    }
+}
+
+/** Small to look at: the space to hit around it stays 48 dp. */
+@Composable
+private fun CardButton(title: String, enabled: Boolean, color: Color, ink: Color, description: String? = null, action: () -> Unit) {
+    Button(onClick = action, enabled = enabled, shape = CircleShape, contentPadding = PaddingValues(horizontal = 14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = ink),
+        modifier = Modifier.heightIn(min = 32.dp).semantics { description?.let { contentDescription = it } }) {
+        Text(title, style = MaterialTheme.typography.labelMedium)
     }
 }
 
