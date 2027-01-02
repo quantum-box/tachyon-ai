@@ -271,6 +271,7 @@
 		7A000000000000000000010D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				APS_ENVIRONMENT = development;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "Config/TachyonAI-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
@@ -298,6 +299,7 @@
 		7A000000000000000000010E /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				APS_ENVIRONMENT = production;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "Config/TachyonAI-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;

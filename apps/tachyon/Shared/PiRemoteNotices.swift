@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-/// Asks the system for notifications. The iPhone app has one; tests use their own.
+/// Asks the system for notifications. The iPhone and the Mac app have one; tests use their own.
 @MainActor
 protocol PiRemotePush: AnyObject {
     /// Whether the person allows notifications. Asks once.

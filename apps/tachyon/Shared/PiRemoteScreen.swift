@@ -281,7 +281,7 @@ private struct PiRemoteMacList: View {
                     if let url = ThisDevice.notificationSettings { openURL(url) }
                 }
             case .failed:
-                Label("通知の登録に失敗しました。通信できる場所で、この画面を下に引いて更新してください。",
+                Label("通知の登録に失敗しました。通信できる場所で、通知を一度オフにしてからオンにしてください。",
                       systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
             case nil: EmptyView()
             }
