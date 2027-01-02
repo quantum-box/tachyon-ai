@@ -2,6 +2,7 @@ package com.quantumbox.tachyonai
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.espresso.Espresso
 import org.junit.Rule
@@ -292,6 +293,8 @@ class MacScreenTest {
         ui.onNode(picker).performClick()
         ui.onNodeWithText("Nova Lite").assertIsDisplayed()
         // The strip jumps to a provider further down.
+        ui.onNode(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
+            .performScrollToNode(hasText("openai"))
         ui.onAllNodesWithText("openai").onFirst().performClick()
         ui.onNode(hasText("GPT-6") and isSelected()).assertIsDisplayed()
         ui.onAllNodesWithText("amazon-bedrock").onFirst().performTouchInput { longClick() }
