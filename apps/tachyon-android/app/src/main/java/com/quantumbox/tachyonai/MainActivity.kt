@@ -110,6 +110,7 @@ class Account(app: Application) : AndroidViewModel(app) {
         change {
             if (!demo) {
                 WorkspaceEntry.forget(getApplication())
+                if (!expired) WorkChoiceStore.forget(getApplication())
                 auth.logout()
             }
             Page.SignedOut(if (expired) "もう一度ログインしてください。" else null)

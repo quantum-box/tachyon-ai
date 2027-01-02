@@ -173,7 +173,7 @@ private fun ColumnScope.NewCloud(chat: Chat, cloud: WorkspaceCloud, work: Worksp
     val selected = work.cloudRepo
     var branch by remember(selected) { mutableStateOf(selected?.branch.orEmpty()) }
     var naming by remember { mutableStateOf(false) }
-    var agent by remember { mutableStateOf(WorkAgent.Pi) }
+    var agent by remember { mutableStateOf(work.choices.agent.takeIf { it in WorkAgent.cloud } ?: WorkAgent.Pi) }
     var choosing by remember { mutableStateOf(false) }
     val drafts = chat.workDrafts
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 22.dp),
@@ -188,7 +188,10 @@ private fun ColumnScope.NewCloud(chat: Chat, cloud: WorkspaceCloud, work: Worksp
     Text("自動でプッシュや PR 作成は行いません。上限は20ターン、予算は10米ドルです。利用料が発生します。",
         Modifier.padding(vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        AgentPicker(agent, WorkAgent.cloud, enabled) { agent = it }
+        AgentPicker(agent, WorkAgent.cloud, enabled) {
+            agent = it
+            work.choices = work.choices.copy(agent = it)
+        }
         PlacePicker(work, Place.Cloud, canCloud = true, enabled)
         Picker(Modifier.widthIn(max = 220.dp), R.drawable.ic_folder, selected?.name?.substringAfterLast('/') ?: "リポジトリを選択",
             "リポジトリ", enabled, false) { choosing = true }
@@ -201,7 +204,10 @@ private fun ColumnScope.NewCloud(chat: Chat, cloud: WorkspaceCloud, work: Worksp
             enabled = enabled && selected != null && drafts.cloud.isNotBlank(),
             action = {
                 focus.clearFocus()
-                selected?.let { start(it, branch, agent.word, drafts.cloud) }
+                selected?.let {
+                    work.choices = work.choices.choose(it.copy(branch = branch.trim()))
+                    start(it, branch, agent.word, drafts.cloud)
+                }
             },
             dictate = { text -> drafts.cloud = listOf(drafts.cloud, text).filter(String::isNotBlank).joinToString("\n") },
             voiceEnabled = enabled, request = request) {}
@@ -211,6 +217,7 @@ private fun ColumnScope.NewCloud(chat: Chat, cloud: WorkspaceCloud, work: Worksp
         confirmButton = { TextButton(onClick = { naming = false }) { Text("完了") } })
     if (choosing) RepositoryDialog(cloud, chat::expire, { choosing = false }) {
         work.cloudRepo = it
+        work.choices = work.choices.choose(it)
         choosing = false
     }
 }

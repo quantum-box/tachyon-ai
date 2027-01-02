@@ -23,22 +23,30 @@ final class WorkRequest: Identifiable {
     var submitting = false
     var notice: String?
 
-    init(id: ID, text: String = "", computer: WorkComputer? = nil, folder: String? = nil) {
+    /// A new one starts with what was chosen before.
+    init(id: ID, text: String = "", computer: WorkComputer? = nil, folder: String? = nil, choices: WorkChoices = .init()) {
         self.id = id
         self.text = text
         self.computer = computer
         self.folder = folder
+        agent = choices.agent
+        mode = choices[computer].mode ?? .ai
+        leaveUnsupportedAgent()
     }
 
-    func select(_ computer: WorkComputer?) {
+    func select(_ computer: WorkComputer?, choices: WorkChoices = .init()) {
         guard self.computer != computer else { return }
         self.computer = computer
         folder = nil
         branch = ""
         model = nil
-        if computer == .cloud, !WorkAgent.cloud.contains(agent) { agent = .pi }
-        mode = .ai
+        leaveUnsupportedAgent()
+        mode = choices[computer].mode ?? .ai
         notice = nil
+    }
+
+    private func leaveUnsupportedAgent() {
+        if computer == .cloud, !WorkAgent.cloud.contains(agent) { agent = .pi }
     }
 
     func select(_ agent: WorkAgent) {
@@ -82,7 +90,7 @@ final class WorkspaceState {
         let destination = computer ?? filter
         let key = WorkRequest.ID.new(destination, folder)
         let draft = drafts.first(where: { $0.id == key }) ??
-            WorkRequest(id: key, computer: destination, folder: folder)
+            WorkRequest(id: key, computer: destination, folder: folder, choices: library.choices)
         if !drafts.contains(where: { $0 === draft }) { draft.branch = branch ?? "" }
         show(draft, in: library)
         microphone = voice

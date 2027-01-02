@@ -206,9 +206,14 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
     }
     if (available.isNotEmpty() || canCloud) {
         Surface(onClick = {
-            // The one used last. The next screen can switch to another.
+            // The one chosen last, or else the one used last. The next screen can switch to another.
+            val kept = work.choices.place
             val mac = available.maxByOrNull { mac -> mac.sessions.maxOfOrNull { it.optLong("updated_at") } ?: 0 }
-            work.begin(mac?.active?.let { Place.Mac(it.id) } ?: Place.Cloud)
+            work.begin(when {
+                kept == Place.Cloud && canCloud && filter !is Place.Mac -> kept
+                kept is Place.Mac && available.any { it.active?.id == kept.id } -> kept
+                else -> mac?.active?.let { Place.Mac(it.id) } ?: Place.Cloud
+            })
         }, enabled = !busy, modifier = Modifier.fillMaxWidth().semantics { role = Role.Button }, shape = RoundedCornerShape(26.dp),
             color = colors.surface, shadowElevation = 1.dp, border = BorderStroke(1.dp, colors.outlineVariant)) {
             Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -228,7 +233,12 @@ internal fun PlacePicker(work: Workspace, current: Place, canCloud: Boolean, ena
     Box {
         Picker(Modifier.widthIn(max = 220.dp), if (current == Place.Cloud) R.drawable.ic_layers else R.drawable.ic_mac, visible(name), "コンピュータ", enabled, true) { open = true }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = MaterialTheme.colorScheme.surface) {
-            fun choose(place: Place) { open = false; if (place != current) work.begin(place) }
+            fun choose(place: Place) {
+                open = false
+                if (place == current) return
+                work.choices = work.choices.copy(place = place)
+                work.begin(place)
+            }
             for (mac in macs) {
                 val place = Place.Mac(mac.id)
                 DropdownMenuItem({ Text(visible(mac.name)) }, { choose(place) }, leadingIcon = { Glyph(R.drawable.ic_mac) },
