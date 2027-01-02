@@ -814,7 +814,7 @@ private fun ApprovalCard(mac: MacController, session: MacSession, approval: Appr
             }
             if (approval.fitsCard) Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
                 color = colors.surface, contentColor = colors.onSurface) {
-                Column(Modifier.heightIn(max = if (typing) 76.dp else 260.dp).verticalScroll(scroll).padding(10.dp),
+                Column(Modifier.heightIn(max = if (typing) 100.dp else 260.dp).verticalScroll(scroll).padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     approval.reason?.let {
                         Text("${session.agent} の説明: ${visible(it)}", style = MaterialTheme.typography.bodySmall,

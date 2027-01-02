@@ -641,7 +641,7 @@ private struct PiRemoteApprovalCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private static let radius: CGFloat = 16
-    private var limit: CGFloat { small ? 76 : 240 }
+    private var limit: CGFloat { small ? 100 : 240 }
     private var others: Int { (connection.transcript?.approvals.count ?? 1) - 1 }
 
     var body: some View {
@@ -708,6 +708,8 @@ private struct PiRemoteApprovalCard: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
+        // Inside the bar, its effect would blur the conversation above the card.
+        .scrollEdgeEffectHidden(true, for: .all)
         .frame(height: min(height ?? limit, limit))
         .background(HomeStyle.fill, in: .rect(cornerRadius: 10))
     }
