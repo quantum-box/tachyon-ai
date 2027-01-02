@@ -493,6 +493,7 @@ struct PiRemoteFolderPicker: View {
     @State private var adding = false
     @State private var addError: String?
     @State private var askingPath = false
+    @State private var browsing = false
     @State private var path = ""
     @Environment(\.dismiss) private var dismiss
 
@@ -511,6 +512,9 @@ struct PiRemoteFolderPicker: View {
                 Button("キャンセル", role: .cancel) { path = "" }
             } message: {
                 Text("このコンピュータのフォルダの絶対パスを入力してください。")
+            }
+            .sheet(isPresented: $browsing) {
+                PiRemoteFolderBrowser(connection: connection) { path in addFolder(path) }
             }
     }
 
@@ -545,7 +549,11 @@ struct PiRemoteFolderPicker: View {
                             return
                         }
                         #endif
-                        askingPath = true
+                        if connection.supportsFolderBrowse {
+                            browsing = true
+                        } else {
+                            askingPath = true
+                        }
                     }.disabled(adding)
                 }
             }
@@ -615,6 +623,104 @@ struct PiRemoteFolderPicker: View {
                 }
             }
         }
+    }
+}
+
+struct PiRemoteFolderBrowser: View {
+    @Bindable var connection: PiRemoteConnection
+    let choose: (String) -> Void
+    @State private var requested: String?
+    @State private var listing: PiRemoteBrowse?
+    @State private var loading = true
+    @State private var error: String?
+    @State private var tries = 0
+    @Environment(\.dismiss) private var dismiss
+
+    private var requestKey: String { "\(requested ?? "")\u{0}\(tries)" }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let listing {
+                    Section {
+                        Button {
+                            choose(listing.path)
+                            dismiss()
+                        } label: {
+                            Label("このフォルダを使う", systemImage: "checkmark.circle")
+                        }
+                        .disabled(listing.path == "/")
+                    } footer: {
+                        Text(listing.path).lineLimit(2).truncationMode(.middle)
+                    }
+                    Section("フォルダ") {
+                        if listing.folders.isEmpty {
+                            Text("この中にフォルダはありません").foregroundStyle(.secondary)
+                        } else {
+                            ForEach(listing.folders, id: \.self) { folder in
+                                Button { requested = folder.path } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: folder.newWorktree == true ? "arrow.triangle.branch" : "folder")
+                                            .foregroundStyle(.secondary)
+                                        PiRemoteFolderLabel(folder: folder)
+                                        Spacer(minLength: 0)
+                                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                                    }
+                                    .contentShape(Rectangle())
+                                }
+                                .rowButton()
+                            }
+                        }
+                        if listing.truncated == true {
+                            Text("一部のフォルダだけを表示しています").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if loading && listing == nil {
+                    ProgressView()
+                } else if let error {
+                    VStack(spacing: 12) {
+                        Image(systemName: "folder.badge.questionmark").font(.largeTitle).foregroundStyle(.secondary)
+                        Text(error).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                        Button("もう一度") { tries += 1 }
+                    }.padding()
+                }
+            }
+            .literalInput()
+            .navigationTitle("フォルダを選ぶ")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if let home = listing?.home, home != listing?.path {
+                        Button("ホーム") { requested = home }
+                    }
+                    Button {
+                        if let parent = listing?.parent { requested = parent }
+                    } label: {
+                        Image(systemName: "arrow.up")
+                    }.disabled(listing?.parent == nil)
+                }
+            }
+            .task(id: requestKey) { await load() }
+        }
+        .piRemotePrivate()
+    }
+
+    private func load() async {
+        loading = true
+        error = nil
+        do {
+            let found = try await connection.browseFolders(requested)
+            guard !Task.isCancelled else { return }
+            listing = found
+        } catch {
+            guard !Task.isCancelled else { return }
+            self.error = PiRemoteFailure.text(error)
+        }
+        loading = false
     }
 }
 

@@ -67,6 +67,16 @@ struct PiRemoteHello: Decodable, Sendable {
     let allowAlways: Bool?
     /// A folder of the Mac can be added from the app.
     let folderAdd: Bool?
+    /// The folders of the Mac can be listed from the app.
+    let folderBrowse: Bool?
+}
+
+struct PiRemoteBrowse: Decodable, Sendable {
+    let path: String
+    let parent: String?
+    let home: String?
+    let folders: [PiRemoteFolder]
+    let truncated: Bool?
 }
 
 struct PiRemotePower: Decodable, Equatable, Sendable {

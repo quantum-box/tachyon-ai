@@ -112,7 +112,7 @@ final class PiRemoteConnection {
         case models = "models.list", folderModels = "models.forFolder", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff", app = "session.app"
         case join = "join.answer"
         case allowed = "rules.list", forget = "rules.remove"
-        case addFolder = "folders.add"
+        case addFolder = "folders.add", browseFolders = "folders.browse"
 
         enum Repeat { case fresh, read, act }
 
@@ -121,7 +121,7 @@ final class PiRemoteConnection {
         var policy: Repeat {
             switch self {
             case .hello, .list, .open, .close: .fresh
-            case .models, .folderModels, .diff, .allowed: .read
+            case .models, .folderModels, .diff, .allowed, .browseFolders: .read
             case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete, .app, .join, .forget, .addFolder: .act
             }
         }
@@ -152,6 +152,7 @@ final class PiRemoteConnection {
     private(set) var supportsArchive = false
     private(set) var supportsAllowAlways = false
     private(set) var supportsFolderAdd = false
+    private(set) var supportsFolderBrowse = false
     /// What runs without asking. Nil until it was asked for.
     private(set) var allowed: [PiRemoteAllowed]?
     var modes: [PiRemoteMode] { supportsAIReview ? PiRemoteMode.allCases : [.confirm, .auto] }
@@ -369,6 +370,7 @@ final class PiRemoteConnection {
         supportsArchive = hello.sessionArchive == true
         supportsAllowAlways = hello.allowAlways == true
         supportsFolderAdd = hello.folderAdd == true
+        supportsFolderBrowse = hello.folderBrowse == true
         gaps = 0
         misses = 0
         status = .online
@@ -779,6 +781,14 @@ final class PiRemoteConnection {
         let listed: Listed = try await call(.addFolder, ["folder": path])
         folders = Self.uniqueFolders(listed.folders)
         return folders
+    }
+
+    /// Lists the folders below a folder of this Mac, or its home folder without a path.
+    func browseFolders(_ path: String? = nil) async throws -> PiRemoteBrowse {
+        guard supportsFolderBrowse else { throw PiRemoteFailure.version }
+        var params: [String: Any] = [:]
+        if let path { params["path"] = path }
+        return try await call(.browseFolders, params)
     }
 
     /// The Mac may report the same folder under two spellings; show it once.
