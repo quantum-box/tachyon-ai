@@ -54,6 +54,8 @@ final class PiRemoteFakeMac {
     var silent = false
     /// Requests to these methods run, but their answers get lost.
     var losing: Set<String> = []
+    /// So many times an opened session is answered with something else.
+    var unreadable = 0
     /// Agrees to a pairing without waiting for `decide`.
     var agrees = false
     /// What the next device without a code meets: a Mac that lets it ask.
@@ -336,13 +338,17 @@ final class PiRemoteFakeMac {
             return [:]
         case "session.open":
             guard let session = sessions.first(where: { $0["id"] as? String == id }) else { throw Refusal(code: "not_found") }
+            if unreadable > 0 {
+                unreadable -= 1
+                return [:]
+            }
             if opened != id { opened = id }
             let known = (request.params["after"] as? NSNumber)?.int64Value
             let resumes = request.params["epoch"] as? String == epoch && known.map { $0 <= seq && seq - $0 <= Int64(log.count) } == true
             let mode = modes.map { $0[id] ?? (supportsAIReview ? "ai" : "auto") }
             return ["session": session, "epoch": epoch, "seq": seq, "reset": !resumes,
                     "items": resumes ? [] : items[id] ?? [],
-                    "events": resumes ? log.filter { ($0["seq"] as! Int64) > known! } : [],
+                    "events": resumes ? log.filter { ($0["seq"] as! Int64) > known! }.map { $0["event"]! } : [],
                     "approvals": approvals[id] ?? [], "model": chosen[id] ?? Self.usual,
                     "mode": mode.map { $0 == "ai" ? "confirm" : $0 } ?? NSNull(), "aiReview": mode == "ai"]
         case "session.create", "session.createWithModel":

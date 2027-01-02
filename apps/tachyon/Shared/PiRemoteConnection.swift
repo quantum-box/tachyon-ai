@@ -208,6 +208,8 @@ final class PiRemoteConnection {
     @ObservationIgnored private var arrivals: [PiRemoteEvent]?
     @ObservationIgnored private var turn = 0
     @ObservationIgnored private var gaps = 0
+    /// How often in a row the open session could not be read.
+    @ObservationIgnored private var misses = 0
     @ObservationIgnored private var listing = false
     @ObservationIgnored private var listAgain = false
 
@@ -365,6 +367,7 @@ final class PiRemoteConnection {
         supportsArchive = hello.sessionArchive == true
         supportsAllowAlways = hello.allowAlways == true
         gaps = 0
+        misses = 0
         status = .online
         let now = ContinuousClock.now
         fail(.uncertain) {
@@ -520,12 +523,14 @@ final class PiRemoteConnection {
         notice = nil
         arrivals = nil
         gaps = 0
+        misses = 0
         Task { await sync() }
     }
 
     func reopen() {
         openError = nil
         gaps = 0
+        misses = 0
         Task { await sync(full: true) }
     }
 
@@ -562,13 +567,34 @@ final class PiRemoteConnection {
             }
             transcript = next
             openError = nil
+            if gaps == 0 { misses = 0 }
             settle()
             for event in buffered { receive(event) }
         } catch {
             guard mine == turn else { return }
             arrivals = nil
             // The next connection opens the session again.
-            if error as? PiRemoteFailure != .disconnected { openError = PiRemoteFailure.text(error) }
+            if error as? PiRemoteFailure != .disconnected { missed(error) }
+        }
+    }
+
+    /// Reads the whole session again by itself, ever more slowly. The person hears of it
+    /// only when that did not help at once, and has to ask only after the last time.
+    private func missed(_ error: Error?) {
+        misses += 1
+        var final = misses >= 8
+        if case .refused("not_found", _) = error as? PiRemoteFailure { final = true }
+        if final || misses > 3 {
+            openError = error.map(PiRemoteFailure.text) ?? "会話を最新にできませんでした。"
+        }
+        guard !final else { return }
+        let mine = turn
+        let delay = min(timing.retry * (1 << (misses - 1)), timing.slowest)
+        Task {
+            try? await Task.sleep(for: delay)
+            // Something else read it since, or it was left.
+            guard mine == turn else { return }
+            await sync(full: true)
         }
     }
 
@@ -594,6 +620,7 @@ final class PiRemoteConnection {
         switch transcript?.apply(event) {
         case .applied:
             gaps = 0
+            misses = 0
             settle()
             if case .state(let state) = event.event, let index = sessions?.firstIndex(where: { $0.id == openID }) {
                 sessions?[index].state = state
@@ -607,10 +634,7 @@ final class PiRemoteConnection {
     /// be asked for ever.
     private func gap() {
         gaps += 1
-        guard gaps <= 4 else {
-            openError = "会話を最新にできませんでした。"
-            return
-        }
+        guard gaps <= 4 else { return missed(nil) }
         arrivals = []
         let full = gaps > 1
         Task { await sync(full: full) }
