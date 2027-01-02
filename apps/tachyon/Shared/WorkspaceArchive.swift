@@ -116,7 +116,7 @@ struct SessionMenuButton<Actions: View>: View {
 
     var body: some View {
         Menu { actions() } label: { HomeIcon(symbol: "ellipsis") }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).plainMenu()
             .accessibilityLabel("会話の操作")
     }
 }
@@ -173,13 +173,13 @@ struct WorkspaceArchive: View {
                     }
                     if cloud.cursor != nil {
                         Button("さらに読み込む") { Task { await cloud.refresh(more: true) } }
-                            .disabled(cloud.loading).frame(minHeight: 44)
+                            .disabled(cloud.loading).frame(minHeight: ChatLayout.target)
                     }
                     if let problem = cloud.problem { note(problem) }
                     if loading { ProgressView().frame(maxWidth: .infinity).padding(.top, 24) }
                     else if isEmpty {
                         PiRemoteEmpty(symbol: "archivebox", title: "アーカイブした会話はありません",
-                                      text: "Workspace の一覧で会話を長押しするか、会話の右上の「…」から、アーカイブや削除ができます。")
+                                      text: "Workspace の一覧で会話を\(ThisDevice.hold)するか、会話の右上の「…」から、アーカイブや削除ができます。")
                             .padding(.top, 24)
                     }
                 }
@@ -230,7 +230,7 @@ struct WorkspaceArchive: View {
             if let open { Button(action: open) { text }.buttonStyle(.plain) } else { text }
             Button("戻す") { removal.run(restore) }
                 .font(.subheadline.weight(.medium)).buttonStyle(.bordered)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: ChatLayout.target, minHeight: ChatLayout.target)
                 .accessibilityLabel("\(title) を一覧に戻す")
         }
     }

@@ -7,6 +7,7 @@ struct ProjectEditor: View {
     let onSave: (Project) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var folderError: String?
+    @State private var fileError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -35,6 +36,23 @@ struct ProjectEditor: View {
                 }
                 Toggle("確認せずにファイルの書き込みを許可", isOn: $project.allowsWritesWithoutAsking)
                     .disabled(project.folderPath == nil)
+
+                LabeledContent("ファイル") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(project.documents) { file in
+                            HStack {
+                                Text(file.name).lineLimit(1).truncationMode(.middle).help(file.name)
+                                Text(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Button("外す") { project.documents.removeAll { $0.id == file.id } }
+                            }
+                        }
+                        Button("追加…", action: addFiles)
+                        if let fileError { Text(fileError).foregroundStyle(.red).font(.callout) }
+                        Text("新規チャットの最初のメッセージに添付されます。PDF は文字のみを使用します。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("指示")
@@ -72,6 +90,21 @@ struct ProjectEditor: View {
         }
         .padding(20)
         .frame(width: 460)
+    }
+
+    private func addFiles() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "追加"
+        guard panel.runModal() == .OK else { return }
+        do {
+            let files = try panel.urls.map(ProjectDocument.init)
+            guard (project.documents + files).reduce(0, { $0 + $1.contents.count }) <= AttachmentLoader.maximumTotalBytes
+            else { throw AttachmentError.tooLarge }
+            project.documents += files
+            fileError = nil
+        } catch { fileError = error.localizedDescription }
     }
 
     private func chooseFolder() {

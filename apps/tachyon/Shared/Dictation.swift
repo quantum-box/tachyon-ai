@@ -28,7 +28,7 @@ final class Dictation: ObservableObject {
 
         var errorDescription: String? {
             switch self {
-            case .microphoneDenied: return "マイクの使用が許可されていません (設定アプリで許可してください)"
+            case .microphoneDenied: return "マイクの使用が許可されていません (システムの設定で許可してください)"
             case .silentMicrophone: return "マイクから音が届いていません"
             }
         }

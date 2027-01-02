@@ -33,7 +33,7 @@ struct CloudSessionScreen: View {
             HomeHeader(title: session?.title ?? "セッション",
                        subtitle: session.map { $0.project + " · " + $0.latest.state },
                        openSubtitle: { library.path.append(.computers) }, trailingButtons: 2) {
-                HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { library.path = [] }
+                HomeBack { library.path = [] }
             } trailing: {
                 HomeButton(title: "更新", symbol: "arrow.clockwise") { Task { await cloud.refresh() } }
                 SessionMenuButton {
@@ -108,7 +108,9 @@ struct CloudSessionScreen: View {
             if let dictation { HomeDictationStatus(dictation: dictation) }
             HomeComposerRows(focused: focused, twoActions: showAction && dictation != nil) {
                 TextField("追加の指示を入力", text: text, axis: .vertical)
+                    .textFieldStyle(.plain)
                     .lineLimit(1...(focused ? 5 : 1)).focused($focused)
+                    .sendsOnReturn { if canSend, (dictation?.phase ?? .idle) == .idle { confirmingResume = true } }
             } controls: {
                 WorkTextImport(text: text)
                 if focused { Text(session.latest.agent ?? "クラウド").font(.subheadline.weight(.medium)) }

@@ -18,7 +18,7 @@ enum PiRemoteFailure: Error, Equatable {
             return "コンピュータに届いたか確認できませんでした。会話の内容を確かめてから、必要ならもう一度送ってください。"
         case .silent: return "コンピュータから返事がありません。もう一度お試しください。"
         case .tooLarge: return "文章が長すぎて送れません。"
-        case .version: return "この iPhone とコンピュータの pi の版が合いません。両方を最新にしてください。"
+        case .version: return "この \(ThisDevice.word) とコンピュータの pi の版が合いません。両方を最新にしてください。"
         case .refused("chatgpt_login", _):
             return "コンピュータで ChatGPT のログインを確かめられませんでした。コンピュータでログインし直すか、別のモデルを選んでください。"
         case .refused("model_unavailable", _): return "このモデルは使えませんでした。別のモデルを選んでください。"
@@ -46,7 +46,7 @@ enum PiRemoteRetry: Equatable {
             case (4001, _), (_, 409): return .offline
             case (4003, _) where wasOnline: return .now
             case (4004, _):
-                return .stop("この iPhone からの操作は許可されていません。コンピュータで登録が解除された可能性があります。")
+                return .stop("この \(ThisDevice.word) からの操作は許可されていません。コンピュータで登録が解除された可能性があります。")
             case (_, 429): return .later("このコンピュータにつないでいる端末が多すぎます。空くのを待っています。")
             default: return .later("接続が切れました。つなぎ直しています。")
             }

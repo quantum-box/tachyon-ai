@@ -93,14 +93,7 @@ private struct WorkspaceLockPane: View {
     let library: PiRemoteLibrary
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Workspaceを開く時に確認", isOn: Binding(
-                    get: { library.asksOwner }, set: { asks in Task { await library.setAsksOwner(asks) } }))
-            } footer: {
-                Text("オンでは、8時間に1回、Face IDなどで本人か確かめます。オフでは、ロックを解除したこの iPhone を持つ人なら、会話を読んで作業を依頼できます。\n\nオフでも、コンピュータでの操作の許可と、全自動への切り替えでは本人確認をします。")
-            }
-        }.navigationTitle("開く時の本人確認")
+        Form { WorkspaceLockSection(library: library) }.navigationTitle("開く時の本人確認")
     }
 }
 

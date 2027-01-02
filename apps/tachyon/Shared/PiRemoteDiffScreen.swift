@@ -28,16 +28,16 @@ struct DiffSummaryButton: View {
                 }
                 HStack(spacing: 6) {
                     Text("+" + WorkspaceDiff.compactCount(changes.additions))
-                        .foregroundStyle(Color(uiColor: .systemGreen))
+                        .foregroundStyle(Color.green)
                     Text("−" + WorkspaceDiff.compactCount(changes.deletions))
-                        .foregroundStyle(Color(uiColor: .systemRed))
+                        .foregroundStyle(Color.red)
                 }.monospacedDigit().fontWeight(.medium).layoutPriority(1)
             }
             .font(.caption).foregroundStyle(HomeStyle.muted).lineLimit(1)
             .padding(.horizontal, 14).frame(minHeight: 30)
             .padding(.vertical, 1)
             .glassEffect(.regular.interactive(), in: .capsule)
-            .frame(minHeight: 44).contentShape(Rectangle())
+            .frame(minHeight: ChatLayout.target).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("変更を確認")
@@ -91,10 +91,8 @@ struct DiffFileCard: View {
 
     private func ink(_ kind: PiRemoteLine.Kind) -> Color {
         switch kind {
-        case .added: Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .systemGreen :
-            UIColor(red: 0, green: 0.39, blue: 0.20, alpha: 1) })
-        case .removed: Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .systemRed :
-            UIColor(red: 0.72, green: 0.10, blue: 0.13, alpha: 1) })
+        case .added: Color(light: .init(red: 0, green: 0.39, blue: 0.20, alpha: 1), dark: .systemGreen)
+        case .removed: Color(light: .init(red: 0.72, green: 0.10, blue: 0.13, alpha: 1), dark: .systemRed)
         case .header, .hunk: .secondary
         default: .primary
         }

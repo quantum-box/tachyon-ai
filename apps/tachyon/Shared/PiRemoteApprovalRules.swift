@@ -34,7 +34,7 @@ final class PiRemoteVerifier {
     enum Failure: Error { case cancelled, noPasscode }
 
     static let lifetime: Duration = .seconds(300)
-    static let needsPasscode = "コンピュータを操作するには、この iPhone にパスコードを設定してください。"
+    static let needsPasscode = "コンピュータを操作するには、この \(ThisDevice.word) に\(ThisDevice.passcode)を設定してください。"
 
     private let now: () -> ContinuousClock.Instant
     private let authenticate: () async throws -> Void

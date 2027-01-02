@@ -62,7 +62,7 @@ struct PiRemoteNewSessionScreen: View {
         .onTapGesture { focused = false }
         .safeAreaBar(edge: .top, spacing: 0) {
             HomeHeader(title: projectName ?? "新しいセッション", subtitle: name.map { PiRemoteText.line($0) }) {
-                HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { workspace.closeRequest(in: library) }
+                HomeBack { workspace.closeRequest(in: library) }
             } trailing: {
                 if workspace.drafts.count > 1 {
                     Menu {
@@ -71,13 +71,14 @@ struct PiRemoteNewSessionScreen: View {
                                 workspace.show(item, in: library)
                             }
                         }
-                    } label: { HomeIcon(symbol: "doc.on.doc") }.accessibilityLabel("依頼の下書き")
+                    } label: { HomeIcon(symbol: "doc.on.doc") }.plainMenu().accessibilityLabel("依頼の下書き")
                 }
             }
         }
         .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
         .disabled(draft.submitting)
         .sheet(item: $sheet) { sheet in
+            Group {
             switch sheet {
             case .folders:
                 if let connection {
@@ -101,6 +102,8 @@ struct PiRemoteNewSessionScreen: View {
                     }
                 }
             }
+            }
+            .homeSheetSize()
         }
         .onAppear {
             chooseDefault()
@@ -116,7 +119,7 @@ struct PiRemoteNewSessionScreen: View {
             if !Task.isCancelled, !spoken, (dictation?.phase ?? .idle) == .idle, library.path.last == .new, sheet == nil { focused = true }
         }
         .alert("ブランチ", isPresented: $namingBranch) {
-            TextField("既定のブランチ", text: $draft.branch).textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("既定のブランチ", text: $draft.branch).literalInput()
             Button("完了") {}
         }
         .onChange(of: cloud.permissions) { chooseDefault() }
@@ -197,13 +200,13 @@ struct PiRemoteNewSessionScreen: View {
                 else {
                     hint("このコンピュータで \(draft.agent.name) を使えません。インストールとサインインを確認してください。")
                     Button { tries += 1 } label: {
-                        Text("もう一度確認").font(.footnote.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
-                    }
+                        Text("もう一度確認").font(.footnote.weight(.semibold)).frame(minHeight: ChatLayout.target).contentShape(Rectangle())
+                    }.rowButton()
                 }
             }
         } else if !isCloud {
             if library.enabled {
-                Button("コンピュータを追加", systemImage: "plus") { workspace.pairing = true }.frame(minHeight: 44)
+                Button("コンピュータを追加", systemImage: "plus") { workspace.pairing = true }.frame(minHeight: ChatLayout.target)
             } else if let problem = cloud.problem ?? library.error {
                 hint(problem)
             } else if !cloud.loading {
@@ -229,7 +232,7 @@ struct PiRemoteNewSessionScreen: View {
                         }
                     } label: {
                         chip(draft.agent.name) { Image(draft.agent.icon).resizable().scaledToFit().frame(width: 16, height: 16) }
-                    }.accessibilityLabel("エージェント: \(draft.agent.name)")
+                    }.plainMenu().accessibilityLabel("エージェント: \(draft.agent.name)")
                 }
                 Menu {
                     ForEach(library.macs) { mac in
@@ -247,6 +250,7 @@ struct PiRemoteNewSessionScreen: View {
                     }
                     Button("コンピュータを管理", systemImage: "desktopcomputer") { library.path.append(.computers) }
                 } label: { chip(isCloud ? "cloud" : "laptopcomputer", name.map { PiRemoteText.line($0) } ?? "コンピュータを選択") }
+                    .plainMenu()
                     .accessibilityLabel("コンピュータ: \(name ?? "未選択")")
                 Button { sheet = isCloud ? .repositories : .folders } label: {
                     chip("folder", projectName ?? (isCloud ? "リポジトリを選択" : "フォルダを選択"))
@@ -279,7 +283,7 @@ struct PiRemoteNewSessionScreen: View {
         .font(.subheadline.weight(.medium)).foregroundStyle(HomeStyle.ink)
         .padding(.horizontal, 12).frame(minHeight: 38)
         .background(HomeStyle.fill, in: Capsule())
-        .frame(minHeight: 44).contentShape(Rectangle())
+        .frame(minHeight: ChatLayout.target).contentShape(Rectangle())
     }
 
     private var composer: some View {
@@ -289,7 +293,9 @@ struct PiRemoteNewSessionScreen: View {
             if let dictation { HomeDictationStatus(dictation: dictation) }
             HomeComposerRows(focused: true, twoActions: dictation != nil) {
                 TextField("作業を依頼する", text: text, axis: .vertical)
+                    .textFieldStyle(.plain)
                     .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 8)).focused($focused)
+                    .sendsOnReturn(start)
             } controls: {
                 WorkTextImport(text: $draft.text)
                 if !isCloud, let connection {
@@ -304,7 +310,7 @@ struct PiRemoteNewSessionScreen: View {
                 if let dictation { HomeMicrophone(dictation: dictation, text: $draft.text) { focused = false } }
                 PiRemoteRoundButton(symbol: "arrow.up", title: name.map { "\($0)で開始" } ?? "開始",
                                     color: HomeStyle.ink, enabled: canSend) {
-                    if isCloud { confirmCloud = true } else { send() }
+                    start()
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .confirmationDialog("クラウドで作業を開始しますか？", isPresented: $confirmCloud, titleVisibility: .visible) {
@@ -339,6 +345,11 @@ struct PiRemoteNewSessionScreen: View {
         catch PiRemoteVerifier.Failure.noPasscode { draft.notice = PiRemoteVerifier.needsPasscode }
         catch {}
         return nil
+    }
+
+    private func start() {
+        guard canSend else { return }
+        if isCloud { confirmCloud = true } else { send() }
     }
 
     private func send() {
@@ -428,7 +439,7 @@ private struct RepositoryPicker: View {
                         dismiss()
                     } label: {
                         Label(repo.name, systemImage: repo.isPrivate ? "lock" : "folder")
-                    }.disabled(repo.isPrivate && !canClonePrivate)
+                    }.rowButton().disabled(repo.isPrivate && !canClonePrivate)
                 }
                 if let problem { Text(problem).foregroundStyle(.secondary) }
                 if loading { ProgressView() }
@@ -436,10 +447,10 @@ private struct RepositoryPicker: View {
                 else if repos.isEmpty { Text("選べるリポジトリがありません。").foregroundStyle(.secondary) }
                 if !canClonePrivate { Text("公開リポジトリのみ使用できます。").font(.caption) }
             }
-            .navigationTitle("リポジトリ").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("リポジトリ").inlineTitle()
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } } }
             .searchable(text: $query, prompt: "GitHub で検索")
-            .autocorrectionDisabled().textInputAutocapitalization(.never)
+            .literalInput()
             .onChange(of: query) { page = 1; repos = [] }
             .task(id: "\(page):\(query)") {
                 loading = true

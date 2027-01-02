@@ -6,11 +6,17 @@ enum ChatLayout {
     static let columnWidth: CGFloat = 760
     #if os(macOS)
     static let sidebarWidth: CGFloat = 244
+    static let workspaceWidth: CGFloat = 300
     static let inset: CGFloat = 20
     static let target: CGFloat = 32
+    /// The margins of the screens in Workspace, and the symbols on their buttons.
+    static let column: CGFloat = 16
+    static let symbol: CGFloat = 14
     #else
     static let inset: CGFloat = 14
     static let target: CGFloat = 44
+    static let column: CGFloat = 24
+    static let symbol: CGFloat = 19
     #endif
     static var placeholder: Text { Text("メッセージを入力").foregroundColor(.primary.opacity(0.56)) }
     static let blue = Color(red: 0.14, green: 0.34, blue: 0.84)

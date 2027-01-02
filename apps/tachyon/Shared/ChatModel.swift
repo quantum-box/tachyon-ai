@@ -428,6 +428,15 @@ final class ChatModel: ObservableObject {
         else { updated.append(item) }
         try ProjectStore.write(updated, scope: projectScope)
         projects = updated
+        followDocuments(of: item, old: old, deleting: deleting)
+    }
+    #else
+    @Published private(set) var projects = ProjectStore.load() {
+        didSet { ProjectStore.save(projects) }
+    }
+    #endif
+
+    private func followDocuments(of item: Project, old: [ProjectDocument], deleting: Bool) {
         let remaining = Set(deleting ? [] : item.documents.map(\.id))
         let removed = Set(old.map(\.id)).subtracting(remaining)
         drafts.removeProjectFiles(removed)
@@ -440,11 +449,7 @@ final class ChatModel: ObservableObject {
             }
         }
     }
-    #else
-    @Published private(set) var projects = ProjectStore.load() {
-        didSet { ProjectStore.save(projects) }
-    }
-    #endif
+
     /// The project a new chat will start in; the open conversation keeps its own.
     @Published private(set) var newChatProjectID: String?
 
@@ -460,6 +465,8 @@ final class ChatModel: ObservableObject {
 
     #if os(macOS)
     func saveProject(_ project: Project) {
+        let old = self.project(project.id)?.documents ?? []
+        defer { followDocuments(of: project, old: old, deleting: false) }
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
             projects[index] = project
         } else {
@@ -470,15 +477,19 @@ final class ChatModel: ObservableObject {
     /// Forgets the project on this device. Its conversations stay on the server and
     /// show under the history again.
     func deleteProject(_ id: String) {
+        guard let project = project(id) else { return }
         projects.removeAll { $0.id == id }
-        if newChatProjectID == id { newChatProjectID = nil }
+        followDocuments(of: project, old: project.documents, deleting: true)
     }
     #endif
 
-    /// Picks the project for the chat that has not been sent yet.
+    /// Picks the project for the chat that has not been sent yet. The files of the
+    /// project before it make way for its own; files the person added stay.
     func setNewChatProject(_ id: String?) {
-        guard sessionID == nil, !isRunning else { return }
+        guard sessionID == nil, !isRunning, id != newChatProjectID else { return }
+        attachments.removeAll { $0.projectFileID != nil }
         newChatProjectID = id
+        attach((currentProject?.documents ?? []).map(\.attachment))
     }
 
     // MARK: - Pins
@@ -943,9 +954,7 @@ final class ChatModel: ObservableObject {
         drafts.switchConversation(from: sessionID, projectID: newChatProjectID, to: nil, resuming: unsent?.id)
         sessionID = nil
         newChatProjectID = project
-        #if os(iOS)
         if unsent == nil, let files = currentProject?.documents { attach(files.map(\.attachment)) }
-        #endif
     }
 
     /// The new account must not inherit draft text, files or a still-loading history.
