@@ -584,9 +584,9 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
     var choosing by remember { mutableStateOf(false) }
     var warning by remember { mutableStateOf(false) }
     var outdated by remember { mutableStateOf(false) }
-    // The one used last, until another is chosen.
+    // The one used last, and a worktree only without another, until another is chosen.
     val folder = mac.folders.firstOrNull { it.optString("path") == chosen }
-        ?: mac.sessions.firstOrNull()?.let { last ->
+        ?: (mac.sessions.firstOrNull { !it.optBoolean("worktree") } ?: mac.sessions.firstOrNull())?.let { last ->
             mac.folders.firstOrNull { it.optString("path") == last.optString("folder") }
         } ?: mac.folders.firstOrNull()
     val path = folder?.optString("path")
