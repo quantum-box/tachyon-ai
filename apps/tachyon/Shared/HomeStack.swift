@@ -40,7 +40,7 @@ struct HomeStack<Base: View, Top: View>: View {
                     .overlay(alignment: .leading) {
                         // The shadow alone can't be seen in Dark Mode. Keep the line in
                         // place: one added during the drag could stay behind the edge.
-                        Rectangle().fill(Color(uiColor: .separator)).frame(width: 1)
+                        Rectangle().fill(.separator).frame(width: 1)
                             .ignoresSafeArea(edges: .vertical)
                             .opacity(dragging ? 1 : 0)
                             .allowsHitTesting(false).accessibilityHidden(true)
@@ -57,9 +57,12 @@ struct HomeStack<Base: View, Top: View>: View {
         // inside its column, but let it reach under the status bar.
         .clipShape(HomeStackClip())
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        #if os(iOS)
         .gesture(HomeEdgePan(enabled: showsTop && canSwipe, changed: drag, ended: release))
+        #endif
     }
 
+    #if os(iOS)
     private func drag(_ x: CGFloat) {
         guard !settling else { return }
         if !dragging {
@@ -87,6 +90,7 @@ struct HomeStack<Base: View, Top: View>: View {
             }
         }
     }
+    #endif
 }
 
 enum HomeSwipe {
@@ -101,11 +105,15 @@ enum HomeSwipe {
 extension View {
     /// For a cover with its own back button. The cover leaves the way it came.
     func homeSwipeBack(enabled: Bool = true, _ back: @escaping () -> Void) -> some View {
+        #if os(iOS)
         // The margin beside the content has to take the touch too.
         contentShape(Rectangle())
             .gesture(HomeEdgePan(enabled: enabled, changed: { _ in }, ended: { velocity in
                 if let velocity, velocity > 0 { back() }
             }))
+        #else
+        self
+        #endif
     }
 }
 
@@ -113,6 +121,7 @@ private struct HomeStackClip: Shape {
     func path(in rect: CGRect) -> Path { Path(rect.insetBy(dx: 0, dy: -200)) }
 }
 
+#if os(iOS)
 /// UIScreenEdgePanGestureRecognizer accepts only the outermost few points
 /// here, so use a pan that takes the same width as the system's back gesture.
 private struct HomeEdgePan: UIGestureRecognizerRepresentable {
@@ -167,3 +176,4 @@ private struct HomeEdgePan: UIGestureRecognizerRepresentable {
         }
     }
 }
+#endif

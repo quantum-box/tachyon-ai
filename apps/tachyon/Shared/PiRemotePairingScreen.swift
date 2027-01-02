@@ -1,4 +1,6 @@
+#if os(iOS)
 import AVFoundation
+#endif
 import SwiftUI
 
 /// Reads the QR code of `pi-remote pair`, or the same link as text. Pairing
@@ -7,11 +9,13 @@ struct PiRemotePairingScreen: View {
     let library: PiRemoteLibrary
     @State private var pasted = ""
     @State private var problem: String?
+    #if os(iOS)
     @State private var camera = PiRemoteScanner.Access.unknown
+    @State private var enterLink = false
+    #endif
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
-    @State private var enterLink = false
     @State private var copied = false
 
     var body: some View {
@@ -29,6 +33,69 @@ struct PiRemotePairingScreen: View {
         .interactiveDismissDisabled(library.pairing != nil)
     }
 
+    private var command: some View {
+        Button {
+            CopyTextButton.copy("pi-remote pair")
+            copied = true
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "terminal")
+                Text("pi-remote pair").font(.subheadline.monospaced()).lineLimit(1).minimumScaleFactor(0.7)
+                Spacer()
+                Image(systemName: copied ? "checkmark" : "doc.on.doc").foregroundStyle(.secondary)
+            }
+            // A command that wraps inside a word can't be read.
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .padding(.horizontal, 16).frame(minHeight: 58)
+            .background(HomeStyle.panel, in: .rect(cornerRadius: 16))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(copied ? "コピーしました" : "pi-remote pair をコピー")
+    }
+
+    #if os(macOS)
+    /// The link is on the clipboard of this Mac, or comes over from the other computer.
+    private var reading: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("この Mac や、自分のほかのコンピュータで動く会話を、ここから見て操作できるようにします。")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                step(1, "つなぐコンピュータのターミナルで、次のコマンドを実行します。") { command }
+                step(2, "表示された tachyon-ai:// で始まるリンクをコピーして、ここに貼り付けます。") {
+                    HStack {
+                        TextField("tachyon-ai:// で始まるリンク", text: $pasted).literalInput()
+                            .textFieldStyle(.roundedBorder).onSubmit { use(pasted) }
+                        PasteButton(payloadType: String.self) { texts in
+                            Task { @MainActor in use(texts.first ?? "") }
+                        }
+                    }
+                }
+                step(3, "ここに出る 6 桁の数字がターミナルと同じなら、ターミナルで許可します。") { EmptyView() }
+                if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
+                HStack {
+                    Spacer()
+                    Button("登録する") { use(pasted) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                Text("自分のコンピュータのターミナルに表示されたリンクだけを使ってください。リンクは5分で使えなくなります。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .homeColumn().padding(.vertical, 20)
+        }
+    }
+
+    private func step(_ number: Int, _ text: String, @ViewBuilder _ content: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("\(number)").font(.callout.bold()).monospacedDigit().foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(text).fixedSize(horizontal: false, vertical: true)
+                content()
+            }
+        }
+    }
+    #else
     private var reading: some View {
         ScrollView {
             VStack(spacing: 20) {
@@ -40,23 +107,7 @@ struct PiRemotePairingScreen: View {
                     Text("コンピュータでの準備").font(.headline)
                     Text("ターミナルを開いて、次のコマンドを実行するとペアリング用のQRコードが表示されます。")
                         .font(.subheadline).foregroundStyle(.secondary).lineSpacing(5)
-                    Button {
-                        UIPasteboard.general.string = "pi-remote pair"
-                        copied = true
-                    } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: "terminal")
-                            Text("pi-remote pair").font(.subheadline.monospaced()).lineLimit(1).minimumScaleFactor(0.7)
-                            Spacer()
-                            Image(systemName: copied ? "checkmark" : "doc.on.doc").foregroundStyle(.secondary)
-                        }
-                        // A command that wraps inside a word can't be read.
-                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                        .padding(.horizontal, 16).frame(minHeight: 58)
-                        .background(HomeStyle.panel, in: .rect(cornerRadius: 16))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(copied ? "コピーしました" : "pi-remote pair をコピー")
+                    command
                 }.padding(.top, 22)
                 if !enterLink, let problem { Text(problem).foregroundStyle(.red).font(.footnote) }
             }
@@ -76,7 +127,7 @@ struct PiRemotePairingScreen: View {
                             Task { @MainActor in use(texts.first ?? "") }
                         }
                         TextField("tachyon-ai:// で始まるリンク", text: $pasted)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                            .literalInput().keyboardType(.URL)
                             .onSubmit { use(pasted) }
                         Button("このリンクで登録") { use(pasted) }
                             .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -85,7 +136,7 @@ struct PiRemotePairingScreen: View {
                     }
                     if let problem { Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
                 }
-                .navigationTitle("リンクで登録").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle("リンクで登録").inlineTitle()
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("閉じる") { enterLink = false } } }
             }
             .presentationDetents([.medium, .large])
@@ -137,16 +188,20 @@ struct PiRemotePairingScreen: View {
             .frame(maxWidth: 346)
     }
 
+    #endif
+
     private func use(_ text: String) {
         guard library.unlocked, library.presented, library.pairing == nil else { return }
         do {
             let link = try PiRemoteLink(text)
             problem = nil
+            #if os(iOS)
             enterLink = false
+            #endif
             pasted = ""
-            library.pair(link, label: UIDevice.current.name)
+            library.pair(link, label: ThisDevice.name)
         } catch PiRemoteLink.Failure.version {
-            problem = "新しい形式の QR コードです。このアプリを更新してください。"
+            problem = "新しい形式のコードです。このアプリを更新してください。"
         } catch {
             problem = "pi-remote pair の QR コードやリンクではありません。"
         }
@@ -182,7 +237,7 @@ struct PiRemotePairingScreen: View {
                         .accessibilityHidden(true)
                     Text("追加できませんでした").font(.title3.weight(.semibold))
                     Text(reason).foregroundStyle(.secondary)
-                    Button("もう一度読み取る") { library.cancelPairing() }.buttonStyle(.borderedProminent)
+                    Button(ThisDevice.readAgain) { library.cancelPairing() }.buttonStyle(.borderedProminent)
                 }
             }
             .multilineTextAlignment(.center)
@@ -194,6 +249,7 @@ struct PiRemotePairingScreen: View {
     }
 }
 
+#if os(iOS)
 private struct PiRemoteScanner: UIViewControllerRepresentable {
     enum Access { case unknown, allowed, denied, missing }
 
@@ -269,3 +325,4 @@ private final class PiRemoteCamera: UIViewController, AVCaptureMetadataOutputObj
         read(text)
     }
 }
+#endif

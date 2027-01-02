@@ -77,7 +77,7 @@ struct PiRemoteSessionScreen: View {
                     changes = WorkspaceDiff(result)
                 }
             }
-            .fullScreenCover(item: $sheet) { sheet in
+            .homeCover(item: $sheet) { sheet in
                 switch sheet {
                 case .approval(let approval):
                     PiRemoteApprovalScreen(connection: connection, verifier: library.verifier, approval: approval)
@@ -95,7 +95,7 @@ struct PiRemoteSessionScreen: View {
                    subtitle: session.map { PiRemoteText.line(connection.mac.label, limit: 15) + " · " + PiRemoteText.line($0.folderName) },
                    worktree: session?.worktree == true,
                    openSubtitle: { library.path.append(.computers) }, trailingButtons: 2) {
-            HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { library.path = [] }
+            HomeBack { library.path = [] }
         } trailing: {
             HomeButton(title: "変更を見る", symbol: "plus.forwardslash.minus") { sheet = .diff }
                 .disabled(session == nil || !connection.online)
@@ -258,7 +258,7 @@ struct PiRemoteSessionScreen: View {
     @ViewBuilder private func pullRequest(_ bot: PiRemoteSession.Bot) -> some View {
         if let link = bot.link {
             Link(destination: link) {
-                Label("PR を開く", systemImage: "arrow.up.right.square").frame(minHeight: 44).contentShape(.rect)
+                Label("PR を開く", systemImage: "arrow.up.right.square").frame(minHeight: ChatLayout.target).contentShape(.rect)
             }
             .font(.footnote)
         }
@@ -274,8 +274,10 @@ struct PiRemoteSessionScreen: View {
             if let dictation { HomeDictationStatus(dictation: dictation) }
             HomeComposerRows(focused: focused, twoActions: showAction && dictation != nil) {
                 TextField(bot == nil ? "追加の指示を入力" : "続きの指示を入力", text: text, axis: .vertical)
+                    .textFieldStyle(.plain)
                     .lineLimit(1...(focused ? (typeSize.isAccessibilitySize ? 3 : 6) : 1))
                     .focused($focused)
+                    .sendsOnReturn { if connection.canSend(id), idle { Task { await connection.send() } } }
             } controls: {
                 WorkTextImport(text: text)
                 if focused, bot == nil {
@@ -371,7 +373,7 @@ private struct PiRemoteToolGroupRow: View, Equatable {
                         .accessibilityHidden(true)
                 }
                 .font(.footnote).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: ChatLayout.target, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -529,7 +531,7 @@ private struct PiRemoteTextScreen: View {
         NavigationStack {
             ScrollView { PiRemoteLines(lines: lines).padding(12) }
                 .navigationTitle(title)
-                .navigationBarTitleDisplayMode(.inline)
+                .inlineTitle()
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } } }
         }
         .piRemotePrivate()
@@ -553,6 +555,7 @@ struct PiRemoteModeMenu: View {
                 }
             }
         } label: { HomeChoice(title: mode.title, filled: false) }
+        .plainMenu()
         .tint(.primary)
         .accessibilityLabel("モード: \(mode.title)")
         .accessibilityHint(mode.detail)
@@ -606,7 +609,7 @@ struct PiRemoteModelPicker: View {
             }
             .disabled(busy)
             .navigationTitle("モデル")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } } }
         }
         .piRemotePrivate()
@@ -757,6 +760,7 @@ struct PiRemoteApprovalScreen: View {
                 // The Bot gives its own work the next instruction.
                 if connection.transcript?.session.bot == nil {
                     TextField("\(connection.agentName) への指示（任意）", text: $instruction, axis: .vertical)
+                        .textFieldStyle(.plain)
                         .lineLimit(1...4)
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .background(HomeStyle.fill, in: .rect(cornerRadius: 14))

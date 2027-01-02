@@ -12,13 +12,26 @@ final class PiRemoteDemo {
         return PiRemoteDemo(arguments.dropFirst(index + 1).first ?? "")
     }()
 
+    #if os(macOS)
+    private final class Memory: PiRemoteVault {
+        private var values: [String: Data] = [:]
+        func read(_ scope: String) -> Data? { values[scope] }
+        func write(_ data: Data?, _ scope: String) { values[scope] = data }
+    }
+    #endif
+
     let mac = PiRemoteFakeMac()
     let library: PiRemoteLibrary
     private let scene: String
 
     private init(_ scene: String) {
         self.scene = scene
+        #if os(iOS)
         let vault = PiRemoteKeychain()
+        #else
+        // A build without a team may not use that Keychain on a Mac.
+        let vault = Memory()
+        #endif
         try? vault.write(nil, "demo")
         // Nobody can answer Face ID in a scripted look at the screens.
         let verifier = PiRemoteVerifier(authenticate: { if scene == "locked" { throw PiRemoteVerifier.Failure.cancelled } })
@@ -31,10 +44,10 @@ final class PiRemoteDemo {
         await library.refresh()
         library.presented = true
         // The link of a Mac that exists only in this process.
-        if scene == "pair" { UIPasteboard.general.string = mac.link }
+        if scene == "pair" { CopyTextButton.copy(mac.link) }
         guard scene != "empty", scene != "pair", let link = try? PiRemoteLink(mac.link) else { return }
         mac.agrees = true
-        library.pair(link, label: "iPhone")
+        library.pair(link, label: ThisDevice.word)
         while library.macs.isEmpty {
             guard !Task.isCancelled, let pairing = library.pairing else { return }
             if case .failed = pairing.step { return }
@@ -154,6 +167,7 @@ final class PiRemoteDemo {
     }
 }
 
+#if os(iOS)
 struct PiRemoteDemoView: View {
     let demo: PiRemoteDemo
     @Bindable var library: PiRemoteLibrary
@@ -169,4 +183,5 @@ struct PiRemoteDemoView: View {
             .task { await demo.start() }
     }
 }
+#endif
 #endif

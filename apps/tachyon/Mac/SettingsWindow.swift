@@ -7,12 +7,14 @@ import SwiftUI
 final class SettingsWindowController {
     private let model: ChatModel
     private let account: Account
+    private let remote: PiRemoteLibrary
     private var window: NSWindow?
     private let selection = SettingsSelection()
 
-    init(model: ChatModel, account: Account) {
+    init(model: ChatModel, account: Account, remote: PiRemoteLibrary) {
         self.model = model
         self.account = account
+        self.remote = remote
     }
 
     /// Opens straight to the dictation history.
@@ -35,7 +37,7 @@ final class SettingsWindowController {
     func show() {
         if window == nil {
             let hosting = NSHostingController(
-                rootView: SettingsView(model: model, account: account, selection: selection))
+                rootView: SettingsView(model: model, account: account, remote: remote, selection: selection))
             hosting.sceneBridgingOptions = [.toolbars, .title]
             hosting.sizingOptions = []
 
@@ -77,6 +79,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
     case vocabulary
     case background
     case models
+    case workspace
     case usage
     case updates
 
@@ -90,6 +93,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .vocabulary: return "用語辞書"
         case .background: return "背景情報"
         case .models: return "モデル"
+        case .workspace: return "Workspace"
         case .usage: return "使用量"
         case .updates: return "アップデート"
         }
@@ -103,6 +107,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .vocabulary: return "文字起こしで決まって間違う語を登録します。貼り付ける前に置き換えます。"
         case .background: return "あなたの仕事や使う言葉を書いておくと、聞き間違いを文脈から直します。"
         case .models: return "チャットのモデルメニューに表示するモデルを選びます。"
+        case .workspace: return "開く時の本人確認と、作業に使うモデルの表示を設定します。"
         case .usage: return "チャットで使ったトークン数と料金を確認します。"
         case .updates: return "アプリのバージョンと更新を確認します。"
         }
@@ -116,6 +121,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .vocabulary: return "character.book.closed.fill"
         case .background: return "person.text.rectangle.fill"
         case .models: return "sparkles"
+        case .workspace: return "terminal.fill"
         case .usage: return "chart.bar.fill"
         case .updates: return "arrow.triangle.2.circlepath"
         }
@@ -129,6 +135,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .vocabulary: return .orange
         case .background: return .blue
         case .models: return .purple
+        case .workspace: return .indigo
         case .usage: return .green
         case .updates: return .blue
         }
@@ -138,9 +145,10 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
 private struct SettingsView: View {
     @ObservedObject var model: ChatModel
     let account: Account
+    let remote: PiRemoteLibrary
     @ObservedObject var selection: SettingsSelection
     private var panes: [SettingsPane] {
-        Settings.chatOnly ? [.general, .models, .usage, .updates] : SettingsPane.allCases
+        Settings.chatOnly ? [.general, .models, .workspace, .usage, .updates] : SettingsPane.allCases
     }
 
     var body: some View {
@@ -173,6 +181,13 @@ private struct SettingsView: View {
                     case .vocabulary: VocabularyPane()
                     case .background: BackgroundPane()
                     case .models: ModelsPane(model: model)
+                    case .workspace:
+                        if remote.signedIn {
+                            WorkspaceLockSection(library: remote)
+                            PiRemoteModelSections(shelf: remote.modelShelf)
+                        } else {
+                            Text("個人アカウントでログインすると利用できます。").foregroundStyle(.secondary)
+                        }
                     case .usage: UsagePane(model: model)
                     case .updates: EmptyView()
                     }

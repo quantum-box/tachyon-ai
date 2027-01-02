@@ -1,12 +1,5 @@
 import SwiftUI
 
-extension String {
-    var mobileModelName: String {
-        let name = hasPrefix("Claude ") ? String(dropFirst(7)) : self
-        return name.replacingOccurrences(of: "Anthropic: Claude ", with: "")
-    }
-}
-
 struct MobileWelcome: View {
     let project: Project?
     let fileCount: Int

@@ -1,23 +1,38 @@
 import SwiftUI
 
+extension String {
+    var mobileModelName: String {
+        let name = hasPrefix("Claude ") ? String(dropFirst(7)) : self
+        return name.replacingOccurrences(of: "Anthropic: Claude ", with: "")
+    }
+}
+
 enum HomeTab: Hashable {
     case bot, chat, workspace
 }
 
 enum HomeStyle {
+    #if os(iOS)
     static let paper = Color(uiColor: .systemBackground)
-    static let ink = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .white :
-        UIColor(red: 0.08, green: 0.08, blue: 0.09, alpha: 1) })
     static let fill = Color(uiColor: .systemGray6)
-    static let panel = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .secondarySystemBackground :
-        UIColor(red: 0.965, green: 0.965, blue: 0.975, alpha: 1) })
+    static let panel = Color(light: .init(red: 0.965, green: 0.965, blue: 0.975, alpha: 1), dark: .secondarySystemBackground)
+    #else
+    static let paper = Color(nsColor: .textBackgroundColor)
+    static let fill = Color.primary.opacity(0.07)
+    static let panel = Color.primary.opacity(0.045)
+    #endif
+    static let ink = Color(light: .init(red: 0.08, green: 0.08, blue: 0.09, alpha: 1), dark: .white)
+    #if os(iOS)
+    static let chip = Color(uiColor: .systemGray5)
+    #else
+    static let chip = fill
+    #endif
     static let line = Color.primary.opacity(0.085)
-    static let muted = Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .lightGray :
-        UIColor(red: 0.41, green: 0.42, blue: 0.46, alpha: 1) })
+    static let muted = Color(light: .init(red: 0.41, green: 0.42, blue: 0.46, alpha: 1), dark: .lightGray)
 }
 
 extension View {
-    func homeColumn(inset: CGFloat = 24) -> some View {
+    func homeColumn(inset: CGFloat = ChatLayout.column) -> some View {
         frame(maxWidth: ChatLayout.columnWidth)
             .padding(.horizontal, inset)
             .frame(maxWidth: .infinity)
@@ -55,6 +70,7 @@ struct HomeComposerRows<Field: View, Controls: View>: View {
 struct BotGlyph: View {
     var filled = false
 
+    #if os(iOS)
     // A system tab item needs a template image. Cache the two vector variants
     // so tab changes don't rasterize a new icon.
     static let outline = tabIcon(filled: false)
@@ -65,6 +81,7 @@ struct BotGlyph: View {
         renderer.scale = 3
         return (renderer.uiImage ?? UIImage(systemName: "bubble.left") ?? UIImage()).withRenderingMode(.alwaysTemplate)
     }
+    #endif
 
     var body: some View {
         Canvas { context, size in
@@ -92,7 +109,7 @@ struct BotGlyph: View {
 
 struct HomeIcon: View {
     let symbol: String
-    var size: CGFloat = 19
+    var size: CGFloat = ChatLayout.symbol
     var surrounded = true
 
     var body: some View {
@@ -106,9 +123,22 @@ struct HomeIcon: View {
                 Image(systemName: symbol).font(.system(size: size, weight: .medium))
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: ChatLayout.target, height: ChatLayout.target)
         .contentShape(Circle())
         .glassEffect(surrounded ? .regular.interactive() : .identity, in: .circle)
+    }
+}
+
+/// Leads from a conversation to the list. A window shows both next to each other.
+struct HomeBack: View {
+    let action: () -> Void
+
+    var body: some View {
+        #if os(iOS)
+        HomeButton(title: "Workspace に戻る", symbol: "chevron.left", action: action)
+        #else
+        EmptyView()
+        #endif
     }
 }
 
@@ -147,7 +177,7 @@ struct HomeHeader<Leading: View, Trailing: View>: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Color.clear.frame(width: 44, height: 44).overlay { leading() }
+            Color.clear.frame(width: ChatLayout.target, height: ChatLayout.target).overlay { leading() }
             VStack(spacing: 3) {
                 Text(title).font(.system(subtitle == nil ? .headline : .callout, weight: .bold))
                     .lineLimit(1).truncationMode(.tail).accessibilityAddTraits(.isHeader)
@@ -162,12 +192,12 @@ struct HomeHeader<Leading: View, Trailing: View>: View {
             }
             // Between two buttons the largest sizes would leave a few letters, so they stop here as in a system bar.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, minHeight: ChatLayout.target)
             .contentShape(Rectangle())
             .onTapGesture { openSubtitle?() }
             .accessibilityAddTraits(openSubtitle == nil ? [] : .isButton)
             HStack(spacing: 8) { trailing() }
-                .frame(width: CGFloat(trailingButtons) * 52 - 8, height: 44)
+                .frame(width: CGFloat(trailingButtons) * (ChatLayout.target + 8) - 8, height: ChatLayout.target)
         }
     }
 }
@@ -206,13 +236,14 @@ struct HomeSearch: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField(placeholder, text: $query, prompt: Text(placeholder).foregroundColor(HomeStyle.muted))
+                .textFieldStyle(.plain)
                 .focused(focus ?? $localFocus)
                 .submitLabel(.search)
-                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .literalInput()
             if !query.isEmpty {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                        .frame(width: 32, height: 44)
+                        .frame(width: 32, height: ChatLayout.target)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("検索をクリア")
@@ -220,7 +251,7 @@ struct HomeSearch: View {
         }
         .padding(.leading, 15)
         .padding(.trailing, 8)
-        .frame(minHeight: 44)
+        .frame(minHeight: ChatLayout.target)
         .background(HomeStyle.fill, in: .capsule)
     }
 }
@@ -334,7 +365,7 @@ struct HomeChoice: View {
         .padding(.horizontal, filled ? 11 : 5)
         .frame(minHeight: 38)
         .background(filled ? HomeStyle.fill : .clear, in: Capsule())
-        .frame(minHeight: 44)
+        .frame(minHeight: ChatLayout.target)
         .contentShape(Rectangle())
     }
 }

@@ -67,9 +67,11 @@ struct PiRemoteModelList: View {
             }
             .font(.subheadline.weight(.medium)).foregroundStyle(HomeStyle.ink)
             .padding(.horizontal, 14).frame(minHeight: 36)
-            .background(Color(uiColor: .systemGray5), in: .capsule)
+            .background(HomeStyle.chip, in: .capsule)
+            #if os(iOS)
             .contentShape(.contextMenuPreview, Capsule())
-            .frame(minHeight: 44).contentShape(Rectangle())
+            #endif
+            .frame(minHeight: ChatLayout.target).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint("このプロバイダのモデルへ移動します")
@@ -144,10 +146,10 @@ struct PiRemoteModelList: View {
         let hidden = shelf.choices.hiddenCount(models)
         VStack(alignment: .leading, spacing: 4) {
             if empty { Text("表示するモデルがありません。").padding(.top, 24) }
-            Text(hidden > 0 ? "\(hidden)件のモデルを非表示にしています。" : "長押しすると、ピン留めや非表示にできます。")
+            Text(hidden > 0 ? "\(hidden)件のモデルを非表示にしています。" : ThisDevice.hold + "すると、ピン留めや非表示にできます。")
                 .font(.footnote).foregroundStyle(HomeStyle.muted)
             NavigationLink { PiRemoteModelsPane(shelf: shelf) } label: {
-                Text("表示するモデルを選ぶ").font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+                Text("表示するモデルを選ぶ").font(.subheadline.weight(.medium)).frame(minHeight: ChatLayout.target).contentShape(Rectangle())
             }
         }
         .padding(.top, 20)
@@ -159,8 +161,20 @@ struct PiRemoteModelsPane: View {
     let shelf: PiRemoteModelShelf
 
     var body: some View {
+        Form { PiRemoteModelSections(shelf: shelf) }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
+        .navigationTitle("表示するモデル").inlineTitle()
+    }
+}
+
+struct PiRemoteModelSections: View {
+    let shelf: PiRemoteModelShelf
+
+    var body: some View {
         let providers = Dictionary(grouping: shelf.choices.seen, by: \.provider).sorted { $0.key < $1.key }
-        Form {
+        Group {
             if providers.isEmpty {
                 Text("コンピュータにつないで新しいセッションを開くと、ここでモデルを選べます。").foregroundStyle(.secondary)
             }
@@ -179,10 +193,9 @@ struct PiRemoteModelsPane: View {
             }
             if !providers.isEmpty {
                 Section {} footer: {
-                    Text("プロバイダをオフにすると、あとから増えたモデルも表示しません。使用中のモデルは、オフでも一覧に残ります。この設定は、この iPhone だけに保存します。")
+                    Text("プロバイダをオフにすると、あとから増えたモデルも表示しません。使用中のモデルは、オフでも一覧に残ります。この設定は、この \(ThisDevice.word) だけに保存します。")
                 }
             }
         }
-        .navigationTitle("表示するモデル").navigationBarTitleDisplayMode(.inline)
     }
 }

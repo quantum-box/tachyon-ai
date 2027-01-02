@@ -6,14 +6,16 @@ import SwiftUI
 final class ChatWindowController {
     private let model: ChatModel
     private let account: Account
+    private let workspace: MacWorkspace
     private let settings: SettingsWindowController
     private var window: NSWindow?
     /// The side pane; kept here so the menu's tab commands reach it.
     private let pane = BrowserPaneModel()
 
-    init(model: ChatModel, account: Account, settings: SettingsWindowController) {
+    init(model: ChatModel, account: Account, workspace: MacWorkspace, settings: SettingsWindowController) {
         self.model = model
         self.account = account
+        self.workspace = workspace
         self.settings = settings
     }
 
@@ -23,7 +25,7 @@ final class ChatWindowController {
             // title drive the window's own toolbar, which is drawn in Liquid Glass.
             let hosting = NSHostingController(
                 rootView: ChatView(
-                    model: model, account: account, pane: pane, settings: settings,
+                    model: model, account: account, workspace: workspace, pane: pane, settings: settings,
                     widenWindow: { [weak self] in self?.widen(toAtLeast: $0) }))
             hosting.sceneBridgingOptions = [.toolbars, .title]
             // Otherwise the window grows to the split view's ideal size (the whole screen).
@@ -47,11 +49,13 @@ final class ChatWindowController {
             window.center()
             window.setFrameAutosaveName("Chat")
             self.window = window
+            workspace.watch(window)
             model.restoreLastConversation()
             // The view appears before `window` is set, so it cannot do this itself.
             if Preferences.browserPaneShown { widen(toAtLeast: ChatView.widthWithPane) }
         }
         window?.bringToFront()
+        workspace.windowOpened()
         Task {
             await model.refreshSessions()
             await model.refreshModels()
@@ -121,6 +125,7 @@ extension NSWindow {
 private struct ChatView: View {
     @ObservedObject var model: ChatModel
     @ObservedObject var account: Account
+    @Bindable var workspace: MacWorkspace
     @ObservedObject var pane: BrowserPaneModel
     let settings: SettingsWindowController
     let widenWindow: (CGFloat) -> Void
@@ -144,13 +149,13 @@ private struct ChatView: View {
     static let conversationMinWidth: CGFloat = 280
     static let paneMinWidth: CGFloat = 240
     private var expandedMinWidth: CGFloat {
-        Self.conversationMinWidth + ChatLayout.sidebarWidth + 1
+        Self.conversationMinWidth + (workspace.shown ? ChatLayout.workspaceWidth : ChatLayout.sidebarWidth) + 1
             + (pane.isShown ? Self.paneMinWidth + PaneDivider.thickness : 0)
     }
 
     var body: some View {
         // An API key in config.json stands in for a signed-in user.
-        if account.isLoggedIn || Settings.load().apiKey != nil {
+        if account.isLoggedIn || Settings.load().apiKey != nil || workspace.scripted {
             chat
                 .botLibrary(model.bots, models: model.models)
                 .task(id: account.isLoggedIn) {
@@ -166,12 +171,23 @@ private struct ChatView: View {
 
     private var chat: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            sidebar
+            VStack(spacing: 0) {
+                Picker("表示", selection: $workspace.shown) {
+                    Text("チャット").tag(false)
+                    Text("Workspace").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                if workspace.shown { WorkspaceSidebar(workspace: workspace) } else { sidebar }
+            }
         } detail: {
             // A plain panel rather than `.inspector`: the inspector column's real width
             // drifted from the width its content was laid out at, clipping the pane.
             HStack(spacing: 0) {
-                if let selected = model.bots.chat {
+                if workspace.shown {
+                    WorkspacePane(workspace: workspace)
+                        .frame(minWidth: Self.conversationMinWidth, minHeight: 420)
+                } else if let selected = model.bots.chat {
                     BotChatView(chat: selected, library: model.bots)
                         .id(ObjectIdentifier(selected))
                         .frame(minWidth: Self.conversationMinWidth, minHeight: 420)
@@ -211,6 +227,9 @@ private struct ChatView: View {
         }
         .zoomedFont(.body)
         .environment(\.zoom, model.zoom)
+        // Set here: a window that AppKit opened reports no phase of its own.
+        .environment(\.scenePhase, workspace.phase)
+        .onChange(of: model.bots.chat == nil) { if model.bots.chat != nil { workspace.shown = false } }
         .environment(\.openURL, OpenURLAction(handler: openLink))
         .background { WindowBackdrop().ignoresSafeArea() }
         .toolbar {
@@ -219,11 +238,11 @@ private struct ChatView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Button(action: startNewChat) {
-                    Label("新規チャット", systemImage: "square.and.pencil")
+                    Label(workspace.shown ? "新しいセッション" : "新規チャット", systemImage: "square.and.pencil")
                 }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(model.bots.chat == nil && model.sessionID == nil && model.messages.isEmpty && !model.hasCurrentDraft)
-                .help("新規チャット")
+                .disabled(!workspace.shown && model.bots.chat == nil && model.sessionID == nil && model.messages.isEmpty && !model.hasCurrentDraft)
+                .help(workspace.shown ? "新しいセッション" : "新規チャット")
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -408,6 +427,7 @@ private struct ChatView: View {
     }
 
     private func startNewChat() {
+        if workspace.shown { return workspace.startSession() }
         model.startNewChat()
         inputFocused = true
     }

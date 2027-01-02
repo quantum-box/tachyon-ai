@@ -24,8 +24,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var api = TachyonAPI(auth: auth)
     private lazy var account = Account(auth: auth)
     private lazy var chatModel = ChatModel(api: api)
-    private lazy var chatWindow = ChatWindowController(model: chatModel, account: account, settings: settingsWindow)
-    private lazy var settingsWindow = SettingsWindowController(model: chatModel, account: account)
+    private lazy var workspace = MacWorkspace(auth: auth, api: api, dictates: !chatOnly)
+    private lazy var chatWindow = ChatWindowController(
+        model: chatModel, account: account, workspace: workspace, settings: settingsWindow)
+    private lazy var settingsWindow = SettingsWindowController(
+        model: chatModel, account: account, remote: workspace.library)
     private var loginItem: NSMenuItem?
     private var launchAtLoginItem: NSMenuItem?
     private var cleanupItems: [CleanupMode: NSMenuItem] = [:]
@@ -72,6 +75,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             self.updateLoginItem()
             self.chatModel.resetForAccountChange()
+            self.workspace.switchAccount()
             if self.account.isLoggedIn {
                 self.prepareStandby()
             }
@@ -80,6 +84,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self else { return }
             // History, models and the open connection all belong to the previous tenant.
             self.chatModel.resetForAccountChange()
+            self.workspace.switchAccount()
             self.standby?.cancel()
             self.standby = nil
             self.prepareStandby()

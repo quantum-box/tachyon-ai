@@ -31,7 +31,7 @@ final class PiRemotePairing {
                 try Task.checkCancellation()
                 let wire = try await PiRemoteWire.open(
                     connect(ticket), .pairing(secret: link.secret), own: own, expecting: link.key,
-                    introduction: JSONEncoder().encode(["label": Self.label(label)]), timing: timing)
+                    introduction: JSONEncoder().encode(["label": Self.label(label, fallback: ThisDevice.word)]), timing: timing)
                 self?.step = .confirm(Self.digits(wire.hash))
                 let name = try await Self.verdict(wire, timing)
                 try Task.checkCancellation()
@@ -88,14 +88,14 @@ final class PiRemotePairing {
         case PiRemoteWire.Failure.wrongMac:
             return "QR コードを表示したコンピュータとは別の相手につながったため、中止しました。"
         case PiRemoteWire.Failure.handshake:
-            return "この QR コードは使えません。コンピュータで新しいコードを表示して、もう一度読み取ってください。"
+            return "この\(ThisDevice.code)は使えません。コンピュータで新しいコードを表示して、もう一度\(ThisDevice.readCode)ください。"
         case let closed as PiRemoteClosed where closed.status == 409 || closed.code == 4001:
             return "コンピュータにつながりません。QR コードを表示したまま、もう一度お試しください。"
         case let closed as PiRemoteClosed where closed.status == 429:
             return "このコンピュータにつないでいる端末が多すぎます。ほかの端末で画面を閉じてからお試しください。"
         case is PiRemoteClosed:
-            return "登録が終わる前に接続が切れました。コンピュータで新しいコードを表示して、もう一度読み取ってください。"
-        case is PiRemoteKeychain.Failure: return "この iPhone に登録を保存できませんでした。もう一度お試しください。"
+            return "登録が終わる前に接続が切れました。コンピュータで新しいコードを表示して、もう一度\(ThisDevice.readCode)ください。"
+        case is PiRemoteKeychain.Failure: return "この \(ThisDevice.word) に登録を保存できませんでした。もう一度お試しください。"
         case TachyonAPI.APIError.http(404, _, _), TachyonAPI.APIError.http(403, _, _):
             return "このコンピュータは登録できません。コンピュータとこのアプリで、同じアカウントとテナントを使っているか確かめてください。"
         default: return error.localizedDescription

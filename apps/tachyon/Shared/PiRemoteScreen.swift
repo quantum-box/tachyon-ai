@@ -1,11 +1,63 @@
 import SwiftUI
 
+/// What every form of Workspace does while it is open: it follows the computers, pairs, and leaves with the app.
+private struct WorkspaceLife: ViewModifier {
+    @Bindable var library: PiRemoteLibrary
+    @Bindable var workspace: WorkspaceState
+    let dictation: Dictation?
+    @Environment(\.scenePhase) private var phase
+
+    private var open: Bool { library.signedIn && library.unlocked }
+
+    func body(content: Content) -> some View {
+        content
+            .homeCover(isPresented: Binding(get: { workspace.pairing && open }, set: { workspace.pairing = $0 }),
+                       onDismiss: library.cancelPairing) {
+                PiRemotePairingScreen(library: library)
+            }
+            .task(id: phase == .active && open) {
+                if phase == .active && open { await library.refresh() }
+            }
+            .task(id: phase == .active && open) {
+                if phase == .active && open { await workspace.cloud.refresh() }
+            }
+            .onChange(of: library.path, initial: true) {
+                if case .mac = library.path.first { workspace.pairing = false }
+                if workspace.reviewPath != library.path { workspace.reviewPath = nil }
+                library.follow()
+            }
+            .onChange(of: library.connection?.sessions) { library.openWanted() }
+            .onDisappear {
+                library.follow()
+                dictation?.cancel()
+            }
+            .onChange(of: phase, initial: true) {
+                switch phase {
+                case .background: library.enteredBackground()
+                case .active: library.enteredForeground()
+                default: break
+                }
+            }
+    }
+}
+
+extension View {
+    func workspaceLife(_ library: PiRemoteLibrary, _ workspace: WorkspaceState, _ dictation: Dictation?) -> some View {
+        modifier(WorkspaceLife(library: library, workspace: workspace, dictation: dictation))
+    }
+}
+
+struct WorkspaceSignedOut: View {
+    var body: some View {
+        ContentUnavailableView("Workspace", systemImage: "lock", description: Text("個人アカウントでログインすると利用できます。"))
+    }
+}
+
 /// The lock protects the overview, all presentations and incoming notices alike.
 struct PiRemoteScreen: View {
     @Bindable var library: PiRemoteLibrary
     @State private var workspace: WorkspaceState
     let dictation: Dictation?
-    @Environment(\.scenePhase) private var phase
 
     init(library: PiRemoteLibrary, workspace: WorkspaceState? = nil, dictation: Dictation? = nil) {
         self.library = library
@@ -15,43 +67,14 @@ struct PiRemoteScreen: View {
 
     var body: some View {
         Group {
-            if !library.signedIn {
-                ContentUnavailableView("Workspace", systemImage: "lock", description: Text("個人アカウントでログインすると利用できます。"))
-            } else if library.unlocked {
-                screens
-                    .fullScreenCover(isPresented: $workspace.pairing, onDismiss: library.cancelPairing) {
-                        PiRemotePairingScreen(library: library)
-                    }
-                    .task(id: phase == .active) {
-                        if phase == .active { await library.refresh() }
-                    }
-                    .task(id: phase == .active) {
-                        if phase == .active { await workspace.cloud.refresh() }
-                    }
-            } else {
-                PiRemoteLock(library: library)
-            }
+            if !library.signedIn { WorkspaceSignedOut() }
+            else if library.unlocked { screens }
+            else { PiRemoteLock(library: library) }
         }
         .foregroundStyle(HomeStyle.ink)
         .background(HomeStyle.paper)
         .piRemotePrivate()
-        .onChange(of: library.path, initial: true) {
-            if case .mac = library.path.first { workspace.pairing = false }
-            if workspace.reviewPath != library.path { workspace.reviewPath = nil }
-            library.follow()
-        }
-        .onChange(of: library.connection?.sessions) { library.openWanted() }
-        .onDisappear {
-            library.follow()
-            dictation?.cancel()
-        }
-        .onChange(of: phase, initial: true) {
-            switch phase {
-            case .background: library.enteredBackground()
-            case .active: library.enteredForeground()
-            default: break
-            }
-        }
+        .workspaceLife(library, workspace, dictation)
     }
 
     private var covered: Bool {
@@ -76,10 +99,17 @@ struct PiRemoteScreen: View {
             if library.path.count > 1, library.path.last == .computers { HomeStyle.paper } else {
                 WorkspaceHome(library: library, workspace: workspace, voiceEnabled: dictation != nil)
             }
-        } top: { top }
+        } top: { WorkspaceDetail(library: library, workspace: workspace, dictation: dictation) }
     }
+}
 
-    @ViewBuilder private var top: some View {
+/// What was opened from the list: a conversation, a new one, or the computers.
+struct WorkspaceDetail: View {
+    let library: PiRemoteLibrary
+    let workspace: WorkspaceState
+    let dictation: Dictation?
+
+    var body: some View {
         switch library.path.last {
         case .computers:
             PiRemoteMacList(library: library, workspace: workspace)
@@ -108,7 +138,7 @@ struct PiRemoteScreen: View {
 }
 
 /// Whoever passes this can run commands on the Macs.
-private struct PiRemoteLock: View {
+struct PiRemoteLock: View {
     let library: PiRemoteLibrary
 
     var body: some View {
@@ -128,10 +158,12 @@ private struct PiRemoteLock: View {
             .padding(32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle("Workspace")
-            .navigationBarTitleDisplayMode(.inline)
+            .inlineTitle()
+            #if os(iOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("閉じる") { library.presented = false } }
             }
+            #endif
         }
         .task { await library.unlock() }
     }
@@ -234,7 +266,7 @@ private struct PiRemoteMacList: View {
             Button("削除", role: .destructive) { remove(mac) }
             Button("キャンセル", role: .cancel) {}
         } message: { _ in
-            Text("この iPhone から操作できなくなります。もう一度使うには、コンピュータで QR コードを表示して登録し直してください。コンピュータの会話やファイルは消えません。")
+            Text("この \(ThisDevice.word) から操作できなくなります。もう一度使うには、コンピュータで QR コードを表示して登録し直してください。コンピュータの会話やファイルは消えません。")
         }
     }
 
@@ -245,8 +277,8 @@ private struct PiRemoteMacList: View {
             }
             switch library.noticesProblem {
             case .denied:
-                Button("iPhone の設定で通知を許可する") {
-                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
+                Button("\(ThisDevice.word) の設定で通知を許可する") {
+                    if let url = ThisDevice.notificationSettings { openURL(url) }
                 }
             case .failed:
                 Label("通知の登録に失敗しました。通信できる場所で、この画面を下に引いて更新してください。",
@@ -288,6 +320,7 @@ private struct PiRemoteMacList: View {
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Menu { removeButton(mac) } label: { HomeIcon(symbol: "ellipsis", surrounded: false) }
+                    .plainMenu()
                     .accessibilityLabel("\(mac.label) の管理")
             }
             if let connection {
@@ -301,7 +334,7 @@ private struct PiRemoteMacList: View {
                     } label: {
                         LabeledContent("進行中の作業") {
                             Text("実行中 \(sessions.filter { $0.state == .running }.count)件・承認待ち \(sessions.filter { $0.state == .waiting }.count)件")
-                        }.frame(minHeight: 44).contentShape(Rectangle())
+                        }.frame(minHeight: ChatLayout.target).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
             }
@@ -441,11 +474,14 @@ struct PiRemoteFolderPicker: View {
             section("作業コピー（worktree）", found.filter { $0.copyOf != nil })
         }
         .overlay { if found.isEmpty { ContentUnavailableView.search(text: search) } }
+        #if os(iOS)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "フォルダを探す")
-        .autocorrectionDisabled()
-        .textInputAutocapitalization(.never)
+        #else
+        .searchable(text: $search, prompt: "フォルダを探す")
+        #endif
+        .literalInput()
         .navigationTitle("フォルダ")
-        .navigationBarTitleDisplayMode(.inline)
+        .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
         }
@@ -466,9 +502,24 @@ struct PiRemoteFolderPicker: View {
                         }
                         .contentShape(Rectangle())
                     }
+                    .rowButton()
                     .accessibilityAddTraits(folder == selected ? .isSelected : [])
                 }
             }
+        }
+    }
+}
+
+/// Whether opening Workspace asks for the owner.
+struct WorkspaceLockSection: View {
+    let library: PiRemoteLibrary
+
+    var body: some View {
+        Section {
+            Toggle("Workspaceを開く時に確認", isOn: Binding(
+                get: { library.asksOwner }, set: { asks in Task { await library.setAsksOwner(asks) } }))
+        } footer: {
+            Text("オンでは、8時間に1回、\(ThisDevice.proof)で本人か確かめます。オフでは、ロックを解除したこの \(ThisDevice.word) を使う人なら、会話を読んで作業を依頼できます。\n\nオフでも、コンピュータでの操作の許可と、全自動への切り替えでは本人確認をします。")
         }
     }
 }

@@ -87,6 +87,11 @@ struct WorkspaceHome: View {
     @State private var closed = Preferences.closedProjects
     /// Sessions of a project before "もっと見る".
     private static let few = 5
+    #if os(iOS)
+    private static let top: CGFloat = 16
+    #else
+    private static let top: CGFloat = 0
+    #endif
     @State private var removal = WorkspaceRemoval()
 
     private var cloud: WorkspaceCloud { workspace.cloud }
@@ -140,12 +145,14 @@ struct WorkspaceHome: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if os(iOS)
             HomeHeader(title: "Workspace") {
                 EmptyView()
             } trailing: {
                 HomeButton(title: "コンピュータを管理", symbol: "laptopcomputer", action: manage)
             }
-            filterBar.padding(.top, 16)
+            #endif
+            filterBar.padding(.top, Self.top)
                 .onGeometryChange(for: Bool.self) { $0.size.width < 405 } action: { compactFilters = $0 }
             ScrollView {
                 let places = self.places
@@ -158,13 +165,19 @@ struct WorkspaceHome: View {
                     HStack {
                         Text("プロジェクト").font(.subheadline.weight(.medium)).accessibilityAddTraits(.isHeader)
                         Spacer()
+                        #if os(macOS)
+                        HomeButton(title: "更新", symbol: "arrow.clockwise", surrounded: false) { Task { await refresh() } }
+                            .keyboardShortcut("r", modifiers: .command).help("更新 (⌘R)")
+                        HomeButton(title: "コンピュータを管理", symbol: "laptopcomputer", surrounded: false, action: manage)
+                            .help("コンピュータを管理")
+                        #endif
                         if cloud.permissions != nil || library.connections.values.contains(where: \.supportsArchive) {
                             HomeButton(title: "アーカイブ済み", symbol: "archivebox", surrounded: false) {
                                 library.path = [.archive]
                             }
                         }
                     }
-                    .foregroundStyle(.secondary).frame(minHeight: 44).padding(.top, 12)
+                    .foregroundStyle(.secondary).frame(minHeight: ChatLayout.target).padding(.top, 12)
                     ForEach(list) { project in
                         projectGroup(project, note: note(project, among: named[project.name] ?? []))
                     }
@@ -178,17 +191,13 @@ struct WorkspaceHome: View {
                     }
                     if includesCloud && cloud.cursor != nil {
                         Button("さらに読み込む") { Task { await cloud.refresh(more: true) } }
-                            .disabled(cloud.loading).frame(minHeight: 44)
+                            .disabled(cloud.loading).frame(minHeight: ChatLayout.target)
                     }
                     problems
                 }
                 .homeColumn().padding(.bottom, 18)
             }
-            .refreshable {
-                await library.refresh()
-                for connection in library.connections.values where connection.online { await connection.refreshSessions() }
-                await cloud.refresh()
-            }
+            .refreshable { await refresh() }
             .id(workspace.filter)
             .safeAreaBar(edge: .bottom, spacing: 0) { requestBar }
         }
@@ -206,12 +215,27 @@ struct WorkspaceHome: View {
         }
     }
 
-    /// An open session covers this list and follows its own progress.
+    private func refresh() async {
+        await library.refresh()
+        for connection in library.connections.values where connection.online { await connection.refreshSessions() }
+        await cloud.refresh()
+    }
+
+    /// On a phone an open session covers this list and follows its own progress.
     private var polls: Bool {
+        #if os(macOS)
+        if case .cloud = library.path.last { return false }
+        return phase == .active && includesCloud && cloud.sessions.contains { $0.latest.active }
+        #else
         switch library.path.last {
         case nil, .mac: phase == .active && includesCloud && cloud.sessions.contains { $0.latest.active }
         default: false
         }
+        #endif
+    }
+
+    private var openCloud: String? {
+        if case .cloud(let id)? = library.path.last { cloud.session(containing: id)?.id } else { nil }
     }
 
     private func manage() { library.path = [.computers] }
@@ -229,13 +253,16 @@ struct WorkspaceHome: View {
                 HomeButton(title: "コンピュータを追加", symbol: "plus", surrounded: false) { workspace.pairing = true }
             }
         }
-        .homeColumn(inset: 20)
+        .homeColumn(inset: ChatLayout.column - 4)
     }
 
     private func filter(_ name: String, _ icon: String?, _ computer: WorkComputer?) -> some View {
         let selected = workspace.filter == computer
         return Button {
+            // The open session stays next to the list in a window.
+            #if os(iOS)
             library.path = []
+            #endif
             workspace.filter = computer
         } label: {
             HStack(spacing: 6) {
@@ -243,7 +270,7 @@ struct WorkspaceHome: View {
                 Text(name).font((compactFilters ? Font.footnote : .subheadline).weight(selected ? .semibold : .medium))
             }
             .foregroundStyle(selected ? HomeStyle.ink : HomeStyle.muted)
-            .padding(.horizontal, compactFilters ? 8 : 13).frame(minHeight: 44)
+            .padding(.horizontal, compactFilters ? 8 : 13).frame(minHeight: ChatLayout.target)
             .background(selected ? HomeStyle.fill : .clear, in: Capsule())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -271,9 +298,9 @@ struct WorkspaceHome: View {
                 Text("\(count)").font(.footnote).monospacedDigit()
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
-                    .rotationEffect(.degrees(showsTemporary ? 90 : 0)).frame(width: 44)
+                    .rotationEffect(.degrees(showsTemporary ? 90 : 0)).frame(width: ChatLayout.target)
             }
-            .foregroundStyle(.secondary).frame(minHeight: 44).contentShape(Rectangle())
+            .foregroundStyle(.secondary).frame(minHeight: ChatLayout.target).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("一時フォルダ、\(count)件")
@@ -301,7 +328,7 @@ struct WorkspaceHome: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    .frame(minHeight: 44).contentShape(Rectangle())
+                    .frame(minHeight: ChatLayout.target).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel([project.name, note].compactMap { $0 }.joined(separator: "、"))
@@ -315,7 +342,7 @@ struct WorkspaceHome: View {
                     }.foregroundStyle(.secondary)
                 }
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: ChatLayout.target)
             ForEach(open ? rows : []) { row in
                 switch row.session {
                 case .local(let session, let id):
@@ -323,6 +350,7 @@ struct WorkspaceHome: View {
                                session.state == .waiting ? .waiting : session.state == .running ? .running("実行中")
                                    : session.bot != nil ? .bot : nil,
                                bot: session.bot != nil && session.state != .idle, worktree: row.worktree, agent: row.agent,
+                               selected: library.path == [.mac(id), .session(session.id)],
                                place: several ? row.label : nil) {
                         workspace.open(session, host: id, in: library)
                     }
@@ -334,6 +362,7 @@ struct WorkspaceHome: View {
                 case .cloud(let session):
                     sessionRow(session.title, session.latest.active ? .running(session.latest.state)
                                : session.latest.status == "failed" ? .failed : nil, agent: row.agent,
+                               selected: openCloud == session.id,
                                place: several ? row.label : nil) {
                         library.path = [.cloud(session.latest.id)]
                     }
@@ -347,7 +376,7 @@ struct WorkspaceHome: View {
                     }
                 } label: {
                     Text(all ? "少なく表示" : "もっと見る").font(.subheadline).foregroundStyle(.secondary)
-                        .padding(.leading, 36).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.leading, 36).frame(maxWidth: .infinity, minHeight: ChatLayout.target, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -393,7 +422,8 @@ struct WorkspaceHome: View {
 
     /// One line for each session. Its state is only a mark at the end of the line, and
     /// its agent a faint one under the folder, where it takes no room from the title.
-    private func sessionRow(_ name: String, _ mark: Mark?, bot: Bool = false, worktree: Bool = false, agent: WorkAgent?, place: String? = nil,
+    private func sessionRow(_ name: String, _ mark: Mark?, bot: Bool = false, worktree: Bool = false, agent: WorkAgent?,
+                            selected: Bool = false, place: String? = nil,
                             open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 10) {
@@ -409,7 +439,7 @@ struct WorkspaceHome: View {
                 if !typeSize.isAccessibilitySize, let place {
                     placeLabel(place).frame(maxWidth: 92, alignment: .trailing).layoutPriority(1)
                 }
-                Group { if let mark { icon(mark) } }.font(.footnote).frame(width: 44)
+                Group { if let mark { icon(mark) } }.font(.footnote).frame(width: ChatLayout.target)
             }
             .padding(.leading, 36)
             .overlay(alignment: .leading) {
@@ -419,10 +449,14 @@ struct WorkspaceHome: View {
                 }
             }
             .padding(.vertical, typeSize.isAccessibilitySize ? 8 : 0)
-            .frame(minHeight: 44)
+            .frame(minHeight: ChatLayout.target)
+            #if os(macOS)
+            .background { if selected { RoundedRectangle(cornerRadius: 8).fill(HomeStyle.fill).padding(.horizontal, -6) } }
+            #endif
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityLabel(name)
         .accessibilityValue([mark?.label, bot ? "Botの依頼" : nil, worktree ? "worktree" : nil, agent?.name, place].compactMap { $0 }.joined(separator: "、"))
     }
@@ -496,11 +530,11 @@ struct WorkspaceHome: View {
                 }
                 if voiceEnabled {
                     HomeButton(title: "音声で依頼する", symbol: "mic", surrounded: false) { workspace.prepare(library, voice: true) }
-                } else { Color.clear.frame(width: 44, height: 44) }
+                } else { Color.clear.frame(width: ChatLayout.target, height: ChatLayout.target) }
             }
         }
         .buttonStyle(.plain).padding(.horizontal, 4)
-        .homeSurface(26).homeColumn(inset: 22)
+        .homeSurface(26).homeColumn(inset: ChatLayout.column - 2)
         .padding(.vertical, 8)
     }
 }
