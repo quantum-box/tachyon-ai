@@ -1,5 +1,6 @@
 package com.quantumbox.tachyonai
 
+import android.content.Context
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -11,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +62,9 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
     /** Projects that show every session, and whether the temporary folders do. */
     var expanded by remember { mutableStateOf(emptySet<String>()) }
     var showTemporary by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    /** Projects whose sessions are folded away. */
+    var closed by remember { mutableStateOf(closedProjects(context)) }
     val list = rememberLazyListState()
     LaunchedEffect(filter, query) { list.scrollToItem(0) }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(vertical = 16.dp)) {
@@ -96,13 +101,20 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
         }
         fun show(project: WorkProject, note: String?) {
             val all = query.isNotEmpty() || project.key in expanded
+            // A search looks into the folded ones too.
+            val open = query.isNotEmpty() || project.key !in closed
             // A session that is working is never behind "もっと見る".
-            val rows = project.rows.filterIndexed { index, row -> all || index < FEW || row.active }
+            val rows = if (!open) emptyList() else project.rows.filterIndexed { index, row -> all || index < FEW || row.active }
             item(key = project.key) {
-                ProjectHeader(project.name, note, project.start?.takeIf { !busy })
+                ProjectHeader(project.name, note, open, project.rows.takeIf { !open }?.let { rows ->
+                    rows.find { it.mark == Mark.Waiting }?.mark ?: rows.find { it.active }?.mark
+                }, toggle = {
+                    closed = if (open) closed + project.key else closed - project.key
+                    closedProjects(context, closed)
+                }.takeIf { query.isEmpty() }, start = project.start?.takeIf { !busy })
             }
             items(rows, key = { project.key + "\n" + it.id }) { SessionRow(it, !busy, project.several) }
-            if (query.isEmpty() && (rows.size < project.rows.size || (all && project.rows.size > FEW))) {
+            if (open && query.isEmpty() && (rows.size < project.rows.size || (all && project.rows.size > FEW))) {
                 item(key = project.key + "\nmore") {
                     TextButton(onClick = { expanded = if (all) expanded - project.key else expanded + project.key },
                         modifier = Modifier.padding(start = 24.dp)) {
@@ -316,19 +328,40 @@ internal fun temporaryFolder(path: String): Boolean {
     return listOf("/tmp", "/var/tmp", "/var/folders").any { plain == it || plain.startsWith("$it/") }
 }
 
-/** [note] tells projects with the same name apart. */
+private fun folds(context: Context) = context.getSharedPreferences("workspace-home", Context.MODE_PRIVATE)
+private fun closedProjects(context: Context) = folds(context).getStringSet("closed", null).orEmpty().toSet()
+private fun closedProjects(context: Context, keys: Set<String>) = folds(context).edit().putStringSet("closed", keys).apply()
+
+/** [note] tells projects with the same name apart. [mark] is what goes on in a folded one. */
 @Composable
-private fun ProjectHeader(name: String, note: String?, start: (() -> Unit)?) {
+private fun ProjectHeader(name: String, note: String?, open: Boolean, mark: Mark?, toggle: (() -> Unit)?, start: (() -> Unit)?) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        Glyph(R.drawable.ic_folder, size = 22.dp)
-        Row(Modifier.weight(1f).padding(start = 12.dp, end = 8.dp).semantics(mergeDescendants = true) { heading() },
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = toggle != null, onClickLabel = if (open) "閉じる" else "開く") { toggle?.invoke() }
+            .semantics(mergeDescendants = true) {
+                heading()
+                stateDescription = listOfNotNull(if (open) "表示中" else "非表示", mark?.label).joinToString("、")
+            }.padding(end = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Glyph(R.drawable.ic_folder, size = 22.dp, modifier = Modifier.padding(end = 4.dp))
             Text(name, Modifier.weight(1f, fill = false), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (note != null) Text(note, color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
+            Glyph(if (open) R.drawable.ic_down else R.drawable.ic_next, size = 12.dp, tint = muted)
+            mark?.let { MarkIcon(it) }
         }
         if (start != null) IconButton(onClick = start) { Glyph(R.drawable.ic_pencil, "$name で新しいセッション", 20.dp, muted) }
+    }
+}
+
+@Composable
+private fun MarkIcon(mark: Mark) {
+    val colors = MaterialTheme.colorScheme
+    when (mark) {
+        Mark.Running -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onSurfaceVariant)
+        Mark.Waiting -> Glyph(R.drawable.ic_hand, size = 19.dp, tint = attention)
+        Mark.Failed -> Icon(Icons.Default.Warning, null, Modifier.size(18.dp), colors.error)
     }
 }
 
@@ -372,9 +405,7 @@ private fun SessionRow(row: WorkRow, enabled: Boolean, showComputer: Boolean) {
             color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
             when {
-                row.mark == Mark.Running -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onSurfaceVariant)
-                row.mark == Mark.Waiting -> Glyph(R.drawable.ic_hand, size = 19.dp, tint = attention)
-                row.mark == Mark.Failed -> Icon(Icons.Default.Warning, null, Modifier.size(18.dp), colors.error)
+                row.mark != null -> MarkIcon(row.mark)
                 row.bot -> Glyph(R.drawable.ic_bot, size = 18.dp, tint = colors.onSurfaceVariant)
             }
         }

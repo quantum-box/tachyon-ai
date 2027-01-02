@@ -96,6 +96,23 @@ class MacScreenTest {
         ui.onNodeWithText("受け付けました", substring = true).assertIsDisplayed()
     }
 
+    @Test fun aProjectFoldsAndStaysFolded() {
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("オフラインデモを試す").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("オフラインデモを試す").performClick()
+        ui.onNodeWithContentDescription("Workspace").performClick()
+        ui.onNodeWithText("README に起動手順を追加").assertIsDisplayed()
+        ui.onNodeWithText("tachyon-ai").performClick()
+        ui.onNodeWithText("README に起動手順を追加").assertDoesNotExist()
+        ui.onNodeWithText("テストの結果を確認").assertIsDisplayed()
+        // The question in it still shows.
+        ui.onNode(hasStateDescription("非表示、確認待ち")).assertIsDisplayed()
+        ui.onNodeWithContentDescription("Chat").performClick()
+        ui.onNodeWithContentDescription("Workspace").performClick()
+        ui.onNodeWithText("README に起動手順を追加").assertDoesNotExist()
+        ui.onNodeWithText("tachyon-ai").performClick()
+        ui.onNodeWithText("README に起動手順を追加").assertIsDisplayed()
+    }
+
     @Test fun temporaryFoldersStayClosedUntilTheyAreAskedFor() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()

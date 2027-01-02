@@ -80,6 +80,7 @@ struct WorkspaceHome: View {
     /// Projects that show every session, and whether the temporary folders do.
     @State private var expanded: Set<String> = []
     @State private var showsTemporary = false
+    @State private var closed = Preferences.closedProjects
     /// Sessions of a project before "もっと見る".
     private static let few = 5
     @State private var removal = WorkspaceRemoval()
@@ -280,17 +281,29 @@ struct WorkspaceHome: View {
         let rows = project.rows.enumerated().filter { all || $0.offset < Self.few || $0.element.active }.map(\.element)
         let hidden = project.rows.count - rows.count
         let several = project.computers.count > 1
+        let open = !closed.contains(project.id)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                folderIcon
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(project.name).font(.headline).lineLimit(1).layoutPriority(1)
-                    if let note { Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                Button { withAnimation(.snappy) { toggle(project) } } label: {
+                    HStack(spacing: 12) {
+                        folderIcon
+                        HStack(spacing: 8) {
+                            Text(project.name).font(.headline).lineLimit(1).layoutPriority(1)
+                            if let note { Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(1) }
+                            Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(open ? 90 : 0))
+                            if !open, let mark = foldedMark(project) { icon(mark).font(.footnote) }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
+                .buttonStyle(.plain)
+                .accessibilityLabel([project.name, note].compactMap { $0 }.joined(separator: "、"))
+                .accessibilityValue(([open ? "表示中" : "非表示"] + (open ? [] : [foldedMark(project)?.label].compactMap { $0 }))
+                    .joined(separator: "、"))
                 .accessibilityHint(project.location)
-                Spacer(minLength: 0)
+                .accessibilityAddTraits(.isHeader)
                 if let place = project.start {
                     HomeButton(title: "\(project.name) で新しいセッション", symbol: "square.and.pencil", surrounded: false) {
                         workspace.prepare(library, computer: place.computer, folder: place.path, branch: place.branch)
@@ -298,7 +311,7 @@ struct WorkspaceHome: View {
                 }
             }
             .frame(minHeight: 44)
-            ForEach(rows) { row in
+            ForEach(open ? rows : []) { row in
                 switch row.session {
                 case .local(let session, let id):
                     sessionRow(session.title.isEmpty ? "名前のないセッション" : PiRemoteText.line(session.title),
@@ -322,7 +335,7 @@ struct WorkspaceHome: View {
                     .contextMenu { CloudSessionMenu(session: session, cloud: cloud, removal: removal) }
                 }
             }
-            if hidden > 0 || (all && project.rows.count > Self.few) {
+            if open && (hidden > 0 || (all && project.rows.count > Self.few)) {
                 Button {
                     withAnimation(.snappy) {
                         if all { expanded.remove(project.id) } else { expanded.insert(project.id) }
@@ -335,6 +348,28 @@ struct WorkspaceHome: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(all ? "\(project.name) を少なく表示" : "\(project.name) をもっと見る、残り\(hidden)件")
             }
+        }
+    }
+
+    private func toggle(_ project: WorkProject) {
+        if closed.remove(project.id) == nil { closed.insert(project.id) }
+        Preferences.closedProjects = closed
+    }
+
+    /// What goes on in a folded project, with a question to the owner first.
+    private func foldedMark(_ project: WorkProject) -> Mark? {
+        let waits = project.rows.contains {
+            if case .local(let session, _) = $0.session { session.state == .waiting } else { false }
+        }
+        return waits ? .waiting : project.rows.contains(where: \.active) ? .running("実行中") : nil
+    }
+
+    @ViewBuilder private func icon(_ mark: Mark) -> some View {
+        switch mark {
+        case .running: ProgressView().controlSize(.small)
+        case .waiting: Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
+        case .failed: Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
+        case .bot: Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(.secondary)
         }
     }
 
@@ -366,15 +401,7 @@ struct WorkspaceHome: View {
                 if !typeSize.isAccessibilitySize, let place {
                     placeLabel(place).frame(maxWidth: 92, alignment: .trailing).layoutPriority(1)
                 }
-                Group {
-                    switch mark {
-                    case .running: ProgressView().controlSize(.small)
-                    case .waiting: Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-                    case .failed: Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
-                    case .bot: Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(.secondary)
-                    case nil: EmptyView()
-                    }
-                }.font(.footnote).frame(width: 44)
+                Group { if let mark { icon(mark) } }.font(.footnote).frame(width: 44)
             }
             .padding(.leading, 36)
             .overlay(alignment: .leading) {

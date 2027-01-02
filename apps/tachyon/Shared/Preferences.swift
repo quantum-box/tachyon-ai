@@ -67,6 +67,12 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: "pinnedSessionIDs") }
     }
 
+    /// Projects of the Workspace whose sessions are folded away.
+    static var closedProjects: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "closedProjects") ?? []) }
+        set { UserDefaults.standard.set(newValue.sorted(), forKey: "closedProjects") }
+    }
+
     /// Hosts whose pages the agent may read from the browser pane without asking.
     static var sharedPageHosts: Set<String> {
         get { Set(UserDefaults.standard.stringArray(forKey: "sharedPageHosts") ?? []) }
