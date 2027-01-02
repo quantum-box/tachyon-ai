@@ -119,12 +119,11 @@ struct ConversationHistory<ProjectHeader: View>: View {
                 // A search opens it, so that nothing found stays hidden.
                 let shown = showsArchive || !query.isEmpty
                 Section {
-                    if shown { rows(archived, archived: true) }
-                } header: {
-                    // The arrow of a sidebar section only shows under the pointer.
+                    // A row, not a header: a sidebar keeps a section that was made
+                    // without rows closed, and its own arrow only shows under the pointer.
                     Button { showsArchive.toggle() } label: {
                         HStack(spacing: 5) {
-                            Text("アーカイブ済み")
+                            Text("アーカイブ済み").font(.subheadline.weight(.semibold))
                             Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
                                 .rotationEffect(.degrees(shown ? 90 : 0))
                                 .accessibilityHidden(true)
@@ -136,6 +135,7 @@ struct ConversationHistory<ProjectHeader: View>: View {
                     .buttonStyle(.plain)
                     .disabled(!query.isEmpty)
                     .accessibilityValue(shown ? "開いています" : "閉じています")
+                    if shown { rows(archived, archived: true) }
                 }
             }
             if model.sessionsError != nil || (model.sessions.isEmpty && drafts.isEmpty && model.bots.items.isEmpty) {
