@@ -38,8 +38,7 @@ final class MacNotices: NSObject, UNUserNotificationCenterDelegate, PiRemotePush
 
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        // An open window may be behind those of another app.
-        guard NSApp.isActive, workspace.shown, workspace.phase == .active,
+        guard workspace.inView,
               let notice = PiRemoteNotice(notification.request.content.userInfo),
               workspace.library.shows(notice) else { return [.banner, .list, .sound] }
         return []
