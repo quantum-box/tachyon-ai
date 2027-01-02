@@ -42,6 +42,15 @@ struct PiRemoteNewSessionScreen: View {
         return connection?.folders.first { $0.path == path }
     }
     private var worktree: Bool { prefersWorktree && folder?.newWorktree == true }
+    /// This Mac can add one of its folders even before it has any session.
+    private var canAddFolder: Bool {
+        guard !isCloud, let connection else { return false }
+        return library.isLocal(connection.mac) && connection.supportsFolderAdd
+    }
+    private var canChooseFolder: Bool {
+        guard !isCloud, let connection else { return false }
+        return !connection.folders.isEmpty || canAddFolder
+    }
     private var canSend: Bool {
         guard !draft.submitting, library.unlocked, library.presented,
               (dictation?.phase ?? .idle) == .idle, !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
@@ -241,6 +250,9 @@ struct PiRemoteNewSessionScreen: View {
         if let connection {
             if !connection.online { PiRemoteStatus(connection: connection) }
             else if !connection.supportsAIReview { PiRemoteUpdateNeeded() }
+            else if connection.folders.isEmpty && canAddFolder {
+                hint("「フォルダを選択」から作業するフォルダを追加してください。")
+            }
             else if connection.folders.isEmpty { hint("利用できるフォルダがありません。") }
             else if draft.folder != nil && folder == nil { hint("選択したフォルダは利用できません。選び直してください。") }
             else if !connection.supportsModeChoice || !connection.supportsModelChoice {
@@ -324,7 +336,7 @@ struct PiRemoteNewSessionScreen: View {
         Button { sheet = isCloud ? .repositories : .folders } label: {
             chip("folder", projectName ?? (isCloud ? "リポジトリを選択" : "フォルダを選択"))
         }
-        .disabled(isCloud ? cloud.permissions?.canStart != true : connection?.folders.isEmpty != false)
+        .disabled(isCloud ? cloud.permissions?.canStart != true : !canChooseFolder)
         .accessibilityLabel("プロジェクト: \(projectName ?? "未選択")")
         .accessibilityHint(folder.map { PiRemoteText.line($0.shortPath) } ?? "")
         if !isCloud, folder?.newWorktree == true {
