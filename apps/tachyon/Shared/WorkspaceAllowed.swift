@@ -37,7 +37,7 @@ struct WorkspaceAllowed: View {
                     if macs.contains(where: { $0.connection.allowed == nil && problems[$0.mac.id] == nil }) {
                         ProgressView().frame(maxWidth: .infinity).padding(.top, 24)
                     } else if problems.isEmpty, macs.allSatisfy({ $0.connection.allowed?.isEmpty != false }) {
-                        PiRemoteEmpty(symbol: "checkmark.shield", title: "常に許可したコマンドはありません",
+                        PiRemoteEmpty(symbol: "shield", title: "常に許可したコマンドはありません",
                                       text: "コマンドの確認で「常に許可」を選ぶと、ここに並びます。")
                             .padding(.top, 24)
                     }

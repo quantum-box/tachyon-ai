@@ -331,7 +331,7 @@ struct WorkspaceHome: View {
                 HomeButton(title: "アーカイブ済み", symbol: "archivebox") { library.path = [.archive] }
             }
             if library.connections.values.contains(where: \.supportsAllowAlways) {
-                HomeButton(title: WorkspaceAllowed.title, symbol: "checkmark.shield") { library.path = [.allowed] }
+                HomeButton(title: WorkspaceAllowed.title, symbol: "shield") { library.path = [.allowed] }
             }
             HomeButton(title: "コンピュータを管理", symbol: "laptopcomputer", action: manage)
         }
@@ -372,7 +372,7 @@ struct WorkspaceHome: View {
                             }
                         }
                         if library.connections.values.contains(where: \.supportsAllowAlways) {
-                            HomeButton(title: WorkspaceAllowed.title, symbol: "checkmark.shield", surrounded: false) {
+                            HomeButton(title: WorkspaceAllowed.title, symbol: "shield", surrounded: false) {
                                 library.path = [.allowed]
                             }
                         }
