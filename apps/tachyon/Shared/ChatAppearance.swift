@@ -24,6 +24,10 @@ enum ChatLayout {
     static let send: CGFloat = 16
     static let choice: CGFloat = 12
     #endif
+    /// How far up the latest message has to be before a button leads back to it.
+    static func far(_ distance: CGFloat, in geometry: ScrollGeometry) -> Bool {
+        distance > geometry.containerSize.height / 2
+    }
     static var placeholder: Text { Text("メッセージを入力").foregroundColor(.primary.opacity(0.56)) }
     #if os(macOS)
     /// The accent color that the person chose for the Mac.

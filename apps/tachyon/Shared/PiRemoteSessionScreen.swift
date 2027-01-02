@@ -124,13 +124,15 @@ struct PiRemoteSessionScreen: View {
                 ChatLoadFailure(title: "会話を読み込めませんでした", detail: error, retry: connection.reopen).padding(24)
             }
         } else if let transcript = connection.transcript {
+            let working = transcript.session.state == .running
+            let rows = PiRemoteToolGroup.rows(transcript.items, working: working)
             TranscriptScrollView(sending: connection.sending[id] != nil) {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    ForEach(PiRemoteToolGroup.rows(transcript.items)) { row in
+                    ForEach(rows) { row in
                         switch row {
                         case .item(let item): PiRemoteItemRow(item: item).equatable()
                         case .tools(let group):
-                            PiRemoteToolGroupRow(group: group, folder: transcript.session.folder) { title, lines in
+                            PiRemoteToolGroupRow(group: group, folder: transcript.session.folder, online: connection.online) { title, lines in
                                 sheet = .text(title, lines)
                             }
                             .equatable()
@@ -152,15 +154,9 @@ struct PiRemoteSessionScreen: View {
                             Text("受け付けました。コンピュータで順番が来ると始まります。").font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                    if transcript.session.state == .running && !transcript.items.contains(where: { item in
-                        if case .tool(let tool) = item.content { return tool.status == .running }
-                        return false
-                    }) {
-                        HStack(spacing: 10) {
-                            ProgressView().controlSize(.small)
-                            Text("作業中…").font(.callout).foregroundStyle(.secondary)
-                        }
-                        .accessibilityElement(children: .combine)
+                    // The line of the tools says it where there is one.
+                    if working && !rows.contains(where: \.live) {
+                        Text("作業中…").font(.footnote).modifier(Shine(active: connection.online))
                     }
                 }
                 .frame(maxWidth: ChatLayout.columnWidth, alignment: .leading)
@@ -319,7 +315,7 @@ private struct PiRemoteItemRow: View, Equatable {
             }
         case .notice(let text, let error):
             Label {
-                Text(text).textSelection(.enabled)
+                Text(MarkdownInline.linked(text)).textSelection(.enabled)
             } icon: {
                 Image(systemName: error ? "exclamationmark.triangle.fill" : "info.circle")
                     .foregroundStyle(error ? .orange : .secondary)
@@ -336,19 +332,21 @@ private struct PiRemoteItemRow: View, Equatable {
 private struct PiRemoteToolGroupRow: View, Equatable {
     let group: PiRemoteToolGroup
     let folder: String
+    let online: Bool
     let showAll: (String, [PiRemoteLine]) -> Void
     @State private var expanded = false
 
-    static func == (a: Self, b: Self) -> Bool { a.group == b.group && a.folder == b.folder }
+    static func == (a: Self, b: Self) -> Bool { a.group == b.group && a.folder == b.folder && a.online == b.online }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button { expanded.toggle() } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: group.symbol)
-                        .foregroundStyle(group.running ? Color.accentColor : .secondary)
-                        .accessibilityHidden(true)
-                    Text(group.compactTitle).lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 7) {
+                        Image(systemName: group.symbol).accessibilityHidden(true)
+                        Text(group.compactTitle).lineLimit(1).truncationMode(.middle)
+                    }
+                    .modifier(Shine(active: group.live && online))
                     if let problem = group.problems {
                         Text(problem).foregroundStyle(.red).layoutPriority(1)
                     }

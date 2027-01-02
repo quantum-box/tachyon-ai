@@ -39,6 +39,11 @@ enum HomeStyle {
     #endif
     static let line = Color.primary.opacity(0.085)
     #if os(iOS)
+    static let link = Color(uiColor: .link)
+    #else
+    static let link = Color(nsColor: .linkColor)
+    #endif
+    #if os(iOS)
     static let muted = Color(light: .init(red: 0.41, green: 0.42, blue: 0.46, alpha: 1), dark: .lightGray)
     #else
     static let muted = Color(nsColor: .secondaryLabelColor)
@@ -470,7 +475,7 @@ struct HomeBubble: View {
     let text: String
 
     var body: some View {
-        Text(text).textSelection(.enabled)
+        Text(MarkdownInline.linked(text)).textSelection(.enabled)
             #if os(macOS)
             .lineSpacing(3)
             .padding(.horizontal, 12)
@@ -523,4 +528,31 @@ struct HomeChoice: View {
         .contentShape(Rectangle())
     }
     #endif
+}
+
+/// Light that runs through gray text again and again, to say that something is being worked on.
+struct Shine: ViewModifier {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let period = 2.0
+    private static let band = 0.7
+
+    func body(content: Content) -> some View {
+        content.foregroundStyle(.secondary).overlay {
+            if active && !reduceMotion {
+                // The clock moves it, and not an animation that repeats: that one would also
+                // take along the row whenever the list lays it out again.
+                TimelineView(.animation(minimumInterval: 1 / 30)) { time in
+                    let phase = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period) / Self.period
+                    let start = phase * (1 + Self.band) - Self.band
+                    LinearGradient(colors: [HomeStyle.ink.opacity(0), HomeStyle.ink, HomeStyle.ink.opacity(0)],
+                                   startPoint: UnitPoint(x: start, y: 0.5), endPoint: UnitPoint(x: start + Self.band, y: 0.5))
+                }
+                .mask { content.foregroundStyle(.black) }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+    }
 }

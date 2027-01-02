@@ -53,6 +53,8 @@ struct PiRemoteToolGroup: Equatable, Identifiable, Sendable {
     }
 
     private(set) var steps: [Step]
+    /// Whether the work goes on here: a tool runs, or pi thinks about the next one.
+    private(set) var live = false
 
     /// The first step's, so that a group keeps its place while more steps join it.
     var id: String { steps[0].id }
@@ -78,6 +80,7 @@ struct PiRemoteToolGroup: Equatable, Identifiable, Sendable {
 
     /// Keep the disclosure short even for mixed, interrupted or rejected runs.
     var compactTitle: String {
+        let running = running || live
         let kind = Kind(steps[0].tool.name)
         guard steps.allSatisfy({ Kind($0.tool.name) == kind }) else {
             return "\(steps.count)件の操作" + (running ? "を実行中" : "")
@@ -138,10 +141,15 @@ struct PiRemoteToolGroup: Equatable, Identifiable, Sendable {
             case .tools(let group): group.id
             }
         }
+
+        var live: Bool {
+            if case .tools(let group) = self { group.live } else { false }
+        }
     }
 
-    /// Items that show nothing do not come between two tools.
-    static func rows(_ items: [PiRemoteItem]) -> [Row] {
+    /// Items that show nothing do not come between two tools. While the session is `working`, a group
+    /// with a tool that runs is live, and so is one at the end.
+    static func rows(_ items: [PiRemoteItem], working: Bool = false) -> [Row] {
         var rows: [Row] = []
         for item in items {
             switch item.content {
@@ -156,6 +164,12 @@ struct PiRemoteToolGroup: Equatable, Identifiable, Sendable {
                 }
             default: rows.append(.item(item))
             }
+        }
+        guard working else { return rows }
+        for index in rows.indices {
+            guard case .tools(var group) = rows[index], group.running || index == rows.count - 1 else { continue }
+            group.live = true
+            rows[index] = .tools(group)
         }
         return rows
     }

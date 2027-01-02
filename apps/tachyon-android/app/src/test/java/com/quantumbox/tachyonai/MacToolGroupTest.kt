@@ -39,6 +39,26 @@ class MacToolGroupTest {
         assertEquals("", group(tool("1", "bash", "a", "denied"), tool("2", "bash", "b", "denied")).summary)
     }
 
+    @Test fun theLastToolsStayLiveWhileTheSessionWorks() {
+        fun live(rows: List<MacRow>) = rows.map { it is MacRow.Tools && it.live }
+        val items = listOf(tool("1", "bash"), MacItem("a", "assistant", "text"), tool("2", "bash"), tool("3", "bash"),
+            MacItem("e", "assistant", ""))
+        val rows = MacRow.of(items, working = true)
+        assertEquals(listOf(false, false, true), live(rows))
+        val last = rows.last() as MacRow.Tools
+        assertFalse(last.running)
+        assertEquals("2件のコマンドを実行中", last.compactTitle)
+        assertFalse(live(MacRow.of(items)).any { it })
+        val asked = MacItem("u", "user", "hi")
+        assertFalse(live(MacRow.of(items + asked, working = true)).any { it })
+        assertEquals(listOf(true, false), live(MacRow.of(listOf(tool("1", "bash", "x", "running"), asked), working = true)))
+    }
+
+    @Test fun onlyAReaderFarFromTheEndIsLedBack() {
+        assertFalse(isFar(400, 800))
+        assertTrue(isFar(401, 800))
+    }
+
     @Test fun compactTitleTracksProgressWithoutShowingArguments() {
         assertEquals("コマンドを実行中", group(tool("1", "bash", "private", "running")).compactTitle)
         assertEquals("15件のコマンドを実行", group(*(1..15).map { tool(it.toString(), "bash") }.toTypedArray()).compactTitle)

@@ -4,7 +4,10 @@ import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -21,7 +24,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.*
+import kotlinx.coroutines.launch
 
 private val palette @Composable get() = MaterialTheme.colorScheme
 
@@ -64,16 +69,67 @@ internal fun MessageText(text: String, user: Boolean, notice: Boolean = false, f
             Surface(Modifier.widthIn(max = 540.dp).fillMaxWidth(.88f).wrapContentWidth(Alignment.End),
                 color = palette.primary, contentColor = palette.onPrimary,
                 shape = RoundedCornerShape(21.dp, 21.dp, 6.dp, 21.dp)) {
-                SelectionContainer { Text(text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), lineHeight = 25.sp) }
+                SelectionContainer {
+                    Text(if (inertLinks) AnnotatedString(text) else linkedText(text, palette.onPrimary),
+                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp), lineHeight = 25.sp)
+                }
             }
         } else {
             if (notice) Text("お知らせ", Modifier.padding(bottom = 6.dp), color = palette.onSurfaceVariant,
                 style = MaterialTheme.typography.labelMedium)
             SelectionContainer {
                 if (markdown && !failed) MarkdownText(text, inertLinks)
-                else Text(text, color = if (failed) palette.error else palette.onSurface, lineHeight = 26.sp)
+                else Text(if (inertLinks) AnnotatedString(text) else linkedText(text, palette.primary),
+                    color = if (failed) palette.error else palette.onSurface, lineHeight = 26.sp)
             }
         }
+    }
+}
+
+/** How far up the latest message has to be before a button leads back to it. */
+internal fun isFar(distance: Int, viewport: Int) = distance > viewport / 2
+
+/** The height of what is below the screen. What was not measured yet counts as an average row. */
+private fun LazyListLayoutInfo.below(): Int {
+    val last = visibleItemsInfo.lastOrNull() ?: return 0
+    val hidden = totalItemsCount - 1 - last.index
+    val average = visibleItemsInfo.sumOf { it.size } / visibleItemsInfo.size + mainAxisItemSpacing
+    return last.offset + last.size + afterContentPadding - viewportEndOffset + hidden * average
+}
+
+/** The end of the last row, also where that row is taller than the screen. */
+internal suspend fun LazyListState.scrollToEnd(last: Int = layoutInfo.totalItemsCount - 1) {
+    if (last >= 0) scrollToItem(last, Int.MAX_VALUE / 2)
+}
+
+/** Only the reader's own finger leaves the end. A row that arrives also moves it out of sight for a moment. */
+@Composable
+internal fun LazyListState.following(): State<Boolean> {
+    val dragged by interactionSource.collectIsDraggedAsState()
+    val following = remember(this) { mutableStateOf(true) }
+    LaunchedEffect(this) {
+        snapshotFlow { dragged to canScrollForward }.collect { (dragged, below) ->
+            if (dragged || !below) following.value = !below
+        }
+    }
+    return following
+}
+
+@Composable
+internal fun LatestButton(modifier: Modifier = Modifier, action: () -> Unit) {
+    FilledTonalButton(onClick = action, modifier = modifier) { Text("最新へ") }
+}
+
+/** A conversation in a list, with a way back to its latest message for a reader who is far from it. */
+@Composable
+internal fun LatestBox(list: LazyListState, following: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val far by remember(list) { derivedStateOf {
+        list.canScrollForward && list.layoutInfo.let { isFar(it.below(), it.viewportSize.height) }
+    } }
+    Box(modifier) {
+        content()
+        if (!following && far) LatestButton(Modifier.align(Alignment.BottomCenter)) { scope.launch { list.scrollToEnd() } }
     }
 }
 

@@ -361,6 +361,18 @@ final class BotTests: XCTestCase {
         XCTAssertFalse(atBottom(80)) // Jumped two viewports in a single event.
     }
 
+    func testOnlyAReaderFarFromTheEndIsLedBack() {
+        func far(_ y: CGFloat) -> Bool {
+            BotChatView.isFar(ScrollGeometry(
+                contentOffset: CGPoint(x: 0, y: y), contentSize: CGSize(width: 390, height: 2400),
+                contentInsets: EdgeInsets(top: 0, leading: 0, bottom: 80, trailing: 0),
+                containerSize: CGSize(width: 390, height: 800)))
+        }
+        XCTAssertFalse(far(1680))
+        XCTAssertFalse(far(1400))
+        XCTAssertTrue(far(1200))
+    }
+
     func testReopenShowsPrivateHistoryBeforeRefreshButCannotActOnIt() async throws {
         let fixture = Fixture()
         fixture.history = """

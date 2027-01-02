@@ -19,6 +19,12 @@ final class MarkdownTests: XCTestCase {
         }.joined()
     }
 
+    func testWhatAPersonTypedOnlyGetsItsAddressesLinked() {
+        let parsed = MarkdownInline.linked("**見て** https://a.jp/1。xhttps://a.jp と http://b.jp")
+        XCTAssertEqual(String(parsed.characters), "**見て** https://a.jp/1。xhttps://a.jp と http://b.jp")
+        XCTAssertEqual(parsed.runs.compactMap { $0.link?.absoluteString }, ["https://a.jp/1", "http://b.jp"])
+    }
+
     func testReadsEveryBlock() {
         let source = #"""
             ## 手順
@@ -100,6 +106,7 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(inline("(https://a.jp/)."), "(<https://a.jp/>{https://a.jp/}).")
         XCTAssertEqual(inline("<https://a.jp/2>へ"), "<https://a.jp/2>{https://a.jp/2}へ")
         XCTAssertEqual(inline("![図](https://a.jp/i.png)"), "<https://a.jp/i.png>{図}")
+        XCTAssertEqual(inline("`https://a.jp/3` `curl https://a.jp`"), "code+<https://a.jp/3>{https://a.jp/3} code{curl https://a.jp}")
     }
 
     func testReadsNestedAndEscapedLinks() {
