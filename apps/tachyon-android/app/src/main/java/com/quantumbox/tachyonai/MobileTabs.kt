@@ -62,7 +62,8 @@ internal fun MobileHeader(
             if (!subtitle.isNullOrEmpty()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp, lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { trailing() }
+        Row(Modifier.widthIn(min = 48.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) { trailing() }
     }
 }
 

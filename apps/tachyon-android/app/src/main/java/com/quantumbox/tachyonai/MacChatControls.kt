@@ -17,7 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 
 @Composable
-internal fun MacChatHeader(mac: MacController, session: MacSession, back: () -> Unit) {
+internal fun MacChatHeader(work: Workspace, mac: MacController, session: MacSession, back: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = back, enabled = !mac.busy) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "戻る") }
         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
@@ -32,6 +32,7 @@ internal fun MacChatHeader(mac: MacController, session: MacSession, back: () -> 
             Glyph(R.drawable.ic_diff, size = 18.dp)
             Text("差分", Modifier.padding(start = 5.dp))
         }
+        SessionMenuButton(macActions(work, mac, session), !mac.busy)
     }
 }
 

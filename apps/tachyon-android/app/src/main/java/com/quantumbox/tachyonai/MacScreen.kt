@@ -226,7 +226,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
         fun moveCloud(from: WorkspaceCloud, session: CloudSession) {
             cloudScope.launch {
                 try {
-                    from.move(session)
+                    from.move(session) { if (work.cloudKey == session.latest.key) work.cloudKey = null }
                     (if (from === cloud) archivedCloud else cloud)?.refresh()
                 } catch (_: AuthExpired) {
                     chat.expire()
@@ -256,10 +256,10 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
                         .setPrompt("コンピュータの QR コードを読み取る").setOrientationLocked(false).setBeepEnabled(false))
                 }
             }
-            mac != null && opened != null -> key(mac, opened) { MacChat(chat, mac, opened, access, exit) }
+            mac != null && opened != null -> key(mac, opened) { MacChat(chat, work, mac, opened, access, exit) }
             mac != null && mac.creating -> key(mac) { NewMacChat(chat, work, mac, cloud?.permissions?.canStart == true, access, exit) }
             cloud != null && (work.cloudKey != null || work.newCloud) -> {
-                CloudScreen(chat, cloud, work, exit, verify = access::enter)
+                CloudScreen(chat, cloud, work, exit, archive = { moveCloud(cloud, it) }, verify = access::enter)
             }
             work.archive -> WorkspaceArchive(chat, work, archivedCloud, exit) { moveCloud(requireNotNull(archivedCloud), it) }
             else -> {
@@ -420,7 +420,7 @@ private fun stateLabel(state: String) = when (state) {
 internal val attention @Composable get() = if (isSystemInDarkTheme()) Color(0xFFFFCA75) else Color(0xFF915000)
 
 @Composable
-private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSession, access: MacAccess, back: () -> Unit) {
+private fun ColumnScope.MacChat(chat: Chat, work: Workspace, mac: MacController, session: MacSession, access: MacAccess, back: () -> Unit) {
     val draft = mac.drafts[session.id].orEmpty()
     var reviewing by remember { mutableStateOf<Approval?>(null) }
     var switching by remember(session.mode) { mutableStateOf<MacMode?>(null) }
@@ -430,7 +430,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
         mac.drafts[session.id] = listOf(mac.drafts[session.id].orEmpty(), text)
             .filter(String::isNotBlank).joinToString("\n")
     }
-    MacChatHeader(mac, session, back)
+    MacChatHeader(work, mac, session, back)
     val apps = key(session) {
         rememberMcpApps({ item, request -> mac.operateApp(session, item, request) }, chat::expire) {
             mac.drafts[session.id] = listOf(mac.drafts[session.id].orEmpty(), it)
@@ -501,10 +501,10 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
             }
         }
     }
-    val work = mac.botWork(session)
-    if (work != null) {
-        BotWorkNote(work, session.state != "idle")
-        if (work.job != null) Box(Modifier.padding(bottom = 10.dp)) {
+    val botWork = mac.botWork(session)
+    if (botWork != null) {
+        BotWorkNote(botWork, session.state != "idle")
+        if (botWork.job != null) Box(Modifier.padding(bottom = 10.dp)) {
             MessageBar(chat, draft, { mac.drafts[session.id] = it }, "続きの指示を入力", actionLabel = "続きを送信",
                 enabled = !mac.busy && draft.isNotBlank() && session.state == "idle" && awaiting == null,
                 action = {

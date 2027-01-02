@@ -148,6 +148,37 @@ class MacScreenTest {
         ui.onNodeWithText(title).assertDoesNotExist()
     }
 
+    @Test fun theOpenConversationIsArchivedRestoredAndDeletedFromItsMenu() {
+        openSession()
+        val title = "テストの結果を確認"
+        fun menu() = ui.onNodeWithContentDescription("会話の操作").performClick()
+        menu()
+        ui.onNodeWithText("アーカイブ").assertIsNotEnabled()
+        ui.onNodeWithText("削除").assertIsNotEnabled()
+        Espresso.pressBack()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText(title).performClick()
+        menu()
+        ui.onNodeWithText("アーカイブ").performClick()
+        ui.onNodeWithText("プロジェクト").assertIsDisplayed()
+        ui.onNodeWithText(title).assertDoesNotExist()
+        ui.onNodeWithContentDescription("アーカイブ済み").performClick()
+        ui.onNodeWithText(title).performClick()
+        menu()
+        ui.onNodeWithText("一覧に戻す").performClick()
+        ui.onNodeWithText("デモのテストはすべて成功しました。").assertIsDisplayed()
+        menu()
+        ui.onNodeWithText("削除").performClick()
+        ui.onNodeWithText("キャンセル").performClick()
+        ui.onNodeWithText("デモのテストはすべて成功しました。").assertIsDisplayed()
+        menu()
+        ui.onNodeWithText("削除").performClick()
+        ui.onNodeWithText("削除する").performClick()
+        ui.onNodeWithText("アーカイブした会話はありません").assertIsDisplayed()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText(title).assertDoesNotExist()
+    }
+
     @Test fun newWorkOpensAsAChatFromTheBarOrFromItsProject() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()

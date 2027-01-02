@@ -52,6 +52,30 @@ internal fun RowMenu(actions: List<RowAction>, open: Boolean, close: () -> Unit)
     }
 }
 
+/** The same actions as a long press in the list, in the header of a conversation. */
+@Composable
+internal fun SessionMenuButton(actions: List<RowAction>, enabled: Boolean) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, enabled = enabled && actions.isNotEmpty()) {
+            Icon(Icons.Default.MoreVert, "会話の操作")
+        }
+        RowMenu(actions, open) { open = false }
+    }
+}
+
+/** What the open conversation allows now. Empty until the lists of the computer have it. */
+internal fun macActions(work: Workspace, mac: MacController, session: MacSession): List<RowAction> {
+    fun List<JSONObject>.own() = find { it.optString("id") == session.id }
+    val listed = mac.sessions.own()
+    val row = listed ?: mac.archived.orEmpty().own() ?: return emptyList()
+    // The conversation hears first of its own state.
+    return macActions(work, mac, JSONObject(row.toString()).put("state", session.state), archived = listed == null)
+}
+
+internal fun cloudArchiveAction(session: CloudSession, archive: (CloudSession) -> Unit) =
+    RowAction("アーカイブ", R.drawable.ic_archive, !session.latest.active) { archive(session) }
+
 @Composable
 internal fun RemovalDialogs(work: Workspace) {
     work.deleting?.let { deletion ->
@@ -120,7 +144,7 @@ internal fun ColumnScope.WorkspaceArchive(chat: Chat, work: Workspace, cloud: Wo
             Column(Modifier.fillMaxWidth().padding(vertical = 34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Emblem(R.drawable.ic_archive, size = 54.dp)
                 Text("アーカイブした会話はありません", Modifier.padding(top = 14.dp), fontWeight = FontWeight.SemiBold)
-                Text("Workspace の一覧で会話を長押しすると、アーカイブや削除ができます。", Modifier.padding(top = 6.dp),
+                Text("Workspace の一覧で会話を長押しするか、会話の右上の「︙」から、アーカイブや削除ができます。", Modifier.padding(top = 6.dp),
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }

@@ -31,7 +31,7 @@ internal fun CloudStatus(job: CloudJob) {
 
 @Composable
 internal fun ColumnScope.CloudScreen(chat: Chat, cloud: WorkspaceCloud, work: Workspace, back: () -> Unit,
-                                      verify: (() -> Unit) -> Unit) {
+                                      archive: (CloudSession) -> Unit, verify: (() -> Unit) -> Unit) {
     val scope = rememberCoroutineScope()
     val session = cloud.sessions.find { it.latest.key == work.cloudKey }
     val latest = session?.latest
@@ -91,6 +91,7 @@ internal fun ColumnScope.CloudScreen(chat: Chat, cloud: WorkspaceCloud, work: Wo
         leading = { ScreenBack(back) },
         trailing = {
             MobileIcon(enabled, { scope.launch { refresh() } }) { Icon(Icons.Default.Refresh, "クラウドを更新") }
+            if (session != null) SessionMenuButton(listOf(cloudArchiveAction(session, archive)), enabled)
         })
     if (!enabled) LinearProgressIndicator(Modifier.fillMaxWidth())
     (notice ?: cloud.error)?.let { Text(it, Modifier.padding(vertical = 10.dp), style = MaterialTheme.typography.bodyMedium) }

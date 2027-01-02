@@ -136,7 +136,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                         WorkRow(session.latest.key, visible(session.title).oneLine(),
                             if (session.latest.active) Mark.Running else if (session.latest.status == "failed") Mark.Failed else null,
                             false, WorkAgent.of(session.latest.agent), runCatching { java.time.Instant.parse(session.latest.updated).toEpochMilli() }.getOrDefault(0),
-                            "クラウド", listOf(RowAction("アーカイブ", R.drawable.ic_archive, !session.latest.active) { archiveCloud(session) })) {
+                            "クラウド", listOf(cloudArchiveAction(session, archiveCloud))) {
                             work.cloudKey = session.latest.key
                         }
                     }, if (canCloud && repo != null) ({

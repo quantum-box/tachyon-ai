@@ -213,7 +213,9 @@ final class WorkspaceCloudTests: XCTestCase {
         await cloud.refresh()
         await archive.refresh()
         XCTAssertTrue(archive.sessions.isEmpty)
-        try await cloud.move(XCTUnwrap(cloud.sessions.first))
+        var left = false
+        try await cloud.move(XCTUnwrap(cloud.sessions.first)) { left = away && cloud.sessions.isEmpty }
+        XCTAssertTrue(left, "the open conversation closes before the list is read again")
         XCTAssertTrue(away)
         XCTAssertTrue(cloud.sessions.isEmpty)
         await archive.refresh()

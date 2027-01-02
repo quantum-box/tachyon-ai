@@ -257,6 +257,39 @@ class MacControllerTest {
         assertEquals(2, failures.size)
     }
 
+    @Test fun puttingAwayTheOpenConversationLeavesIt() = runTest {
+        val host = Host().apply { archive = true; bot = JSONObject() }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        val failures = mutableListOf<String>()
+        fun open() { mac.open("s"); runCurrent(); assertNotNull(mac.session) }
+        open()
+        host.refuse = "busy"
+        mac.setArchived("s", true, failures::add)
+        runCurrent()
+        mac.delete("s", failures::add)
+        runCurrent()
+        assertNotNull(mac.session)
+        assertEquals(2, failures.size)
+
+        host.refuse = null
+        mac.setArchived("s", true, failures::add)
+        runCurrent()
+        assertNull(mac.session)
+        assertEquals("session.close", host.calls.last())
+        open()
+        mac.setArchived("s", false, failures::add)
+        runCurrent()
+        assertNotNull(mac.session)
+        mac.delete("s", failures::add)
+        runCurrent()
+        assertNull(mac.session)
+        assertEquals(1, host.calls.count { it == "session.close" })
+        assertEquals(2, failures.size)
+        assertNull(mac.problem)
+    }
+
     @Test fun anOlderMacIsNotAskedToArchive() = runTest {
         val host = Host()
         val mac = MacController(host, backgroundScope) { fail() }
