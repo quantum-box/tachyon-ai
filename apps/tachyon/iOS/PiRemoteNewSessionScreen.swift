@@ -218,7 +218,7 @@ struct PiRemoteNewSessionScreen: View {
     private var place: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                if isCloud || connection?.supportsModelChoice == true {
+                if isCloud || connection?.supportsModelChoice == true || draft.agent != .pi {
                     Menu {
                         Picker("エージェント", selection: Binding(get: { draft.agent }, set: { draft.select($0) })) {
                             ForEach(isCloud ? WorkAgent.cloud : WorkAgent.allCases, id: \.self) { agent in

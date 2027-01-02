@@ -615,7 +615,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (mac.supportsModelChoice) AgentPicker(agent, WorkAgent.entries, !mac.busy) {
+        if (mac.supportsModelChoice || agent != WorkAgent.Pi) AgentPicker(agent, WorkAgent.entries, !mac.busy) {
             if (it != agent) picked = null
             agent = it
         }
