@@ -224,7 +224,8 @@ struct WorkspaceHome: View {
     /// On a phone an open session covers this list and follows its own progress.
     private var polls: Bool {
         #if os(macOS)
-        if case .cloud = library.path.last { return false }
+        // Beside this list, an open session that still works refreshes all of them.
+        if case .cloud(let id) = library.path.last, cloud.session(containing: id)?.latest.active == true { return false }
         return phase == .active && includesCloud && cloud.sessions.contains { $0.latest.active }
         #else
         switch library.path.last {
