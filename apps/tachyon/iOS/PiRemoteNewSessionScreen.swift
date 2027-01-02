@@ -9,6 +9,9 @@ struct PiRemoteNewSessionScreen: View {
     let dictation: Dictation?
     @State private var sheet: Sheet?
     @State private var models: PiRemoteModels?
+    @State private var loadingModels = false
+    /// Counts up to ask the computer for its models again.
+    @State private var tries = 0
     @State private var confirmCloud = false
     @State private var namingBranch = false
     /// Opened to speak. Recording starts later, after the permission.
@@ -41,9 +44,11 @@ struct PiRemoteNewSessionScreen: View {
               (dictation?.phase ?? .idle) == .idle, !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         if isCloud { return cloud.permissions?.canStart == true && CloudRepository.valid(draft.folder ?? "") }
         return connection?.online == true && connection?.supportsAIReview == true && folder != nil
+            && (draft.agent == .pi || model != nil)
     }
+    private var model: PiRemoteModel? { draft.model ?? models?.usual(draft.agent) }
     private var modelName: String {
-        let selection = draft.model ?? models?.current
+        let selection = model
         return selection?.name?.mobileModelName ?? selection?.id ?? "モデル"
     }
     private var projectName: String? {
@@ -83,8 +88,8 @@ struct PiRemoteNewSessionScreen: View {
                 }
             case .models:
                 if let folder, let connection {
-                    PiRemoteModelPicker(current: draft.model ?? models?.current, load: {
-                        if let models, models.otherUnavailable != true { return models }
+                    PiRemoteModelPicker(current: model, agent: draft.agent, load: {
+                        if let models, models.otherUnavailable != true, !models.of(draft.agent).isEmpty { return models }
                         return try await connection.models(folder: folder.path)
                     }, choose: { draft.model = $0 })
                 }
@@ -119,11 +124,16 @@ struct PiRemoteNewSessionScreen: View {
         .onChange(of: connection?.folders, initial: true) { selectFolder() }
         .onChange(of: connection?.sessions != nil) { selectFolder() }
         .onChange(of: draft.computer) { selectFolder() }
-        .task(id: [connection?.mac.id, folder?.path, connection?.online == true ? "ready" : nil]) {
+        .task(id: [connection?.mac.id, folder?.path, connection?.online == true ? "ready" : nil, String(tries)]) {
             models = nil
+            loadingModels = false
             guard let folder, let connection, connection.online, connection.supportsModelChoice else { return }
+            loadingModels = true
             let result = try? await connection.models(folder: folder.path)
-            if !Task.isCancelled { models = result }
+            if !Task.isCancelled {
+                models = result
+                loadingModels = false
+            }
         }
     }
 
@@ -180,6 +190,14 @@ struct PiRemoteNewSessionScreen: View {
             else if draft.folder != nil && folder == nil { hint("選択したフォルダは利用できません。選び直してください。") }
             else if !connection.supportsModeChoice || !connection.supportsModelChoice {
                 hint("開始前にモデルとモードを選ぶには、コンピュータの pi-remote を更新してください。")
+            } else if draft.agent != .pi && model == nil && folder != nil {
+                if loadingModels { hint("\(draft.agent.name) の準備を確認しています…") }
+                else {
+                    hint("このコンピュータで \(draft.agent.name) を使えません。インストールとサインインを確認してください。")
+                    Button { tries += 1 } label: {
+                        Text("もう一度確認").font(.footnote.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                }
             }
         } else if !isCloud {
             if library.enabled {
@@ -196,10 +214,21 @@ struct PiRemoteNewSessionScreen: View {
         Text(text).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Where the work happens.
+    /// Who does the work, and where it happens.
     private var place: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                if isCloud || connection?.supportsModelChoice == true || draft.agent != .pi {
+                    Menu {
+                        Picker("エージェント", selection: Binding(get: { draft.agent }, set: { draft.select($0) })) {
+                            ForEach(isCloud ? WorkAgent.cloud : WorkAgent.allCases, id: \.self) { agent in
+                                Label(agent.name, image: agent.icon).tag(agent)
+                            }
+                        }
+                    } label: {
+                        chip(draft.agent.name) { Image(draft.agent.icon).resizable().scaledToFit().frame(width: 16, height: 16) }
+                    }.accessibilityLabel("エージェント: \(draft.agent.name)")
+                }
                 Menu {
                     ForEach(library.macs) { mac in
                         Button { draft.select(.mac(mac.id)) } label: {
@@ -236,8 +265,12 @@ struct PiRemoteNewSessionScreen: View {
     }
 
     private func chip(_ symbol: String, _ title: String) -> some View {
+        chip(title) { Image(systemName: symbol) }
+    }
+
+    private func chip(_ title: String, @ViewBuilder icon: () -> some View) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: symbol).foregroundStyle(.secondary)
+            icon().foregroundStyle(.secondary)
             Text(title).lineLimit(1).truncationMode(.middle)
             Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
         }
@@ -257,18 +290,11 @@ struct PiRemoteNewSessionScreen: View {
                     .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 8)).focused($focused)
             } controls: {
                 WorkTextImport(text: $draft.text)
-                if isCloud {
-                    Menu {
-                        Picker("エージェント", selection: $draft.agent) {
-                            Text("pi-rs").tag("pi")
-                            Text("Codex").tag("codex")
-                        }
-                    } label: { HomeChoice(title: draft.agent == "pi" ? "pi-rs" : "Codex") }
-                        .tint(.primary)
-                } else if let connection {
+                if !isCloud, let connection {
                     Button { sheet = .models } label: { HomeChoice(title: modelName) }
                         .buttonStyle(.plain)
-                        .disabled(!connection.online || !connection.supportsModelChoice || folder == nil)
+                        .disabled(!connection.online || !connection.supportsModelChoice || folder == nil
+                                  || (draft.agent != .pi && model == nil))
                     PiRemoteModeMenu(mode: draft.mode, modes: connection.modes, choose: select)
                         .disabled(!connection.online || !connection.supportsModeChoice)
                 }
@@ -318,6 +344,8 @@ struct PiRemoteNewSessionScreen: View {
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let mac = connection
         let path = folder?.path
+        // The computer has its own default for pi-rs.
+        let model = draft.agent == .pi ? draft.model : self.model
         draft.notice = nil
         draft.submitting = true
         focused = false
@@ -330,12 +358,12 @@ struct PiRemoteNewSessionScreen: View {
                     guard mode != .auto || verified != nil, library.unlocked, library.presented,
                           library.connections[mac.mac.id] === mac, library.path.last == .new,
                           workspace.request === draft else { return }
-                    let id = try await mac.create(folder: path, text: text, model: draft.model, mode: mode, verifiedUntil: verified)
+                    let id = try await mac.create(folder: path, text: text, model: model, mode: mode, verifiedUntil: verified)
                     workspace.finish(draft, path: [.mac(mac.mac.id), .session(id)], in: library)
                 } else if isCloud, let api = cloud.api, let permissions = cloud.permissions, let url = draft.folder,
                           library.unlocked, library.presented, library.path.last == .new, workspace.request === draft {
                     let action = WorkspaceCloudAPI.Action.start(repository: url,
-                        branch: draft.branch.trimmingCharacters(in: .whitespacesAndNewlines), agent: draft.agent)
+                        branch: draft.branch.trimmingCharacters(in: .whitespacesAndNewlines), agent: draft.agent.word)
                     let id = try await api.submit(text, action: action, permissions: permissions)
                     workspace.finish(draft, path: [.cloud(id)], in: library)
                 }

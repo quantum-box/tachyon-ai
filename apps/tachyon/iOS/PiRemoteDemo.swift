@@ -74,6 +74,9 @@ final class PiRemoteDemo {
             ["provider": "anthropic", "id": "claude-opus-5-6", "name": "Claude Opus 5.6"],
             ["provider": "anthropic", "id": "claude-sonnet-5-6", "name": "Claude Sonnet 5.6"],
             ["provider": "openai", "id": "gpt-6-astra", "name": "GPT-6 Astra"],
+            ["provider": "claude-code", "id": "default", "name": "Default (recommended)"],
+            ["provider": "codex", "id": "gpt-6-astra", "name": "GPT-6 Astra"],
+            ["provider": "codex", "id": "gpt-6-luna", "name": "GPT-6 Luna"],
         ]
         let change = """
         --- a/crates/remote/src/retry.rs

@@ -20,6 +20,7 @@ class MacControllerTest {
         var failOnPrompt = false
         var aiReview = false
         var modelChoice = false
+        var modelGaps = false
         var modeChoice = false
         var archive = false
         var refuse: String? = null
@@ -74,6 +75,7 @@ class MacControllerTest {
                 }
                 "models.forFolder" -> JSONObject("""{"models":[{"provider":"p","id":"m","name":"M"}]}""").apply {
                     if (modeChoice) put("current", JSONObject("""{"provider":"p","id":"m"}"""))
+                    if (modelGaps) put("other_unavailable", true)
                 }
                 "session.mode" -> {
                     val params = message.getJSONObject("params")
@@ -475,7 +477,7 @@ class MacControllerTest {
         mac.enter()
         runCurrent()
         mac.creating = true
-        val model = mac.folderModels("project")!!.usual!!
+        val model = mac.folderModels("project")!!.usual(WorkAgent.Pi)!!
         assertEquals("M", model.name)
         mac.create("project", "作業", model, MacMode.Auto)
         runCurrent()
@@ -494,6 +496,27 @@ class MacControllerTest {
         mac.close()
     }
 
+    @Test fun eachAgentStartsWithItsOwnModel() {
+        val rows = listOf("openai-chatgpt" to "gpt-6", "claude-code" to "default", "codex" to "gpt-6", "codex" to "gpt-6-luna")
+            .map { (provider, id) -> JSONObject().put("provider", provider).put("id", id) }
+        val known = FolderModels(rows, MacModel.from(rows[0]))
+        assertEquals("openai-chatgpt", known.usual(WorkAgent.Pi)?.provider)
+        assertEquals(MacModel.from(rows[2]), known.usual(WorkAgent.Codex))
+        assertNull(known.usual(WorkAgent.Antigravity))
+        assertEquals(WorkAgent.Pi, WorkAgent.of(MacModel.from(rows[0])))
+    }
+
+    @Test fun anAgentStaysUsableWhenAnotherCannotBeAsked() = runTest {
+        val host = Host().apply { aiReview = true; modelChoice = true; modelGaps = true }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        val known = mac.folderModels("project")!!
+        assertEquals("m", MacModel.from(known.rows.single()).id)
+        assertFalse(known.whole)
+        mac.close()
+    }
+
     /** pi-remote 0.6.1 takes a model but no mode, and does not tell the default. */
     @Test fun aMacThatTakesOnlyAModel() = runTest {
         val host = Host().apply { aiReview = true; modelChoice = true }
@@ -501,7 +524,7 @@ class MacControllerTest {
         mac.enter()
         runCurrent()
         val known = mac.folderModels("project")!!
-        assertNull(known.usual)
+        assertNull(known.usual(WorkAgent.Pi))
         val model = MacModel.from(known.rows.single())
         mac.create("project", "作業", model, MacMode.Confirm)
         runCurrent()
