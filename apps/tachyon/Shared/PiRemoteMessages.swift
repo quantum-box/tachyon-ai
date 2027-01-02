@@ -127,6 +127,8 @@ struct PiRemoteSession: Decodable, Equatable, Identifiable, Sendable {
     let folderName: String
     /// `owner/name`, empty without one. Nil from an older computer, or when the folder is gone.
     var repository: String?
+    /// It works in a worktree of the repository. `folderName` is then the repository's name.
+    var worktree: Bool?
     let updatedAt: Double
     var state: State
     let inTerminal: Bool

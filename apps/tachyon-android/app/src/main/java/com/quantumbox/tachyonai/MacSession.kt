@@ -105,6 +105,9 @@ internal class MacSession(val id: String, data: JSONObject) {
 
     val title = details.optString("title").ifBlank { details.optString("folder_name") }
     val folder: String = details.optString("folder")
+    /** The name of the repository where the folder is a worktree, or else of the folder. */
+    val place = details.optString("folder_name").ifBlank { folder.substringAfterLast('/') }
+    val worktree = details.optBoolean("worktree")
     val bot = MacBotWork.from(details)
     val agent: String = WorkAgent.of(details)?.label ?: details.optString("agent")
     var state by mutableStateOf(details.getString("state"))

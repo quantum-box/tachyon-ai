@@ -24,9 +24,12 @@ internal fun MacChatHeader(work: Workspace, mac: MacController, session: MacSess
         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
             Text(visible(session.title), Modifier.semantics { heading() }, fontWeight = FontWeight.Bold,
                 fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(visible(session.folder.substringAfterLast('/').ifBlank { mac.active?.name.orEmpty() }),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(visible(session.place.ifBlank { mac.active?.name.orEmpty() }), Modifier.weight(1f, fill = false),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (session.worktree) WorktreeMark()
+            }
         }
         FilledTonalButton(onClick = mac::showDiff, enabled = !mac.busy,
             shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(horizontal = 13.dp)) {

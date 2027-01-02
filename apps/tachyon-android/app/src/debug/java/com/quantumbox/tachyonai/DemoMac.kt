@@ -49,6 +49,7 @@ private class DemoSession(val id: String, val folder: String, val title: String,
         bot?.let { put("bot", it) }
         agent?.let { put("agent", it) }
         if (folder == PROJECT || folder == WORKTREE) put("repository", "quantum-box/tachyon-ai")
+        if (folder == WORKTREE) put("worktree", true).put("folder_name", "tachyon-ai")
     }
 }
 

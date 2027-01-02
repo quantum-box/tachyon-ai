@@ -93,6 +93,7 @@ struct PiRemoteSessionScreen: View {
     private var place: some View {
         HomeHeader(title: session.map { PiRemoteText.line($0.title) } ?? "セッション",
                    subtitle: session.map { PiRemoteText.line(connection.mac.label, limit: 15) + " · " + PiRemoteText.line($0.folderName) },
+                   worktree: session?.worktree == true,
                    openSubtitle: { library.path.append(.computers) }, trailingButtons: 2) {
             HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { library.path = [] }
         } trailing: {
