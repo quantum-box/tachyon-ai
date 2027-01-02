@@ -117,10 +117,25 @@ struct ConversationHistory<ProjectHeader: View>: View {
             let archived = model.archivedSessions.filter { query.isEmpty || $0.displayTitle.localizedStandardContains(query) }
             if !archived.isEmpty {
                 // A search opens it, so that nothing found stays hidden.
-                Section(isExpanded: Binding(get: { showsArchive || !query.isEmpty }, set: { showsArchive = $0 })) {
-                    rows(archived, archived: true)
+                let shown = showsArchive || !query.isEmpty
+                Section {
+                    if shown { rows(archived, archived: true) }
                 } header: {
-                    Text("アーカイブ済み").foregroundStyle(Color.primary.opacity(0.66))
+                    // The arrow of a sidebar section only shows under the pointer.
+                    Button { showsArchive.toggle() } label: {
+                        HStack(spacing: 5) {
+                            Text("アーカイブ済み")
+                            Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+                                .rotationEffect(.degrees(shown ? 90 : 0))
+                                .accessibilityHidden(true)
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundStyle(Color.primary.opacity(0.66))
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!query.isEmpty)
+                    .accessibilityValue(shown ? "開いています" : "閉じています")
                 }
             }
             if model.sessionsError != nil || (model.sessions.isEmpty && drafts.isEmpty && model.bots.items.isEmpty) {

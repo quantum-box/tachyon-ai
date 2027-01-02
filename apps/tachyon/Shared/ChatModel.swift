@@ -483,10 +483,13 @@ final class ChatModel: ObservableObject {
     }
     #endif
 
-    /// Picks the project for the chat that has not been sent yet.
+    /// Picks the project for the chat that has not been sent yet. The files of the
+    /// project before it make way for its own; files the person added stay.
     func setNewChatProject(_ id: String?) {
-        guard sessionID == nil, !isRunning else { return }
+        guard sessionID == nil, !isRunning, id != newChatProjectID else { return }
+        attachments.removeAll { $0.projectFileID != nil }
         newChatProjectID = id
+        attach((currentProject?.documents ?? []).map(\.attachment))
     }
 
     // MARK: - Pins
