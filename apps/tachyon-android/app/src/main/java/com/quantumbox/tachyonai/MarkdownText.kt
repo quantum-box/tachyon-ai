@@ -15,6 +15,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -66,6 +67,26 @@ private fun Block(block: MarkdownBlock, inertLinks: Boolean) {
     }
 }
 
+private fun opening(url: String, color: Color, links: UriHandler) =
+    LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = color, textDecoration = TextDecoration.Underline))) {
+        // No app on the device may be able to open it.
+        runCatching { links.openUri(url) }
+    }
+
+/** Text that is not Markdown, with its addresses to open. */
+@Composable
+internal fun linkedText(text: String, color: Color): AnnotatedString {
+    val links = LocalUriHandler.current
+    return remember(text, color, links) {
+        buildAnnotatedString {
+            for (span in MarkdownInline.addresses(text)) {
+                if (span.link == null) append(span.text)
+                else withLink(opening(span.link, color, links)) { append(span.text) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Inline(text: String, inertLinks: Boolean, modifier: Modifier = Modifier, color: Color = scheme.onSurface,
                    size: TextUnit = 16.sp, weight: FontWeight? = null) {
@@ -84,11 +105,7 @@ private fun Inline(text: String, inertLinks: Boolean, modifier: Modifier = Modif
                     textDecoration = TextDecoration.LineThrough.takeIf { strike })
                 val url = span.link?.takeIf { !inertLinks && MarkdownInline.openable(it) }
                 if (url == null) withStyle(style) { append(span.text) }
-                else withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = linkColor,
-                    textDecoration = TextDecoration.Underline))) {
-                    // No app on the device may be able to open it.
-                    runCatching { links.openUri(url) }
-                }) { withStyle(style) { append(span.text) } }
+                else withLink(opening(url, linkColor, links)) { withStyle(style) { append(span.text) } }
             }
         }
     }

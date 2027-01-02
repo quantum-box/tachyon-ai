@@ -156,6 +156,22 @@ internal object MarkdownInline {
 
     fun parse(text: String): List<MarkdownSpan> = spans(text, emptySet(), null)
 
+    /** Text that is not Markdown, as a person typed it, with only its addresses made into links. */
+    fun addresses(text: String): List<MarkdownSpan> = buildList {
+        var plain = 0
+        var at = text.indexOf('h')
+        while (at >= 0) {
+            val url = if (text.getOrNull(at - 1)?.let(::ascii) == true) null else address(text, at)
+            if (url != null) {
+                if (at > plain) add(MarkdownSpan(text.substring(plain, at)))
+                add(MarkdownSpan(url, link = url))
+                plain = at + url.length
+            }
+            at = text.indexOf('h', if (url != null) plain else at + 1)
+        }
+        if (plain < text.length) add(MarkdownSpan(text.substring(plain)))
+    }
+
     /** Only these schemes may leave the app. */
     fun openable(url: String) = listOf("https://", "http://", "mailto:").any { url.startsWith(it, ignoreCase = true) }
 
@@ -192,8 +208,10 @@ internal object MarkdownInline {
                     flush()
                     val code = text.substring(at + ticks, end).replace('\n', ' ')
                     val padded = code.length > 2 && code.first() == ' ' && code.last() == ' ' && code.isNotBlank()
-                    out += MarkdownSpan(if (padded) code.substring(1, code.length - 1) else code,
-                        styles() + MarkdownStyle.Code, target)
+                    val shown = if (padded) code.substring(1, code.length - 1) else code
+                    // An address is often written as code.
+                    out += MarkdownSpan(shown, styles() + MarkdownStyle.Code,
+                        target ?: address(shown, 0)?.takeIf { it == shown })
                     at = end + ticks
                 } else {
                     plain.append(text, at, at + ticks)

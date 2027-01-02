@@ -14,6 +14,13 @@ class MarkdownTest {
         if (marks.isEmpty()) span.text else marks.joinToString("+") + "{${span.text}}"
     }
 
+    @Test fun whatAPersonTypedOnlyGetsItsAddressesLinked() {
+        assertEquals(listOf(MarkdownSpan("**見て** "), MarkdownSpan("https://a.jp/1", link = "https://a.jp/1"),
+            MarkdownSpan("。xhttps://a.jp と "), MarkdownSpan("http://b.jp", link = "http://b.jp")),
+            MarkdownInline.addresses("**見て** https://a.jp/1。xhttps://a.jp と http://b.jp"))
+        assertEquals(listOf(MarkdownSpan("hi")), MarkdownInline.addresses("hi"))
+    }
+
     @Test fun readsEveryBlock() {
         assertEquals(listOf(
             Heading(2, "手順"), Paragraph("最初の行\n次の行"),
@@ -92,6 +99,7 @@ class MarkdownTest {
         assertEquals("(<https://a.jp/>{https://a.jp/}).", inline("(https://a.jp/)."))
         assertEquals("<https://a.jp/2>{https://a.jp/2}へ", inline("<https://a.jp/2>へ"))
         assertEquals("<https://a.jp/i.png>{図}", inline("![図](https://a.jp/i.png)"))
+        assertEquals("code+<https://a.jp/3>{https://a.jp/3} code{curl https://a.jp}", inline("`https://a.jp/3` `curl https://a.jp`"))
         assertEquals("</a>{題}", inline("[題](/a \"説明\")"))
     }
 

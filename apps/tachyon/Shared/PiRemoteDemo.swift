@@ -154,6 +154,13 @@ final class PiRemoteDemo {
         if scene == "busy" {
             mac.sessions[0]["state"] = "running"
             mac.approvals["s1"] = []
+            mac.items["s1"]! += [
+                ["id": "7", "kind": "user", "text": "https://github.com/quantum-box/pi-rs/pull/30 も見て"],
+                ["id": "8", "kind": "assistant", "done": true,
+                 "text": "2つのPRを確かめます。\n\n- https://github.com/quantum-box/tachyon-ai/pull/79\n- `https://github.com/quantum-box/pi-rs/pull/30`"],
+            ] + (1...3).map {
+                ["id": "9\($0)", "kind": "tool", "name": "bash", "title": "gh pr checks \($0)", "status": "done", "output": "", "diff": NSNull()]
+            }
         }
         mac.after = { [weak self] request in
             guard request.method == "session.prompt", let id = request.params["session"] as? String else { return }

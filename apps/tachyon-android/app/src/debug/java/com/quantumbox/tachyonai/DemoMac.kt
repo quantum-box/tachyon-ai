@@ -158,7 +158,14 @@ private class DemoMac : Macs {
             line("user", text)
             status("running")
             job = scope.launch {
-                delay(3_000)
+                delay(1_000)
+                repeat(2) {
+                    tool("bash", "cd $folder && git status --short", "", "running")
+                    event(obj("type" to "item", "item" to items.last()))
+                    delay(700)
+                    event(obj("type" to "item", "item" to items.last().put("status", "done")))
+                    delay(300)
+                }
                 line("assistant", "デモの依頼を受け取りました。実際の Mac では何も実行していません。")
                 status("idle")
             }

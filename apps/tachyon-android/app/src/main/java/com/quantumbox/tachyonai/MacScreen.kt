@@ -485,46 +485,55 @@ private fun ColumnScope.MacChat(chat: Chat, work: Workspace, mac: MacController,
     }
     val newestApp by remember(session) { derivedStateOf { session.items.lastOrNull { it.app != null }?.id } }
     val list = rememberLazyListState()
-    val atEnd = !list.canScrollForward
-    val rows by remember(session) { derivedStateOf { MacRow.of(session.items) } }
-    LaunchedEffect(session.items.size, session.items.lastOrNull()?.text?.length) {
-        if (rows.isNotEmpty() && atEnd) list.scrollToItem(rows.lastIndex)
+    val following by list.following()
+    val rows by remember(session) { derivedStateOf { MacRow.of(session.items, session.state == "running") } }
+    // The line of the tools says it where there is one.
+    val working = session.state == "running" && rows.none { it is MacRow.Tools && it.live }
+    LaunchedEffect(session.items.size, session.items.lastOrNull()?.text?.length, working, following) {
+        // The list has not measured its new rows yet.
+        if (rows.isNotEmpty() && following) list.scrollToEnd(rows.lastIndex + listOf(awaiting != null, working).count { it })
     }
     LaunchedEffect(awaiting) {
         if (awaiting != null) list.scrollToItem(rows.size)
     }
-    LazyColumn(Modifier.weight(1f).fillMaxWidth().pointerInput(focus) {
-        awaitEachGesture {
-            awaitFirstDown(requireUnconsumed = false)
-            focus.clearFocus()
-        }
-    }, state = list, verticalArrangement = Arrangement.spacedBy(20.dp),
-        contentPadding = PaddingValues(vertical = 22.dp)) {
-        items(rows) { row ->
-            when (row) {
-                is MacRow.Tools -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ToolRows(row, session.folder)
-                    row.steps.forEach { step ->
-                        step.app?.let { server ->
-                            key(step.id) {
-                                McpAppPanel(apps, McpAppView(step.id, server, "{}", "{}"), step.id == newestApp)
+    LatestBox(list, following, Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(Modifier.fillMaxSize().pointerInput(focus) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false)
+                focus.clearFocus()
+            }
+        }, state = list, verticalArrangement = Arrangement.spacedBy(20.dp),
+            contentPadding = PaddingValues(vertical = 22.dp)) {
+            items(rows) { row ->
+                when (row) {
+                    is MacRow.Tools -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ToolRows(row, session.folder, mac.online)
+                        row.steps.forEach { step ->
+                            step.app?.let { server ->
+                                key(step.id) {
+                                    McpAppPanel(apps, McpAppView(step.id, server, "{}", "{}"), step.id == newestApp)
+                                }
                             }
                         }
                     }
-                }
-                is MacRow.Item -> row.item.let { item ->
-                    MessageText(visible(item.text), item.kind == "user", notice = item.kind != "assistant",
-                        markdown = item.kind == "assistant")
+                    is MacRow.Item -> row.item.let { item ->
+                        MessageText(visible(item.text), item.kind == "user", notice = item.kind != "assistant",
+                            markdown = item.kind == "assistant")
+                    }
                 }
             }
-        }
-        awaiting?.let { text ->
-            item {
-                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-                    MessageText(visible(text), true)
-                    Text("受け付けました。コンピュータで順番が来ると始まります。", Modifier.padding(top = 6.dp),
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            awaiting?.let { text ->
+                item {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                        MessageText(visible(text), true)
+                        Text("受け付けました。コンピュータで順番が来ると始まります。", Modifier.padding(top = 6.dp),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
+            }
+            if (working) item {
+                Text("作業中…", Modifier.shine(mac.online), style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

@@ -38,7 +38,11 @@ internal sealed interface MacRow {
     data class Item(val item: MacItem) : MacRow
 
     /** Tools that ran one after another, told in one line of the conversation. */
-    data class Tools(val steps: List<MacItem>) : MacRow {
+    data class Tools(
+        val steps: List<MacItem>,
+        /** Whether the work goes on here: a tool runs, or pi thinks about the next one. */
+        val live: Boolean = false,
+    ) : MacRow {
         /** The first step's, so that a group stays open while more steps join it. */
         val id get() = steps.first().id
         val icon get() = ToolKind.of(steps.first().name).icon
@@ -61,6 +65,7 @@ internal sealed interface MacRow {
 
         val compactTitle: String get() {
             val kind = ToolKind.of(steps.first().name)
+            val running = running || live
             if (steps.any { ToolKind.of(it.name) != kind }) {
                 return "${steps.size}件の操作" + if (running) "を実行中" else ""
             }
@@ -80,8 +85,11 @@ internal sealed interface MacRow {
     }
 
     companion object {
-        /** Items that show nothing do not come between two tools. */
-        fun of(items: List<MacItem>): List<MacRow> = buildList {
+        /**
+         * Items that show nothing do not come between two tools. While the session is [working], a group
+         * with a tool that runs is live, and so is one at the end.
+         */
+        fun of(items: List<MacItem>, working: Boolean = false): List<MacRow> = buildList {
             for (item in items) when (item.kind) {
                 "tool" -> {
                     val group = lastOrNull() as? Tools
@@ -89,6 +97,10 @@ internal sealed interface MacRow {
                 }
                 "assistant" -> if (item.text.isNotEmpty()) add(Item(item))
                 "user", "notice" -> add(Item(item))
+            }
+            if (working) for (index in indices) {
+                val group = this[index] as? Tools ?: continue
+                if (group.running || index == lastIndex) set(index, group.copy(live = true))
             }
         }
     }

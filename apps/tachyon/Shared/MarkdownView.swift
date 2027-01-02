@@ -141,10 +141,36 @@ enum MarkdownInline {
         for span in spans(Array(text), [], nil) {
             var run = AttributedString(span.text)
             if !span.styles.isEmpty { run.inlinePresentationIntent = span.styles }
-            if !inertLinks, let link = span.link, openable(link) { run.link = URL(string: link) }
+            if !inertLinks, let link = span.link { open(link, from: &run) }
             parsed += run
         }
         return parsed
+    }
+
+    /// Text that is not Markdown, as a person typed it, with only its addresses made into links.
+    static func linked(_ source: String) -> AttributedString {
+        let text = Array(source)
+        var parsed = AttributedString()
+        var plain = 0
+        var at = 0
+        while at < text.count {
+            guard text[at] == "h", at == 0 || !ascii(text[at - 1]), let url = address(text, at) else { at += 1; continue }
+            parsed += AttributedString(String(text[plain..<at]))
+            var run = AttributedString(url)
+            open(url, from: &run)
+            parsed += run
+            at += url.count
+            plain = at
+        }
+        return parsed + AttributedString(String(text[plain...]))
+    }
+
+    /// The tint of the iPhone app is the color of its text, so a link has to bring its own.
+    private static func open(_ link: String, from run: inout AttributedString) {
+        guard openable(link), let url = URL(string: link) else { return }
+        run.link = url
+        run.swiftUI.foregroundColor = HomeStyle.link
+        run.swiftUI.underlineStyle = .single
     }
 
     /// Only these schemes may leave the app.
@@ -206,7 +232,9 @@ enum MarkdownInline {
                     if code.count > 2, code.first == " ", code.last == " ", code.contains(where: { $0 != " " }) {
                         code = Array(code.dropFirst().dropLast())
                     }
-                    out.append(Span(text: String(code), styles: styles.union(.code), link: target))
+                    // An address is often written as code.
+                    let url = address(code, 0).flatMap { $0.count == code.count ? $0 : nil }
+                    out.append(Span(text: String(code), styles: styles.union(.code), link: target ?? url))
                     at = end + ticks
                 } else {
                     plain.append(contentsOf: text[at..<(at + ticks)])

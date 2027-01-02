@@ -295,6 +295,20 @@ final class PiRemoteToolGroupTests: XCTestCase {
         XCTAssertEqual(try group([tool("1", "bash", "a", .denied), tool("2", "bash", "b", .denied)]).summary, "")
     }
 
+    func testTheLastToolsStayLiveWhileTheSessionWorks() {
+        let items = [tool("1", "bash"), PiRemoteItem(id: "a", content: .assistant("text", done: true)),
+                     tool("2", "bash"), tool("3", "bash"), PiRemoteItem(id: "e", content: .assistant("", done: false))]
+        let rows = PiRemoteToolGroup.rows(items, working: true)
+        XCTAssertEqual(rows.map(\.live), [false, false, true])
+        guard case .tools(let last) = rows[2] else { return XCTFail("not a group") }
+        XCTAssertFalse(last.running)
+        XCTAssertEqual(last.compactTitle, "2件のコマンドを実行中")
+        XCTAssertFalse(PiRemoteToolGroup.rows(items).contains { $0.live })
+        let asked = PiRemoteItem(id: "u", content: .user("hi"))
+        XCTAssertFalse(PiRemoteToolGroup.rows(items + [asked], working: true).contains { $0.live })
+        XCTAssertEqual(PiRemoteToolGroup.rows([tool("1", "bash", "x", .running), asked], working: true).map(\.live), [true, false])
+    }
+
     func testCompactTitleDoesNotRevealArgumentsAndTracksProgress() throws {
         let live = try group([tool("1", "bash", "private argument", .running)])
         XCTAssertEqual(live.compactTitle, "コマンドを実行中")

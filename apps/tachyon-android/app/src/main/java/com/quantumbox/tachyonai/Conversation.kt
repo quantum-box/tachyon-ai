@@ -327,11 +327,8 @@ private fun Transcript(chat: Chat) {
                 else -> Unit
             }
         }
-        if (!follow) {
-            FilledTonalButton(onClick = { follow = true }, modifier = Modifier.align(Alignment.BottomCenter)) {
-                Text("最新へ")
-            }
-        }
+        val far by remember(scroll) { derivedStateOf { isFar(scroll.maxValue - scroll.value, scroll.viewportSize) } }
+        if (!follow && far) LatestButton(Modifier.align(Alignment.BottomCenter)) { follow = true }
     }
 }
 

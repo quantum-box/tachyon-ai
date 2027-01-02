@@ -151,16 +151,18 @@ struct TranscriptScrollView<Content: View>: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var userScrolling = false
     @State private var following = true
-    @State private var awayFromBottom = false
+    @State private var farFromBottom = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct Metrics: Equatable {
         let bottom: CGFloat
         let away: Bool
+        let far: Bool
 
         init(_ geometry: ScrollGeometry) {
             bottom = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
-            away = bottom - geometry.contentOffset.y > 40
+            away = ChatLayout.distance(geometry) > 40
+            far = ChatLayout.isFar(geometry)
         }
     }
 
@@ -184,7 +186,7 @@ struct TranscriptScrollView<Content: View>: View {
             }
         }
         .onScrollGeometryChange(for: Metrics.self, of: Metrics.init) { old, new in
-            awayFromBottom = new.away
+            farFromBottom = new.far
             if !userScrolling && following && old.bottom != new.bottom {
                 position.scrollTo(edge: .bottom)
             }
@@ -193,7 +195,7 @@ struct TranscriptScrollView<Content: View>: View {
             if sending { goToLatest() }
         }
         .overlay(alignment: .bottom) {
-            if awayFromBottom && (!following || userScrolling) {
+            if farFromBottom && (!following || userScrolling) {
                 Button {
                     withAnimation(reduceMotion ? nil : .snappy) { goToLatest() }
                 } label: {
