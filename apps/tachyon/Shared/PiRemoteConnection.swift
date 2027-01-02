@@ -792,21 +792,24 @@ final class PiRemoteConnection {
         }
     }
 
-    /// Refuses, and tells the agent what to do instead. What does not arrive stays in the composer.
+    /// Refuses, and tells the agent what to do instead. Until that arrived, it is in the composer.
     func refuse(_ approval: PiRemoteApproval, saying text: String, verifier: PiRemoteVerifier) async {
-        guard let id = openID else { return }
-        await answer(approval, .deny, seenAll: false, verifier: verifier)
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, openID == id,
-              let outcome = transcript?.outcomes[approval.id] else { return }
-        let before = drafts[id]
-        let kept = [before, text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let id = openID, !text.isEmpty else {
+            return await answer(approval, .deny, seenAll: false, verifier: verifier)
+        }
+        var before = drafts[id] ?? ""
+        // An earlier try left it there.
+        if before == text { before = "" }
+        if before.hasSuffix("\n\n" + text) { before.removeLast(text.count + 2) }
+        let kept = before.isEmpty ? text : before + "\n\n" + text
         drafts[id] = kept
-        guard outcome == .init(decision: .denied, by: .phone) else { return }
+        await answer(approval, .deny, seenAll: false, verifier: verifier)
+        guard openID == id,
+              transcript?.outcomes[approval.id] == .init(decision: .denied, by: .phone) else { return }
         do {
-            let _: Nothing = try await call(.prompt, [
-                "session": id, "text": text.trimmingCharacters(in: .whitespacesAndNewlines), "aiReview": true,
-            ])
-            if drafts[id] == kept { drafts[id] = before }
+            let _: Nothing = try await call(.prompt, ["session": id, "text": text, "aiReview": true])
+            if drafts[id] == kept { drafts[id] = before.isEmpty ? nil : before }
         } catch PiRemoteFailure.ended {
             return
         } catch {
