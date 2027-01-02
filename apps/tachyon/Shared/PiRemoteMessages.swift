@@ -105,6 +105,12 @@ struct PiRemoteModels: Decodable, Sendable {
 
     func of(_ agent: WorkAgent) -> [PiRemoteModel] { models.filter { $0.agent == agent } }
 
+    /// What the list of a new session offers. Antigravity's sign-in only works in its own program, so pi-rs
+    /// has none of its models. They come in the list of pi-rs too, and choosing one changes the agent.
+    func offered(for agent: WorkAgent) -> [PiRemoteModel] {
+        agent == .pi ? of(.pi) + of(.antigravity) : of(agent)
+    }
+
     /// What a new session with this agent uses until another is chosen.
     func usual(_ agent: WorkAgent) -> PiRemoteModel? { agent == .pi ? current : of(agent).first }
 }

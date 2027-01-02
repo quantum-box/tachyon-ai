@@ -8,6 +8,9 @@ struct PiRemoteModelList: View {
     let models: [PiRemoteModel]
     let current: PiRemoteModel?
     let shelf: PiRemoteModelShelf
+    var search = ""
+    /// Says why a model is not here.
+    var note: String?
     let select: (PiRemoteModel) -> Void
 
     /// One flat list, because a lazy stack only scrolls to what it knows by the data.
@@ -24,7 +27,8 @@ struct PiRemoteModelList: View {
     }
 
     var body: some View {
-        let groups = shelf.choices.groups(models, current: current)
+        let found = PiRemoteModelChoices.found(models, search)
+        let groups = shelf.choices.groups(found, current: current)
         let rows = groups.flatMap { group in
             [Row.title(group)] + group.models.enumerated().map { .model($1, last: $0 == group.models.count - 1) }
         }
@@ -37,7 +41,7 @@ struct PiRemoteModelList: View {
                         case .model(let model, let last): choice(model, last: last)
                         }
                     }
-                    footer(empty: groups.isEmpty)
+                    footer(found, empty: groups.isEmpty)
                 }
                 .homeColumn(inset: 20).padding(.bottom, 24)
             }
@@ -142,10 +146,11 @@ struct PiRemoteModelList: View {
         }
     }
 
-    @ViewBuilder private func footer(empty: Bool) -> some View {
-        let hidden = shelf.choices.hiddenCount(models)
+    @ViewBuilder private func footer(_ found: [PiRemoteModel], empty: Bool) -> some View {
+        let hidden = shelf.choices.hiddenCount(found)
         VStack(alignment: .leading, spacing: 4) {
-            if empty { Text("表示するモデルがありません。").padding(.top, 24) }
+            if empty { Text(found.isEmpty && !models.isEmpty ? "一致するモデルがありません。" : "表示するモデルがありません。").padding(.top, 24) }
+            if let note { Text(note).font(.footnote).foregroundStyle(HomeStyle.muted) }
             Text(hidden > 0 ? "\(hidden)件のモデルを非表示にしています。" : ThisDevice.hold + "すると、ピン留めや非表示にできます。")
                 .font(.footnote).foregroundStyle(HomeStyle.muted)
             NavigationLink { PiRemoteModelsPane(shelf: shelf) } label: {

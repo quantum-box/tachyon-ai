@@ -46,6 +46,16 @@ final class PiRemoteModelShelfTests: XCTestCase {
         XCTAssertTrue(changed { $0.show("amazon-bedrock", false); $0.pin(opus, true) }.shows(opus), "a pin shows it")
     }
 
+    func testASearchFindsByEveryWordInNameIDOrProvider() {
+        let agy = PiRemoteModel(provider: "antigravity", id: "gemini-high", name: "Gemini Pro (High)")
+        func found(_ text: String) -> [String] { PiRemoteModelChoices.found(all + [agy], text).map(\.id) }
+        XCTAssertEqual(found("  ").count, 5)
+        XCTAssertEqual(found("BEDROCK op"), ["opus"])
+        XCTAssertEqual(found("pro gemini"), ["gemini-high"])
+        XCTAssertEqual(found("agy"), ["gemini-high"])
+        XCTAssertEqual(found("nova gpt"), [])
+    }
+
     func testAListReplacesOnlyItsOwnProviders() {
         XCTAssertEqual(Set(changed { $0.see(all); $0.see([opus]) }.seen), [opus, sonnet, gpt])
     }

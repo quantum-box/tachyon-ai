@@ -575,7 +575,8 @@ private fun ColumnScope.MacChat(chat: Chat, work: Workspace, mac: MacController,
             text = { Column(Modifier.verticalScroll(rememberScrollState())) { Code(diff) } },
             confirmButton = { TextButton(onClick = { mac.diff = null }) { Text("閉じる") } })
     }
-    mac.models?.let { ModelDialog(it, session.model, { mac.models = null }, mac::selectModel) }
+    mac.models?.let { ModelDialog(it, session.model, { mac.models = null },
+        if (session.agent == WorkAgent.Pi.label) "Antigravity のモデルは、新しいセッションで選べます。" else null, mac::selectModel) }
     reviewing?.let { approval ->
         if (approval in session.approvals) key(approval) {
             Review(mac, session, approval, access) { reviewing = null }
@@ -709,8 +710,12 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         access.verify(fresh = true) { mode = MacMode.Auto }
     }
     mac.models?.let { models ->
-        ModelDialog(models.filter { WorkAgent.of(MacModel.from(it)) == agent }, model, { mac.models = null }) {
-            picked = MacModel.from(it)
+        val offered = models.filter { WorkAgent.offers(agent, MacModel.from(it)) }
+        val note = "Antigravity のモデルを取得できませんでした。エージェントで Antigravity を選ぶと、もう一度確認できます。"
+            .takeIf { agent == WorkAgent.Pi && offered.none { row -> WorkAgent.of(MacModel.from(row)) == WorkAgent.Antigravity } }
+        ModelDialog(offered, model, { mac.models = null }, note) {
+            // A model of another agent brings its agent.
+            picked = MacModel.from(it).also { model -> agent = WorkAgent.of(model) }
             mac.models = null
         }
     }
@@ -771,7 +776,8 @@ private fun ModeWarning(target: MacMode, close: () -> Unit, accept: () -> Unit) 
 }
 
 @Composable
-private fun ModelDialog(models: List<JSONObject>, current: MacModel?, close: () -> Unit, select: (JSONObject) -> Unit) {
+private fun ModelDialog(models: List<JSONObject>, current: MacModel?, close: () -> Unit, note: String?,
+                        select: (JSONObject) -> Unit) {
     val shelf = rememberModelShelf()
     val known = remember(models) { models.map(MacModel::from) }
     var settings by remember { mutableStateOf(false) }
@@ -779,7 +785,7 @@ private fun ModelDialog(models: List<JSONObject>, current: MacModel?, close: () 
     if (settings) return ModelSettings(shelf) { settings = false }
     AlertDialog(onDismissRequest = close, title = { Text("モデルを選択") },
         text = {
-            ModelList(known, current, shelf, { settings = true }) { model -> select(models[known.indexOf(model)]) }
+            ModelList(known, current, shelf, { settings = true }, note) { model -> select(models[known.indexOf(model)]) }
         }, confirmButton = { TextButton(onClick = close) { Text("閉じる") } })
 }
 

@@ -95,7 +95,10 @@ struct PiRemoteNewSessionScreen: View {
                     PiRemoteModelPicker(current: model, shelf: library.modelShelf, agent: draft.agent, load: {
                         if let models, models.otherUnavailable != true, !models.of(draft.agent).isEmpty { return models }
                         return try await connection.models(folder: folder.path)
-                    }, choose: { draft.model = $0 })
+                    }, note: { models in
+                        guard draft.agent == .pi, models.of(.antigravity).isEmpty else { return nil }
+                        return "Antigravity のモデルを取得できませんでした。エージェントで Antigravity を選ぶと、もう一度確認できます。"
+                    }, choose: { draft.choose($0) })
                 }
             case .repositories:
                 if let api = cloud.api {

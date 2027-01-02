@@ -257,6 +257,12 @@ internal enum class WorkAgent(val word: String, val label: String, val icon: Int
         /** An agent offers its models under its own name. pi-rs has those of every other provider. */
         fun of(model: MacModel) = of(model.provider) ?: Pi
         val cloud = listOf(Pi, Codex)
+        /**
+         * Whether the list of a new session with [agent] has this model. Antigravity's sign-in only works in its
+         * own program, so pi-rs has none of its models. They come in the list of pi-rs too, and choosing one
+         * changes the agent.
+         */
+        fun offers(agent: WorkAgent, model: MacModel) = of(model).let { it == agent || agent == Pi && it == Antigravity }
     }
 }
 

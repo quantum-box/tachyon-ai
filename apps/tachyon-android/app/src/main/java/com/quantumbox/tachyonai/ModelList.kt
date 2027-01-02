@@ -27,14 +27,20 @@ internal fun rememberModelShelf(): ModelShelf {
 /** The models of an agent come under its own name. */
 private fun providerName(provider: String) = WorkAgent.of(provider)?.label ?: visible(provider)
 
-/** The models to choose from: a strip of providers that jumps to each, and a long press that pins or hides. */
+/**
+ * The models to choose from: a strip of providers that jumps to each, and a long press that pins or hides.
+ * [note] says why a model is not here.
+ */
 @Composable
 internal fun ModelList(models: List<MacModel>, current: MacModel?, shelf: ModelShelf, settings: () -> Unit,
-                       select: (MacModel) -> Unit) {
+                       note: String? = null, select: (MacModel) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val choices = shelf.choices
-    val groups = choices.groups(models, current)
+    var search by remember { mutableStateOf("") }
+    val found = remember(models, search) { ModelChoices.found(models, search) }
+    val groups = choices.groups(found, current)
     val list = rememberLazyListState()
+    LaunchedEffect(search) { list.scrollToItem(0) }
     val scope = rememberCoroutineScope()
     fun actions(provider: String): List<RowAction> {
         val pinned = choices.pinned(provider)
@@ -56,7 +62,8 @@ internal fun ModelList(models: List<MacModel>, current: MacModel?, shelf: ModelS
             })
     }
     Column {
-        if (groups.size > 1) LazyRow(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SearchField(search, "モデルを検索") { search = it }
+        if (groups.size > 1) LazyRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(groups, key = { _, group -> group.provider.orEmpty() }) { index, group ->
                 Pressable(group.provider?.let(::actions).orEmpty(), CircleShape, {
                     // Every group before it has a title and its models.
@@ -100,9 +107,10 @@ internal fun ModelList(models: List<MacModel>, current: MacModel?, shelf: ModelS
                 }
             }
             item(key = "footer") {
-                val hidden = choices.hiddenCount(models)
+                val hidden = choices.hiddenCount(found)
                 Column(Modifier.padding(top = 16.dp)) {
-                    if (groups.isEmpty()) Text("表示するモデルがありません。")
+                    if (groups.isEmpty()) Text(if (found.isEmpty() && models.isNotEmpty()) "一致するモデルがありません。" else "表示するモデルがありません。")
+                    if (note != null) Text(note, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     Text(if (hidden > 0) "${hidden}件のモデルを非表示にしています。" else "長押しすると、ピン留めや非表示にできます。",
                         color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = settings, contentPadding = PaddingValues(0.dp)) { Text("表示するモデルを選ぶ") }

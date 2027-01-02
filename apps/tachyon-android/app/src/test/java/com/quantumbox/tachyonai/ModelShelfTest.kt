@@ -43,6 +43,18 @@ class ModelShelfTest {
         assertTrue("a pin shows it", ModelChoices().show("amazon-bedrock", false).pin(opus, true).shows(opus))
     }
 
+    @Test fun aSearchFindsByEveryWordInNameIdOrProvider() {
+        val agy = MacModel("gemini-high", "antigravity", "Gemini Pro (High)")
+        fun found(text: String) = ModelChoices.found(all + agy, text).map { it.id }
+        assertEquals(5, found("  ").size)
+        assertEquals(listOf("opus"), found("BEDROCK op"))
+        assertEquals(listOf("gemini-high"), found("pro gemini"))
+        assertEquals(listOf("gemini-high"), found("agy"))
+        assertTrue(found("nova gpt").isEmpty())
+        assertTrue("pi-rs lists it too", WorkAgent.offers(WorkAgent.Pi, agy))
+        assertFalse(WorkAgent.offers(WorkAgent.Codex, agy))
+    }
+
     @Test fun aListReplacesOnlyItsOwnProviders() {
         val choices = ModelChoices().see(all).see(listOf(opus))
         assertEquals(setOf(opus, sonnet, gpt), choices.seen.toSet())
