@@ -112,6 +112,7 @@ final class PiRemoteConnection {
         case models = "models.list", folderModels = "models.forFolder", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff", app = "session.app"
         case join = "join.answer"
         case allowed = "rules.list", forget = "rules.remove"
+        case addFolder = "folders.add"
 
         enum Repeat { case fresh, read, act }
 
@@ -121,7 +122,7 @@ final class PiRemoteConnection {
             switch self {
             case .hello, .list, .open, .close: .fresh
             case .models, .folderModels, .diff, .allowed: .read
-            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete, .app, .join, .forget: .act
+            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete, .app, .join, .forget, .addFolder: .act
             }
         }
     }
@@ -150,6 +151,7 @@ final class PiRemoteConnection {
     private(set) var supportsModeChoice = false
     private(set) var supportsArchive = false
     private(set) var supportsAllowAlways = false
+    private(set) var supportsFolderAdd = false
     /// What runs without asking. Nil until it was asked for.
     private(set) var allowed: [PiRemoteAllowed]?
     var modes: [PiRemoteMode] { supportsAIReview ? PiRemoteMode.allCases : [.confirm, .auto] }
@@ -360,12 +362,13 @@ final class PiRemoteConnection {
         guard mine == generation else { throw CancellationError() }
         let restarted = instance != nil && instance != hello.instance
         instance = hello.instance
-        folders = hello.folders
+        folders = Self.uniqueFolders(hello.folders)
         supportsAIReview = hello.aiReview == true
         supportsModelChoice = hello.modelSelection == true
         supportsModeChoice = hello.modeSelection == true
         supportsArchive = hello.sessionArchive == true
         supportsAllowAlways = hello.allowAlways == true
+        supportsFolderAdd = hello.folderAdd == true
         gaps = 0
         misses = 0
         status = .online
@@ -767,6 +770,25 @@ final class PiRemoteConnection {
     func models() async throws -> PiRemoteModels {
         guard let id = openID else { throw PiRemoteFailure.ended }
         return try await call(.models, ["session": id])
+    }
+
+    /// Adds a folder of this Mac to the ones a new session can start in.
+    func addFolder(_ path: String) async throws -> [PiRemoteFolder] {
+        guard supportsFolderAdd else { throw PiRemoteFailure.version }
+        struct Listed: Decodable, Sendable { let folders: [PiRemoteFolder] }
+        let listed: Listed = try await call(.addFolder, ["folder": path])
+        folders = Self.uniqueFolders(listed.folders)
+        return folders
+    }
+
+    /// The Mac may report the same folder under two spellings; show it once.
+    private static func uniqueFolders(_ folders: [PiRemoteFolder]) -> [PiRemoteFolder] {
+        var seen = Set<String>()
+        return folders.filter { seen.insert(Self.folderKey($0.path)).inserted }
+    }
+
+    private static func folderKey(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
     }
 
     /// What a new session in this folder could use. `current` is its default, if the Mac tells it.

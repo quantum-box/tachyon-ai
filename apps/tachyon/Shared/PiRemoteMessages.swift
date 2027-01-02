@@ -65,6 +65,8 @@ struct PiRemoteHello: Decodable, Sendable {
     let sessionArchive: Bool?
     /// Commands can be allowed for good, listed and removed.
     let allowAlways: Bool?
+    /// A folder of the Mac can be added from the app.
+    let folderAdd: Bool?
 }
 
 struct PiRemotePower: Decodable, Equatable, Sendable {
