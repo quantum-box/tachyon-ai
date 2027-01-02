@@ -65,7 +65,7 @@ final class PiRemotePairing {
         return step
     }
 
-    static func digits(_ hash: Data) -> String {
+    nonisolated static func digits(_ hash: Data) -> String {
         let number = hash.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         return String(format: "%06u", number % 1_000_000)
     }
