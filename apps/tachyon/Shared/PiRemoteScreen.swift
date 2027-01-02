@@ -141,6 +141,8 @@ struct WorkspaceDetail: View {
             }
         case .archive:
             WorkspaceArchive(library: library, workspace: workspace)
+        case .allowed:
+            WorkspaceAllowed(library: library)
         case .cloud(let id):
             CloudSessionScreen(library: library, cloud: workspace.cloud, jobID: id, dictation: dictation)
                 .id(id)

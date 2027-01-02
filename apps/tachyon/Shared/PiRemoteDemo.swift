@@ -63,6 +63,7 @@ final class PiRemoteDemo {
         default: break
         }
         if scene == "archive" { library.path = [.archive] }
+        if scene == "allowed" { library.path = [.allowed] }
         if ["session", "bot", "new", "busy", "offline", "stopped", "failing"].contains(scene) {
             library.path = [.mac(mac.hostID)] + (scene == "new" ? [.new] : scene == "session" || scene == "busy" ? [.session("s1")] : scene == "bot" ? [.session("s4")] : [])
         }
@@ -132,7 +133,7 @@ final class PiRemoteDemo {
         ]
         let script = (1...60).map { "echo \"step \($0)\" && cargo test -p remote -- case_\($0)" }.joined(separator: "\n")
         mac.approvals["s1"] = [
-            PiRemoteFakeMac.approval("a1", detail: "cargo test -p remote", session: true,
+            PiRemoteFakeMac.approval("a1", detail: "cargo test -p remote", session: true, always: true,
                                      reason: "変更を確かめるため、テストを実行してもよいですか？"),
             PiRemoteFakeMac.approval("a2", detail: script),
             PiRemoteFakeMac.approval("a3", detail: "{\"path\":\"crates/remote/src/retry.rs\"}", diff: change, session: true),
@@ -143,6 +144,10 @@ final class PiRemoteDemo {
                            ["id": "2", "kind": "tool", "name": "edit", "title": "LoginScreen.swift", "status": "done", "output": "", "diff": change],
                            ["id": "3", "kind": "assistant", "done": true, "text": "文言を直しました。"]]
         if scene == "archive" { mac.archived = ["s3", "s4"] }
+        if scene == "allowed" {
+            mac.rules = [["id": "r1", "folder": "/Users/me/git/pi-rs", "command": "cargo test -p remote"],
+                         ["id": "r2", "folder": "/Users/me/git/library", "command": "git push -u origin HEAD"]]
+        }
         if scene == "session" { mac.power = ["percent": 12, "plugged": false] }
         if scene == "busy" { mac.power = ["percent": 84, "plugged": true] }
         if scene == "busy" {

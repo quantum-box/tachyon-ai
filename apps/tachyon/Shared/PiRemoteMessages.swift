@@ -63,6 +63,8 @@ struct PiRemoteHello: Decodable, Sendable {
     let modeSelection: Bool?
     /// Sessions can be archived and deleted.
     let sessionArchive: Bool?
+    /// Commands can be allowed for good, listed and removed.
+    let allowAlways: Bool?
 }
 
 struct PiRemotePower: Decodable, Equatable, Sendable {
@@ -229,6 +231,8 @@ struct PiRemoteApproval: Decodable, Hashable, Identifiable, Sendable {
     let folder: String
     let complete: Bool
     let canAllowSession: Bool
+    /// The very same command in the same folder, also in later sessions.
+    let canAllowAlways: Bool
     /// Why the agent wants it, in its own words. Nobody checked them.
     let reason: String?
     let expiresAt: Double
@@ -236,6 +240,7 @@ struct PiRemoteApproval: Decodable, Hashable, Identifiable, Sendable {
     /// A permission for the session covers changes to files, or only this very command.
     var changesFile: Bool { ["edit", "write"].contains(tool) }
     var sessionTitle: String { changesFile ? "このセッションでは許可" : "同じコマンドはこのセッション中許可" }
+    static let alwaysTitle = "このフォルダの同じコマンドは常に許可"
     /// Short enough to read to its end in the card of the conversation.
     var fitsCard: Bool {
         let text = [title, reason ?? "", detail, diff ?? ""].joined(separator: "\n")
@@ -244,7 +249,7 @@ struct PiRemoteApproval: Decodable, Hashable, Identifiable, Sendable {
     var expires: Date { Date(timeIntervalSince1970: expiresAt / 1000) }
 
     private enum Key: String, CodingKey {
-        case id, tool, title, detail, diff, folder, complete, canAllowSession, reason, expiresAt
+        case id, tool, title, detail, diff, folder, complete, canAllowSession, canAllowAlways, reason, expiresAt
     }
 
     init(from decoder: Decoder) throws {
@@ -263,6 +268,7 @@ struct PiRemoteApproval: Decodable, Hashable, Identifiable, Sendable {
         let readable = tool != nil && detail != nil && folder != nil && (!hasDiff || diff != nil)
         complete = readable && (try? c.decode(Bool.self, forKey: .complete)) == true
         canAllowSession = (try? c.decode(Bool.self, forKey: .canAllowSession)) == true
+        canAllowAlways = (try? c.decode(Bool.self, forKey: .canAllowAlways)) == true
         reason = (try? c.decode(String.self, forKey: .reason)).flatMap {
             $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
         }
@@ -270,7 +276,14 @@ struct PiRemoteApproval: Decodable, Hashable, Identifiable, Sendable {
 }
 
 enum PiRemoteDecision: String, Decodable, Sendable {
-    case allowOnce = "allow_once", allowSession = "allow_session", deny
+    case allowOnce = "allow_once", allowSession = "allow_session", allowAlways = "allow_always", deny
+}
+
+/// A command that the Mac runs without asking, in one folder.
+struct PiRemoteAllowed: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let folder: String
+    let command: String
 }
 
 enum PiRemoteMode: String, CaseIterable, Sendable {

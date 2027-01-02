@@ -34,6 +34,7 @@ internal class Workspace(
     var cloudKey by mutableStateOf<String?>(null)
     var newCloud by mutableStateOf(false)
     var archive by mutableStateOf(false)
+    var allowed by mutableStateOf(false)
     /** The session to delete once the person agreed, and why an action on a session failed. */
     var deleting by mutableStateOf<Deletion?>(null)
     var failure by mutableStateOf<String?>(null)
@@ -114,6 +115,7 @@ internal class Workspace(
         search = ""
         newCloud = false
         archive = false
+        allowed = false
         deleting = null
         failure = null
         cloudKey = null
