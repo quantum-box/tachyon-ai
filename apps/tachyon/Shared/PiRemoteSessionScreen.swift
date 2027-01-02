@@ -269,18 +269,18 @@ struct PiRemoteSessionScreen: View {
         let idle = (dictation?.phase ?? .idle) == .idle
         // A running turn of the worker takes no text, and no stop from here.
         let running = running && bot == nil
-        let showAction = focused || running || connection.canSend(id) || dictation == nil
+        let showAction = focused || HomeStyle.controlsStay || running || connection.canSend(id) || dictation == nil
         return VStack(alignment: .leading, spacing: 0) {
             if let dictation { HomeDictationStatus(dictation: dictation) }
             HomeComposerRows(focused: focused, twoActions: showAction && dictation != nil) {
                 TextField(bot == nil ? "追加の指示を入力" : "続きの指示を入力", text: text, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .lineLimit(1...(focused ? (typeSize.isAccessibilitySize ? 3 : 6) : 1))
+                    .lineLimit(1...(focused || HomeStyle.controlsStay ? (typeSize.isAccessibilitySize ? 3 : 6) : 1))
                     .focused($focused)
                     .sendsOnReturn { if connection.canSend(id), idle { Task { await connection.send() } } }
             } controls: {
                 WorkTextImport(text: text)
-                if focused, bot == nil {
+                if focused || HomeStyle.controlsStay, bot == nil {
                     Button { sheet = .models } label: {
                         let model = connection.transcript?.model
                         HomeChoice(title: model?.name?.mobileModelName ?? model?.id ?? "モデル")
@@ -301,7 +301,7 @@ struct PiRemoteSessionScreen: View {
                     }
                 } else if showAction {
                     PiRemoteRoundButton(symbol: "arrow.up", title: running ? "作業中の pi に送る" : "送信",
-                                        color: HomeStyle.ink, enabled: connection.canSend(id) && idle) {
+                                        color: HomeStyle.send, enabled: connection.canSend(id) && idle) {
                         focused = false
                         Task { await connection.send() }
                     }
@@ -572,11 +572,19 @@ struct PiRemoteRoundButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(size: ChatLayout.send, weight: .bold))
+                #if os(macOS)
+                // Glass loses its tint in a window behind others, and the white symbol with it.
+                .foregroundStyle(enabled ? Color.white : .secondary)
+                .frame(width: ChatLayout.target, height: ChatLayout.target)
+                .contentShape(Circle())
+                .background(enabled ? (color == HomeStyle.ink ? Color(nsColor: .systemGray) : color) : HomeStyle.fill, in: .circle)
+                #else
                 .foregroundStyle(enabled ? HomeStyle.paper : .primary.opacity(0.68))
                 .frame(width: ChatLayout.target, height: ChatLayout.target)
                 .contentShape(Circle())
                 .glassEffect(enabled ? .regular.tint(color).interactive() : .regular, in: .circle)
+                #endif
         }
         .buttonStyle(.plain)
         .disabled(!enabled)

@@ -49,7 +49,6 @@ final class SettingsWindowController {
                 defer: false)
             window.contentViewController = hosting
             window.toolbarStyle = .unified
-            window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false
             window.minSize = NSSize(width: 640, height: 420)
             window.setContentSize(size)

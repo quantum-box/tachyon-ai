@@ -304,8 +304,12 @@ struct PiRemoteNewSessionScreen: View {
             Text(title).lineLimit(1).truncationMode(.middle)
             Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
         }
+        #if os(macOS)
+        .foregroundStyle(HomeStyle.ink).padding(.horizontal, 10).frame(minHeight: 24)
+        #else
         .font(.subheadline.weight(.medium)).foregroundStyle(HomeStyle.ink)
         .padding(.horizontal, 12).frame(minHeight: 38)
+        #endif
         .background(HomeStyle.fill, in: Capsule())
         .frame(minHeight: ChatLayout.target).contentShape(Rectangle())
     }
@@ -333,7 +337,7 @@ struct PiRemoteNewSessionScreen: View {
                 Spacer(minLength: 0)
                 if let dictation { HomeMicrophone(dictation: dictation, text: $draft.text) { focused = false } }
                 PiRemoteRoundButton(symbol: "arrow.up", title: name.map { "\($0)で開始" } ?? "開始",
-                                    color: HomeStyle.ink, enabled: canSend) {
+                                    color: HomeStyle.send, enabled: canSend) {
                     start()
                 }
                 .keyboardShortcut(.return, modifiers: .command)

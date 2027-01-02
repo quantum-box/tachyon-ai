@@ -314,8 +314,15 @@ internal class MacController(
     private fun refusal(error: JSONObject?) = MacRefused(error?.optString("code"), when (error?.optString("code")) {
         "chatgpt_login" -> "コンピュータで ChatGPT のログインを確かめられませんでした。コンピュータでログインし直すか、別のモデルを選んでください。"
         "model_unavailable" -> "このモデルは使えませんでした。別のモデルを選んでください。"
-        else -> "コンピュータが操作を受け付けませんでした。状態を更新してください。"
+        "busy" -> "いまは受け付けられません。作業が終わってからもう一度お試しください。"
+        "not_found" -> "コンピュータで見つかりませんでした。一覧を更新してください。"
+        // The computer says why, such as that its agent needs a sign-in.
+        else -> "コンピュータで処理できませんでした。" + visibleLine(error?.optString("message").orEmpty())
+            .let { if (it.isEmpty()) "" else "\n$it" }
     })
+
+    private fun visibleLine(text: String) = text.filterNot { it.isISOControl() || it.category == CharCategory.FORMAT }
+        .trim().take(300)
 
     fun refreshSessions() = perform { sessions = call("sessions.list").objects("sessions") }
 
@@ -463,8 +470,13 @@ internal class MacController(
         val id = session?.id ?: return
         val draft = drafts[id] ?: return
         if (draft.isBlank()) return
-        act("session.prompt", turn(draft)) {
+        val current = session
+        perform {
+            val sent = call("session.prompt", turn(draft).put("session", id).put("fork", true))
             if (drafts[id] == draft) drafts.remove(id)
+            // The computer goes on in a copy, as another program has this one open.
+            val copy = sent.optString("session")
+            if (copy.isNotEmpty() && copy != id && session === current) load(copy)
         }
     }
 

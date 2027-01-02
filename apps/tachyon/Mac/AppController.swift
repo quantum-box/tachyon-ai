@@ -459,19 +459,39 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settingsWindow.showHistory()
     }
 
-    /// Never shown (the app has no menu bar of its own), but it is what makes
-    /// ⌘C / ⌘V / ⌘A / ⌘W work in the chat window.
+    /// The menus of a Mac app, in the usual order. They show while one of its windows is open.
     private func setUpMainMenu() {
         let mainMenu = NSMenu()
 
         let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Tachyon AI について", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "設定…", action: #selector(openSettingsWindow), keyEquivalent: ",")
             .target = self
         appMenu.addItem(withTitle: "アップデートを確認…", action: #selector(checkForUpdates), keyEquivalent: "")
             .target = self
         appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Tachyon AI を非表示", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "ほかを非表示", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+            .keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "すべてを表示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Tachyon AI を終了", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         addSubmenu(appMenu, to: mainMenu)
+
+        // Browser keys for the chat window's side pane; ⌘W closes a tab before the window.
+        let fileMenu = NSMenu(title: "ファイル")
+        fileMenu.addItem(withTitle: "新しいタブ", action: #selector(newTab), keyEquivalent: "t").target = self
+        fileMenu.addItem(withTitle: "場所を開く…", action: #selector(openLocation), keyEquivalent: "l").target = self
+        fileMenu.addItem(withTitle: "タブを閉じる", action: #selector(closeTab), keyEquivalent: "w").target = self
+        fileMenu.addItem(withTitle: "ウインドウを閉じる", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "W")
+        fileMenu.addItem(.separator())
+        for (index, site) in Settings.load().sites.enumerated() {
+            let item = fileMenu.addItem(withTitle: "\(site.name) を開く", action: #selector(openSite(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = index
+        }
+        addSubmenu(fileMenu, to: mainMenu)
 
         let editMenu = NSMenu(title: "編集")
         editMenu.addItem(withTitle: "取り消す", action: Selector(("undo:")), keyEquivalent: "z")
@@ -484,6 +504,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         addSubmenu(editMenu, to: mainMenu)
 
         let viewMenu = NSMenu(title: "表示")
+        viewMenu.addItem(withTitle: "サイドバーを表示/非表示", action: #selector(NSSplitViewController.toggleSidebar(_:)), keyEquivalent: "s")
+            .keyEquivalentModifierMask = [.command, .control]
+        viewMenu.addItem(.separator())
         viewMenu.addItem(withTitle: "拡大", action: #selector(zoomIn), keyEquivalent: "+").target = self
         // ⌘= is the same key as ⌘+ without Shift on most keyboards.
         let zoomInUnshifted = viewMenu.addItem(withTitle: "拡大", action: #selector(zoomIn), keyEquivalent: "=")
@@ -492,24 +515,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         zoomInUnshifted.allowsKeyEquivalentWhenHidden = true
         viewMenu.addItem(withTitle: "縮小", action: #selector(zoomOut), keyEquivalent: "-").target = self
         viewMenu.addItem(withTitle: "実際のサイズ", action: #selector(resetZoom), keyEquivalent: "0").target = self
+        viewMenu.addItem(.separator())
+        viewMenu.addItem(withTitle: "フルスクリーンにする", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.command, .control]
         addSubmenu(viewMenu, to: mainMenu)
 
-        // Browser keys for the chat window's side pane; ⌘W closes a tab before the window.
-        let fileMenu = NSMenu(title: "ファイル")
-        fileMenu.addItem(withTitle: "新しいタブ", action: #selector(newTab), keyEquivalent: "t").target = self
-        fileMenu.addItem(withTitle: "場所を開く…", action: #selector(openLocation), keyEquivalent: "l").target = self
-        fileMenu.addItem(withTitle: "タブを閉じる", action: #selector(closeTab), keyEquivalent: "w").target = self
-        fileMenu.addItem(.separator())
-        for (index, site) in Settings.load().sites.enumerated() {
-            let item = fileMenu.addItem(withTitle: "\(site.name) を開く", action: #selector(openSite(_:)), keyEquivalent: "")
-            item.target = self
-            item.tag = index
-        }
-        addSubmenu(fileMenu, to: mainMenu)
-
         let windowMenu = NSMenu(title: "ウインドウ")
-        windowMenu.addItem(withTitle: "閉じる", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "W")
+        windowMenu.addItem(withTitle: "しまう", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "拡大/縮小", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "すべてを手前に移動", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
         addSubmenu(windowMenu, to: mainMenu)
+        // The system lists the open windows here.
+        NSApp.windowsMenu = windowMenu
 
         NSApp.mainMenu = mainMenu
     }

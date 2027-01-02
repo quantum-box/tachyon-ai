@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The Mac screens against a scripted Mac in memory, for looking at them in the
 /// Simulator: launch with `--pi-remote-demo`, and optionally `empty`, `pair`, `offline`,
-/// `stopped`, `failing`, `session`, `bot`, `new`, `busy`, `archive` or `locked`. It uses the real Keychain under its own name.
+/// `stopped`, `failing`, `session`, `bot`, `new`, `busy`, `archive` or `locked`
+/// (on a Mac also `chats`, for the other tab). It uses the real Keychain under its own name.
 @MainActor
 final class PiRemoteDemo {
     static let shared: PiRemoteDemo? = {
