@@ -221,6 +221,23 @@ class MacScreenTest {
         ui.onNodeWithContentDescription("コンピュータ、MacBook Pro（デモ）").assertIsDisplayed()
     }
 
+    @Test fun newWorkStartsInANewWorktreeAndTheChoiceStays() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithContentDescription("tachyon-ai で新しいセッション").performClick()
+        ui.onNodeWithContentDescription("作業する場所、このフォルダ").performScrollTo().performClick()
+        ui.onNodeWithText("新しい worktree で作業").performClick()
+        ui.onNodeWithContentDescription("作業する場所、新しい worktree").assertExists()
+        ui.onNode(hasSetTextAction()).performTextInput("別の場所で")
+        ui.onNodeWithContentDescription("コンピュータに送信").performClick()
+        ui.onNodeWithContentDescription("worktree").assertIsDisplayed()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("作業を依頼する").performClick()
+        ui.onNodeWithContentDescription("作業する場所、新しい worktree").performScrollTo().performClick()
+        ui.onNodeWithText("このフォルダで作業").performClick()
+        ui.onNodeWithContentDescription("作業する場所、このフォルダ").assertExists()
+    }
+
     @Test fun anAgentIsChosenBeforeTheFirstMessage() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()
