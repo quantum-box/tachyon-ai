@@ -104,11 +104,15 @@ struct PiRemoteModelList: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(chosen ? .isSelected : [])
-            // The row lifts with its own background, wider than its text.
-            .padding(.horizontal, 12).background(HomeStyle.paper)
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14))
-            .contextMenu { menu(model) }
-            .padding(.horizontal, -12)
+            // The row itself has no background, so what lifts is a card with its name.
+            .contextMenu { menu(model) } preview: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(PiRemoteText.line(model.name ?? model.id)).foregroundStyle(HomeStyle.ink)
+                    Text(providerName(model.provider)).font(.caption).foregroundStyle(HomeStyle.muted)
+                }
+                .padding(.horizontal, 18).padding(.vertical, 14)
+                .frame(minWidth: 240, alignment: .leading)
+            }
             if !last { Divider() }
         }
     }
