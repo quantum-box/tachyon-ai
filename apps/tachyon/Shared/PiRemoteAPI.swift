@@ -12,6 +12,8 @@ struct PiRemoteHost: Decodable, Equatable, Identifiable {
 
     let id: String
     let label: String
+    /// Only a start for joining: the digits on both devices decide whether it is right.
+    let publicKey: String?
     let lastConnectedAt: String?
     let clients: [Client]
 
@@ -84,6 +86,18 @@ struct PiRemoteLink: Equatable {
     let host: String
     let key: Data
     let secret: Data
+    /// No code was read: a device that is already paired lets this one in.
+    let joins: Bool
+
+    /// Nil if the server does not say which key the computer has.
+    init?(joining host: PiRemoteHost) {
+        guard host.id.wholeMatch(of: #/rh_[a-z0-9]{26}/#) != nil,
+              let key = host.publicKey.flatMap(Self.publicKey) else { return nil }
+        self.host = host.id
+        self.key = key
+        secret = Data(count: 32)
+        joins = true
+    }
 
     init(_ text: String) throws {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -104,6 +118,7 @@ struct PiRemoteLink: Equatable {
         self.host = host
         self.key = key
         self.secret = secret
+        joins = false
     }
 
     private static func publicKey(_ hex: String) -> Data? {
@@ -126,6 +141,45 @@ struct PiRemoteLink: Equatable {
               data.base64EncodedString() == standard else { return nil }
         return data
     }
+}
+
+/// The digits of a device that comes without a code. See `PROTOCOL.md` of pi-remote.
+///
+/// This device commits to a number, and shows it only after it has the computer's.
+/// Whoever stands between the two then can't make both show the same digits.
+enum PiRemoteJoin {
+    private static let tag = Data("pi-remote-join-v1".utf8)
+    static let greeting = Data(#"{"join":1}"#.utf8)
+
+    static func greets(_ said: Data) -> Bool {
+        (try? JSONSerialization.jsonObject(with: said) as? [String: Any])?["join"] as? Int == 1
+    }
+
+    static func number() -> Data { SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) } }
+
+    static func commitment(_ number: Data) -> Data { Data(SHA256.hash(data: tag + number)) }
+
+    static func digits(_ hash: Data, device: Data, computer: Data) -> String {
+        PiRemotePairing.digits(Data(SHA256.hash(data: tag + hash + device + computer)))
+    }
+
+    static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+
+    /// A number of the other side: 32 bytes as lowercase hexadecimal digits.
+    static func bytes(_ hex: String) -> Data? {
+        guard hex.utf8.count == 64, hex.utf8.allSatisfy({ (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }) else { return nil }
+        let digits = Array(hex)
+        return Data(stride(from: 0, to: 64, by: 2).compactMap { UInt8(String(digits[$0...($0 + 1)]), radix: 16) })
+    }
+}
+
+/// A device that asks a paired one to let it in.
+struct PiRemoteJoinRequest: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    let code: String
+
+    var spaced: String { code.prefix(3) + " " + code.suffix(3) }
 }
 
 /// What a computer leaves for the app that runs on it. The proof stands in for the

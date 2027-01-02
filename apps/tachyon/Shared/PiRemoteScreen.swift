@@ -15,6 +15,18 @@ private struct WorkspaceLife: ViewModifier {
                        onDismiss: library.cancelPairing) {
                 PiRemotePairingScreen(library: library)
             }
+            .alert("新しい端末を追加しますか？", isPresented: Binding(get: { open && library.joinRequest != nil }, set: { _ in }),
+                   presenting: library.joinRequest) { request in
+                Button("同じ数字なので許可") { library.answer(request, allow: true) }
+                Button("断る", role: .cancel) { library.answer(request, allow: false) }
+            } message: { request in
+                Text("「\(PiRemoteText.line(request.label))」が「\(library.joinComputer)」を使おうとしています。\n\n\(request.spaced)\n\n新しい端末に同じ数字が出ているときだけ許可してください。許可すると、その端末からこのコンピュータの会話を読み、作業を頼めます。")
+            }
+            .alert("端末を追加できませんでした", isPresented: Binding(
+                get: { open && library.joinProblem != nil }, set: { if !$0 { library.joinProblem = nil } }
+            ), presenting: library.joinProblem) { _ in
+                Button("閉じる") {}
+            } message: { Text($0) }
             .task(id: phase == .active && open) {
                 if phase == .active && open { await library.refresh() }
             }
@@ -266,7 +278,7 @@ private struct PiRemoteMacList: View {
             Button("削除", role: .destructive) { remove(mac) }
             Button("キャンセル", role: .cancel) {}
         } message: { _ in
-            Text("この \(ThisDevice.word) から操作できなくなります。もう一度使うには、コンピュータで QR コードを表示して登録し直してください。コンピュータの会話やファイルは消えません。")
+            Text("この \(ThisDevice.word) から操作できなくなります。もう一度使うには、ほかのつなぎ済みの端末で許可するか、コンピュータで QR コードを表示して登録し直してください。コンピュータの会話やファイルは消えません。")
         }
     }
 

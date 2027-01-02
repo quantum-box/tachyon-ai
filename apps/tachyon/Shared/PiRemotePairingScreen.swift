@@ -27,10 +27,38 @@ struct PiRemotePairingScreen: View {
                     HomeButton(title: "完了", symbol: "checkmark") { dismiss() }
                 }
             }
-            if let pairing = library.pairing { progress(pairing.step) } else { reading }
+            if let pairing = library.pairing { progress(pairing.step, joins: pairing.joins) } else { reading }
         }
         .piRemotePrivate()
         .interactiveDismissDisabled(library.pairing != nil)
+    }
+
+    /// Computers that another device of this account already uses need no code.
+    @ViewBuilder private var joinable: some View {
+        let hosts = library.joinable
+        if !hosts.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("ほかの端末でつなぎ済み").font(.headline)
+                Text("つなぎ済みのスマホや Mac で許可すると、QR コードなしで使えます。")
+                    .font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                ForEach(hosts) { host in
+                    Button { library.join(host, label: ThisDevice.name) } label: {
+                        HStack(spacing: 14) {
+                            Image(systemName: "laptopcomputer")
+                            Text(PiRemoteText.line(host.label)).lineLimit(2)
+                            Spacer()
+                            Text("許可を求める").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 58)
+                        .background(HomeStyle.panel, in: .rect(cornerRadius: 16))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 8)
+        }
     }
 
     private var command: some View {
@@ -62,6 +90,7 @@ struct PiRemotePairingScreen: View {
                 Text("この Mac").font(.headline)
                 here
                 Divider()
+                joinable
                 Text("ほかのコンピュータ").font(.headline)
                 step(1, "つなぐコンピュータのターミナルで、次のコマンドを実行します。") { command }
                 step(2, "QR コードの下に表示される、tachyon-ai:// で始まるリンクをコピーして、ここに貼り付けます。") {
@@ -131,6 +160,7 @@ struct PiRemotePairingScreen: View {
     private var reading: some View {
         ScrollView {
             VStack(spacing: 20) {
+                joinable.padding(.top, 24)
                 Text("コンピュータのQRコードを読み取る").font(.title2.bold()).multilineTextAlignment(.center).padding(.top, 42)
                 Text("自分のMacやLinuxサーバーに表示したコードを使ってください。")
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -239,7 +269,7 @@ struct PiRemotePairingScreen: View {
         }
     }
 
-    private func progress(_ step: PiRemotePairing.Step) -> some View {
+    private func progress(_ step: PiRemotePairing.Step, joins: Bool) -> some View {
         ScrollView {
             VStack(spacing: 18) {
                 switch step {
@@ -247,7 +277,7 @@ struct PiRemotePairingScreen: View {
                     ProgressView().controlSize(.large)
                     Text("コンピュータに接続しています…").font(.headline)
                 case .confirm(let digits):
-                    Text("コンピュータにも同じ数字が出ていますか？").font(.title3.weight(.semibold))
+                    Text(joins ? "つなぎ済みの端末で許可してください" : "コンピュータにも同じ数字が出ていますか？").font(.title3.weight(.semibold))
                     Text(digits.prefix(3) + " " + digits.suffix(3))
                         .font(.system(.largeTitle, design: .monospaced, weight: .bold))
                         .minimumScaleFactor(0.5)
@@ -256,9 +286,10 @@ struct PiRemotePairingScreen: View {
                         .padding(.vertical, 14)
                         .background(.quaternary, in: .rect(cornerRadius: 16))
                         .accessibilityLabel(digits.map(String.init).joined(separator: " "))
-                    Text("同じなら、コンピュータで許可してください。違うときは、コンピュータで断ってこの画面をキャンセルしてください。")
+                    Text(joins ? "つなぎ済みのスマホや Mac で Tachyon AI の Workspace を開くと、確認が出ます。同じ数字なら許可してください。違うときは断ってください。"
+                         : "同じなら、コンピュータで許可してください。違うときは、コンピュータで断ってこの画面をキャンセルしてください。")
                         .foregroundStyle(.secondary)
-                    ProgressView("コンピュータでの許可を待っています…").font(.callout).padding(.top, 8)
+                    ProgressView(joins ? "許可を待っています…" : "コンピュータでの許可を待っています…").font(.callout).padding(.top, 8)
                 case .done(let mac):
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 52)).foregroundStyle(.green)
                         .accessibilityHidden(true)
@@ -269,7 +300,7 @@ struct PiRemotePairingScreen: View {
                         .accessibilityHidden(true)
                     Text("追加できませんでした").font(.title3.weight(.semibold))
                     Text(reason).foregroundStyle(.secondary)
-                    Button(ThisDevice.readAgain) { library.cancelPairing() }.buttonStyle(.borderedProminent)
+                    Button(joins ? "戻る" : ThisDevice.readAgain) { library.cancelPairing() }.buttonStyle(.borderedProminent)
                 }
             }
             .multilineTextAlignment(.center)
