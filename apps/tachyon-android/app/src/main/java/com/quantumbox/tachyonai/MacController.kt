@@ -65,6 +65,9 @@ internal class MacController(
     /** The empty chat of a session that starts with its first message. */
     var creating by mutableStateOf(false)
     var draftFolder by mutableStateOf<String?>(null)
+    /** Whether the Mac first makes a worktree for the session in [starting]. */
+    var startingApart by mutableStateOf(false)
+        private set
     /** The first message while the Mac starts its session. */
     var starting by mutableStateOf<String?>(null)
         private set
@@ -174,13 +177,13 @@ internal class MacController(
         reloadHosts()
     }
 
-    private suspend fun call(method: String, params: JSONObject = JSONObject()): JSONObject {
+    private suspend fun call(method: String, params: JSONObject = JSONObject(), patience: Long = 60_000): JSONObject {
         val socket = peer ?: throw ApiError("コンピュータに接続してください。")
         val id = UUID.randomUUID().toString()
         val answer = CompletableDeferred<JSONObject>()
         waiting[id] = answer
         try {
-            return withTimeout(60_000) {
+            return withTimeout(patience) {
                 socket.send(JSONObject().put("id", id).put("method", method).put("params", params))
                 answer.await()
             }
@@ -391,7 +394,7 @@ internal class MacController(
 
     /** The first turn may run at once, so its model and mode go with it. */
     fun create(folder: String, text: String, model: MacModel? = null, mode: MacMode = MacMode.AiReview,
-               verified: Boolean = false) {
+               verified: Boolean = false, worktree: Boolean = false) {
         if (busy) return
         perform {
             if (!supportsAiReview) throw ApiError("新規作成にはコンピュータの pi-remote を更新してください。")
@@ -404,9 +407,18 @@ internal class MacController(
             if (mode == MacMode.Auto && !verified) return@perform
             if (supportsModeChoice) params.put("mode", mode.value).put("verified", verified)
             model?.let { params.put("provider", it.provider).put("id", it.id) }
+            if (worktree) {
+                if (folders.none { it.getString("path") == folder && it.optBoolean("new_worktree") }) {
+                    throw ApiError("worktree で始めるには、コンピュータの pi-remote を更新してください。")
+                }
+                params.put("worktree", true)
+            }
+            startingApart = worktree
             starting = text.trim()
             try {
-                val result = call(if (model == null) "session.create" else "session.createWithModel", params)
+                val result = call(if (model == null) "session.create" else "session.createWithModel", params,
+                    // It first fetches and writes out the repository.
+                    if (worktree) 180_000 else 60_000)
                 val id = result.optJSONObject("session")?.getString("id") ?: result.getString("session")
                 drafts.remove(NEW_DRAFT)
                 draftFolder = null

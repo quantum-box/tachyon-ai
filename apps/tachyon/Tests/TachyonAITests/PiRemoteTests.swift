@@ -1657,6 +1657,23 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertEqual(connection.transcript?.model?.same(as: model), true)
     }
 
+    func testANewSessionStartsInANewWorktreeWhereTheMacOffersIt() async throws {
+        let folder = "/Users/me/git/pi-rs"
+        mac.folders = [["path": folder, "name": "pi-rs", "new_worktree": true], ["path": "/Users/me", "name": "me"]]
+        let connection = try await open()
+        do {
+            _ = try await connection.create(folder: "/Users/me", text: "はじめ", worktree: true)
+            XCTFail("it would start in the folder itself")
+        } catch { XCTAssertEqual(error as? PiRemoteFailure, .version) }
+        XCTAssertEqual(count("session.create"), 0)
+        _ = try await connection.create(folder: folder, text: "はじめ")
+        XCTAssertNil(mac.requests.last { $0.method == "session.create" }?.params["worktree"])
+        let id = try await connection.create(folder: folder, text: "はじめ", worktree: true)
+        XCTAssertEqual(mac.requests.last { $0.method == "session.create" }?.params["worktree"] as? Bool, true)
+        await connection.refreshSessions()
+        XCTAssertEqual(connection.sessions?.first { $0.id == id }?.worktree, true)
+    }
+
     /// pi-remote 0.6.1 takes a model but no mode, and does not tell the default.
     func testAMacThatTakesOnlyAModel() async throws {
         mac.supportsModeChoice = false

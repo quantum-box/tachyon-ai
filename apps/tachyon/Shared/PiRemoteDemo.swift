@@ -69,8 +69,8 @@ final class PiRemoteDemo {
     }
 
     private func fill() {
-        mac.folders = [["path": "/Users/me/git/pi-rs", "name": "pi-rs"],
-                       ["path": "/Users/me/git/tachyon-ai/apps/tachyon", "name": "tachyon"],
+        mac.folders = [["path": "/Users/me/git/pi-rs", "name": "pi-rs", "new_worktree": true],
+                       ["path": "/Users/me/git/tachyon-ai/apps/tachyon", "name": "tachyon", "new_worktree": true],
                        ["path": "/Users/me/git/pi-rs/.claude/worktrees/session-resume-9599b0", "name": "session-resume-9599b0"],
                        ["path": "/Users/me/git/library", "name": "library"],
                        ["path": "/Users/me", "name": "me"]]

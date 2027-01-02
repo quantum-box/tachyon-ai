@@ -16,6 +16,8 @@ struct PiRemoteNewSessionScreen: View {
     @State private var namingBranch = false
     /// Opened to speak. Recording starts later, after the permission.
     @State private var spoken = false
+    /// Kept for the next session, as people tend to work one way.
+    @AppStorage("workspace.newWorktree") private var prefersWorktree = false
     @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -39,6 +41,7 @@ struct PiRemoteNewSessionScreen: View {
         guard let path = draft.folder else { return nil }
         return connection?.folders.first { $0.path == path }
     }
+    private var worktree: Bool { prefersWorktree && folder?.newWorktree == true }
     private var canSend: Bool {
         guard !draft.submitting, library.unlocked, library.presented,
               (dictation?.phase ?? .idle) == .idle, !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
@@ -164,7 +167,7 @@ struct PiRemoteNewSessionScreen: View {
             ScrollView {
                 VStack(alignment: .trailing, spacing: 4) {
                     HomeBubble(text: draft.text).opacity(0.6)
-                    Text("開始しています…").font(.caption).foregroundStyle(.secondary)
+                    Text(!isCloud && worktree ? "worktree を作って開始しています…" : "開始しています…").font(.caption).foregroundStyle(.secondary)
                 }
                 .homeColumn().padding(.vertical, 16)
             }
@@ -221,53 +224,79 @@ struct PiRemoteNewSessionScreen: View {
 
     /// Who does the work, and where it happens.
     private var place: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                if isCloud || connection?.supportsModelChoice == true || draft.agent != .pi {
-                    Menu {
-                        Picker("エージェント", selection: Binding(get: { draft.agent }, set: { draft.select($0) })) {
-                            ForEach(isCloud ? WorkAgent.cloud : WorkAgent.allCases, id: \.self) { agent in
-                                Label(agent.name, image: agent.icon).tag(agent)
-                            }
-                        }
-                    } label: {
-                        chip(draft.agent.name) { Image(draft.agent.icon).resizable().scaledToFit().frame(width: 16, height: 16) }
-                    }.plainMenu().accessibilityLabel("エージェント: \(draft.agent.name)")
-                }
-                Menu {
-                    ForEach(library.macs) { mac in
-                        Button { draft.select(.mac(mac.id)) } label: {
-                            Label(mac.label, systemImage: draft.computer == .mac(mac.id) ? "checkmark" : "laptopcomputer")
-                        }.disabled(!library.registered(mac))
-                    }
-                    if cloud.api != nil {
-                        Button { draft.select(.cloud) } label: {
-                            Label("クラウド", systemImage: isCloud ? "checkmark" : "cloud")
-                        }.disabled(cloud.permissions?.canStart != true)
-                    }
-                    if library.enabled {
-                        Button("コンピュータを追加", systemImage: "plus") { workspace.pairing = true }
-                    }
-                    Button("コンピュータを管理", systemImage: "desktopcomputer") { library.path.append(.computers) }
-                } label: { chip(isCloud ? "cloud" : "laptopcomputer", name.map { PiRemoteText.line($0) } ?? "コンピュータを選択") }
-                    .plainMenu()
-                    .accessibilityLabel("コンピュータ: \(name ?? "未選択")")
-                Button { sheet = isCloud ? .repositories : .folders } label: {
-                    chip("folder", projectName ?? (isCloud ? "リポジトリを選択" : "フォルダを選択"))
-                }
-                .disabled(isCloud ? cloud.permissions?.canStart != true : connection?.folders.isEmpty != false)
-                .accessibilityLabel("プロジェクト: \(projectName ?? "未選択")")
-                .accessibilityHint(folder.map { PiRemoteText.line($0.shortPath) } ?? "")
-                if isCloud, draft.folder != nil {
-                    Button { namingBranch = true } label: {
-                        chip("arrow.triangle.branch", draft.branch.isEmpty ? "既定のブランチ" : PiRemoteText.line(draft.branch))
-                    }.accessibilityLabel("ブランチ: \(draft.branch.isEmpty ? "既定" : draft.branch)")
-                }
+        // Side by side where they fit. A phone shows all of them in two lines, as nobody looks for
+        // a choice past the edge.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { who; project }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) { who }
+                HStack(spacing: 8) { project }
             }
-            .buttonStyle(.plain).tint(.primary)
-            .padding(.horizontal, 20)
         }
-        .frame(maxWidth: ChatLayout.columnWidth).frame(maxWidth: .infinity)
+        .buttonStyle(.plain).tint(.primary)
+        .padding(.horizontal, 20)
+        .frame(maxWidth: ChatLayout.columnWidth, alignment: .leading).frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var who: some View {
+        if isCloud || connection?.supportsModelChoice == true || draft.agent != .pi {
+            Menu {
+                Picker("エージェント", selection: Binding(get: { draft.agent }, set: { draft.select($0) })) {
+                    ForEach(isCloud ? WorkAgent.cloud : WorkAgent.allCases, id: \.self) { agent in
+                        Label(agent.name, image: agent.icon).tag(agent)
+                    }
+                }
+            } label: {
+                chip(draft.agent.name) { Image(draft.agent.icon).resizable().scaledToFit().frame(width: 16, height: 16) }
+            }.plainMenu().accessibilityLabel("エージェント: \(draft.agent.name)")
+        }
+        Menu {
+            ForEach(library.macs) { mac in
+                Button { draft.select(.mac(mac.id)) } label: {
+                    Label(mac.label, systemImage: draft.computer == .mac(mac.id) ? "checkmark" : "laptopcomputer")
+                }.disabled(!library.registered(mac))
+            }
+            if cloud.api != nil {
+                Button { draft.select(.cloud) } label: {
+                    Label("クラウド", systemImage: isCloud ? "checkmark" : "cloud")
+                }.disabled(cloud.permissions?.canStart != true)
+            }
+            if library.enabled {
+                Button("コンピュータを追加", systemImage: "plus") { workspace.pairing = true }
+            }
+            Button("コンピュータを管理", systemImage: "desktopcomputer") { library.path.append(.computers) }
+        } label: { chip(isCloud ? "cloud" : "laptopcomputer", name.map { PiRemoteText.line($0) } ?? "コンピュータを選択") }
+            .plainMenu()
+            .accessibilityLabel("コンピュータ: \(name ?? "未選択")")
+    }
+
+    @ViewBuilder private var project: some View {
+        Button { sheet = isCloud ? .repositories : .folders } label: {
+            chip("folder", projectName ?? (isCloud ? "リポジトリを選択" : "フォルダを選択"))
+        }
+        .disabled(isCloud ? cloud.permissions?.canStart != true : connection?.folders.isEmpty != false)
+        .accessibilityLabel("プロジェクト: \(projectName ?? "未選択")")
+        .accessibilityHint(folder.map { PiRemoteText.line($0.shortPath) } ?? "")
+        if !isCloud, folder?.newWorktree == true {
+            Menu {
+                Picker("作業する場所", selection: $prefersWorktree) {
+                    Label("このフォルダで作業", systemImage: "folder").tag(false)
+                    Label("新しい worktree で作業", systemImage: "arrow.triangle.branch").tag(true)
+                }
+            } label: {
+                chip("arrow.triangle.branch", worktree ? "新しい worktree" : "このフォルダ")
+            }
+            .plainMenu()
+            // A long name of a folder is cut first.
+            .layoutPriority(1)
+            .accessibilityLabel("作業する場所: \(worktree ? "新しい worktree" : "このフォルダ")")
+            .accessibilityHint("新しい worktree は、既定のブランチの最新から作ります")
+        }
+        if isCloud, draft.folder != nil {
+            Button { namingBranch = true } label: {
+                chip("arrow.triangle.branch", draft.branch.isEmpty ? "既定のブランチ" : PiRemoteText.line(draft.branch))
+            }.accessibilityLabel("ブランチ: \(draft.branch.isEmpty ? "既定" : draft.branch)")
+        }
     }
 
     private func chip(_ symbol: String, _ title: String) -> some View {
@@ -361,6 +390,7 @@ struct PiRemoteNewSessionScreen: View {
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let mac = connection
         let path = folder?.path
+        let worktree = worktree
         // The computer has its own default for pi-rs.
         let model = draft.agent == .pi ? draft.model : self.model
         draft.notice = nil
@@ -375,7 +405,8 @@ struct PiRemoteNewSessionScreen: View {
                     guard mode != .auto || verified != nil, library.unlocked, library.presented,
                           library.connections[mac.mac.id] === mac, library.path.last == .new,
                           workspace.request === draft else { return }
-                    let id = try await mac.create(folder: path, text: text, model: model, mode: mode, verifiedUntil: verified)
+                    let id = try await mac.create(folder: path, text: text, model: model, mode: mode,
+                                                  worktree: worktree, verifiedUntil: verified)
                     workspace.finish(draft, path: [.mac(mac.mac.id), .session(id)], in: library)
                 } else if isCloud, let api = cloud.api, let permissions = cloud.permissions, let url = draft.folder,
                           library.unlocked, library.presented, library.path.last == .new, workspace.request === draft {
