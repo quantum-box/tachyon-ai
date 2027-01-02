@@ -485,11 +485,15 @@ struct PiRemoteFolderPicker: View {
     @Bindable var connection: PiRemoteConnection
     let selected: PiRemoteFolder?
     let choose: (PiRemoteFolder) -> Void
-    /// The app runs on this Mac, so it can pick a folder here and add it.
+    /// The computer supports adding a folder from the app.
     var canAdd = false
+    /// The app runs on this Mac, so it can pick a folder here instead of asking for a path.
+    var picksLocalFolder = false
     @State private var search = ""
     @State private var adding = false
     @State private var addError: String?
+    @State private var askingPath = false
+    @State private var path = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -500,6 +504,13 @@ struct PiRemoteFolderPicker: View {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(addError ?? "")
+            }
+            .alert("フォルダを追加", isPresented: $askingPath) {
+                TextField("/Users/.../folder", text: $path)
+                Button("追加") { addFolder(path) }
+                Button("キャンセル", role: .cancel) { path = "" }
+            } message: {
+                Text("このコンピュータのフォルダの絶対パスを入力してください。")
             }
     }
 
@@ -525,18 +536,24 @@ struct PiRemoteFolderPicker: View {
         .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
-            #if os(macOS)
             if canAdd {
                 ToolbarItem(placement: .primaryAction) {
-                    Button("フォルダを追加…", action: addFolder).disabled(adding)
+                    Button("フォルダを追加…") {
+                        #if os(macOS)
+                        if picksLocalFolder {
+                            pickLocalFolder()
+                            return
+                        }
+                        #endif
+                        askingPath = true
+                    }.disabled(adding)
                 }
             }
-            #endif
         }
     }
 
     #if os(macOS)
-    private func addFolder() {
+    private func pickLocalFolder() {
         guard canAdd, !adding else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -546,12 +563,24 @@ struct PiRemoteFolderPicker: View {
         panel.prompt = "このフォルダを使う"
         panel.message = "エージェントが作業するフォルダを選んでください。"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        addFolder(url.path)
+    }
+    #endif
+
+    private func addFolder(_ path: String) {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canAdd, !adding, !trimmed.isEmpty else { return }
+        let known = Set(connection.folders.map(\.path))
         adding = true
         Task {
             defer { adding = false }
             do {
-                let folders = try await connection.addFolder(url.path)
-                if let picked = folders.first(where: { Self.sameFolder($0.path, url) }) {
+                let folders = try await connection.addFolder(trimmed)
+                let picked = folders.first { !known.contains($0.path) && Self.sameFolder($0.path, trimmed) }
+                    ?? folders.first { Self.sameFolder($0.path, trimmed) }
+                    ?? folders.first { !known.contains($0.path) }
+                if let picked {
+                    self.path = ""
                     choose(picked)
                     dismiss()
                 }
@@ -561,11 +590,10 @@ struct PiRemoteFolderPicker: View {
         }
     }
 
-    private static func sameFolder(_ path: String, _ url: URL) -> Bool {
+    private static func sameFolder(_ path: String, _ other: String) -> Bool {
         URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
-            == url.resolvingSymlinksInPath().standardizedFileURL.path
+            == URL(fileURLWithPath: other).resolvingSymlinksInPath().standardizedFileURL.path
     }
-    #endif
 
     @ViewBuilder private func section(_ title: String, _ folders: [PiRemoteFolder]) -> some View {
         if !folders.isEmpty {

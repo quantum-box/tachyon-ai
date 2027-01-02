@@ -42,10 +42,10 @@ struct PiRemoteNewSessionScreen: View {
         return connection?.folders.first { $0.path == path }
     }
     private var worktree: Bool { prefersWorktree && folder?.newWorktree == true }
-    /// This Mac can add one of its folders even before it has any session.
+    /// The computer can add a folder from the app, even before it has any session.
     private var canAddFolder: Bool {
         guard !isCloud, let connection else { return false }
-        return library.isLocal(connection.mac) && connection.supportsFolderAdd
+        return connection.supportsFolderAdd
     }
     private var canChooseFolder: Bool {
         guard !isCloud, let connection else { return false }
@@ -102,7 +102,7 @@ struct PiRemoteNewSessionScreen: View {
                         if picked != folder { draft.model = nil }
                         draft.folder = picked.path
                         library.choices.choose(draft.computer, folder: picked.path)
-                    }, canAdd: library.isLocal(connection.mac) && connection.supportsFolderAdd)
+                    }, canAdd: canAddFolder, picksLocalFolder: library.isLocal(connection.mac))
                 }
             case .models:
                 if let folder, let connection {
