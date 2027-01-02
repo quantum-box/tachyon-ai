@@ -7,15 +7,18 @@ struct PiRemoteApprovalRules: Equatable {
 
     let allowOnce: Button
     let allowSession: Button
+    let allowAlways: Button
     let deny: Button
 
-    /// `complete` and `canAllowSession` are the Mac's. `seenAll` is whether the
+    /// `complete`, `canAllowSession` and `canAllowAlways` are the Mac's. `seenAll` is whether the
     /// end of the command and the diff has been on screen.
-    init(complete: Bool, canAllowSession: Bool, seenAll: Bool, expired: Bool, connected: Bool, answering: Bool) {
+    init(complete: Bool, canAllowSession: Bool, canAllowAlways: Bool, seenAll: Bool, expired: Bool,
+         connected: Bool, answering: Bool) {
         let ready = connected && !answering
         let allow: Button = !complete ? .absent : seenAll && !expired && ready ? .enabled : .disabled
         allowOnce = allow
         allowSession = canAllowSession ? allow : .absent
+        allowAlways = canAllowAlways ? allow : .absent
         deny = ready ? .enabled : .disabled
     }
 
@@ -23,6 +26,7 @@ struct PiRemoteApprovalRules: Equatable {
         switch decision {
         case .allowOnce: allowOnce == .enabled
         case .allowSession: allowSession == .enabled
+        case .allowAlways: allowAlways == .enabled
         case .deny: deny == .enabled
         }
     }

@@ -314,6 +314,17 @@ class MacScreenTest {
         preferences.edit().clear().commit()
     }
 
+    @Test fun anAllowedCommandIsTakenBack() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithContentDescription("常に許可したコマンド").performClick()
+        ui.onNodeWithText("cargo test --offline").assertIsDisplayed()
+        ui.onNodeWithText("取り消す").performClick()
+        ui.onNodeWithText("常に許可したコマンドはありません").assertIsDisplayed()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithText("作業を依頼する").assertIsDisplayed()
+    }
+
     @Test fun theCardAnswersWithoutOpeningTheReview() {
         openSession()
         ui.onNodeWithText("edit · ", substring = true).performScrollTo()

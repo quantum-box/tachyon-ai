@@ -192,6 +192,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             work.newCloud -> work.newCloud = false
             work.cloudKey != null -> work.cloudKey = null
             work.archive -> work.archive = false
+            work.allowed -> work.allowed = false
             work.management -> {
                 if (directory.digits != null) { directory.close(); directory.refresh() }
                 work.management = false
@@ -266,6 +267,7 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             cloud != null && (work.cloudKey != null || work.newCloud) -> {
                 CloudScreen(chat, cloud, work, exit, archive = { moveCloud(cloud, it) }, verify = access::enter)
             }
+            work.allowed -> WorkspaceAllowed(work, exit)
             work.archive -> WorkspaceArchive(chat, work, archivedCloud, exit) { moveCloud(requireNotNull(archivedCloud), it) }
             else -> {
                 WorkspaceHome(chat, work, cloud, refresh = { work.refresh(); reloadCloud() }, more = { reloadCloud(true) },
@@ -890,7 +892,10 @@ private fun ApprovalCard(mac: MacController, session: MacSession, approval: Appr
                 if (!approval.fitsCard) CardButton(if (approval.complete) "全文を見て許可" else "内容を見る", true,
                     colors.secondaryContainer, colors.onSecondaryContainer, action = open)
                 else {
-                    if (session.canAllowSession(approval)) CardButton("セッション中許可",
+                    // One of them, so that the buttons stay in a row. The dialog has both.
+                    if (approval.always) CardButton("常に許可", approval.allows(Decision.Always, ready, seen, true, now),
+                        colors.secondaryContainer, colors.onSecondaryContainer, Approval.ALWAYS) { allow(Decision.Always) }
+                    else if (session.canAllowSession(approval)) CardButton("セッション中許可",
                         approval.allows(Decision.Session, ready, seen, true, now),
                         colors.secondaryContainer, colors.onSecondaryContainer, approval.sessionLabel) { allow(Decision.Session) }
                     CardButton("今回だけ許可", approval.allows(Decision.Once, ready, seen, true, now),
@@ -949,15 +954,22 @@ private fun Review(mac: MacController, session: MacSession, approval: Approval, 
         Column(horizontalAlignment = Alignment.End) {
             if (!seen) Text("最後までスクロールしてください。", style = MaterialTheme.typography.labelSmall)
             if (approval.complete) {
-                for (decision in listOf(Decision.Once, Decision.Session)) {
+                for (decision in listOf(Decision.Once, Decision.Session, Decision.Always)) {
                     if (decision == Decision.Session && !session.canAllowSession(approval)) continue
+                    if (decision == Decision.Always && !approval.always) continue
                     TextButton(enabled = approval.allows(decision, mac.online && !mac.busy, seen, true, now),
                         onClick = {
                             access.verify {
                                 mac.answer(session, approval, decision, seen, true)
                                 close()
                             }
-                        }) { Text(if (decision == Decision.Once) "今回だけ許可" else approval.sessionLabel) }
+                        }) {
+                            Text(when (decision) {
+                                Decision.Session -> approval.sessionLabel
+                                Decision.Always -> Approval.ALWAYS
+                                else -> "今回だけ許可"
+                            })
+                        }
                 }
             }
             // Below the others: beside them, a long label would lie over it.

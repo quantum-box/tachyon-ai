@@ -762,7 +762,15 @@ private struct PiRemoteApprovalCard: View {
         if !approval.fitsCard {
             button(approval.complete ? "全文を見て許可" : "内容を見る", HomeStyle.fill, HomeStyle.ink) { open() }
         } else {
-            if rules.allowSession != .absent {
+            // One of them, so that the buttons stay in a row. The screen has both.
+            if rules.allowAlways != .absent {
+                button("常に許可", HomeStyle.fill, HomeStyle.ink) {
+                    await connection.answer(approval, .allowAlways, seenAll: seen, verifier: verifier)
+                }
+                .accessibilityLabel(PiRemoteApproval.alwaysTitle)
+                .help(PiRemoteApproval.alwaysTitle)
+                .disabled(rules.allowAlways != .enabled)
+            } else if rules.allowSession != .absent {
                 button("セッション中許可", HomeStyle.fill, HomeStyle.ink) {
                     await connection.answer(approval, .allowSession, seenAll: seen, verifier: verifier)
                 }
@@ -930,6 +938,7 @@ struct PiRemoteApprovalScreen: View {
                 }
                 button("今回だけ許可", .allowOnce, rules.allowOnce)
                 button(approval.sessionTitle, .allowSession, rules.allowSession)
+                button(PiRemoteApproval.alwaysTitle, .allowAlways, rules.allowAlways)
                 // The Bot gives its own work the next instruction.
                 if connection.transcript?.session.bot == nil {
                     TextField("\(connection.agentName) への指示（任意）", text: $instruction, axis: .vertical)

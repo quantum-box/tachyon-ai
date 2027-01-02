@@ -29,7 +29,7 @@ internal enum class MacMode(val value: String, val label: String) {
 }
 
 internal enum class Decision(val value: String) {
-    Once("allow_once"), Session("allow_session"), Deny("deny")
+    Once("allow_once"), Session("allow_session"), Always("allow_always"), Deny("deny")
 }
 
 internal class Approval(row: JSONObject) {
@@ -42,6 +42,8 @@ internal class Approval(row: JSONObject) {
     val complete = row.opt("complete") == true && !tool.isNullOrBlank() && folder != null &&
         detail != null && (row.isNull("diff") || diff != null)
     val session = row.opt("can_allow_session") == true
+    /** The very same command in the same folder, also in later sessions. */
+    val always = row.opt("can_allow_always") == true
     /** Why the agent wants it, in its own words. Nobody checked them. */
     val reason = (row.opt("reason") as? String)?.takeIf { it.isNotBlank() }
     /** A permission for the session covers changes to files, or only this very command. */
@@ -53,7 +55,15 @@ internal class Approval(row: JSONObject) {
 
     fun allows(decision: Decision, current: Boolean, seen: Boolean, verified: Boolean, now: Long): Boolean =
         current && (decision == Decision.Deny ||
-            (complete && seen && expires > now && verified && (decision != Decision.Session || session)))
+            (complete && seen && expires > now && verified && when (decision) {
+                Decision.Session -> session
+                Decision.Always -> always
+                else -> true
+            }))
+
+    companion object {
+        const val ALWAYS = "このフォルダの同じコマンドは常に許可"
+    }
 }
 
 internal data class MacItem(

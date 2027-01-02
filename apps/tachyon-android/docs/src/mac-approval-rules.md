@@ -1,6 +1,6 @@
 # Mac への回答
 
-iOS の `PiRemoteApprovalRules` と `PiRemoteConnection.answer` に合わせる。`current` は接続、セッション、要求の内容が一致し、別の回答を送っていないことを表す。`permitted` は一度だけの許可、または承認制で Mac がセッション単位の許可を提供した場合に成立する。AI確認で承認が必要な操作は1回ごとに確認する。
+iOS の `PiRemoteApprovalRules` と `PiRemoteConnection.answer` に合わせる。`current` は接続、セッション、要求の内容が一致し、別の回答を送っていないことを表す。`permitted` は一度だけの許可、承認制で Mac がセッション単位の許可を提供した場合、または Mac が「常に許可」を提供した場合に成立する。AI確認で承認が必要な操作は、「常に許可」にしたコマンドを除いて1回ごとに確認する。「常に許可」は同じフォルダの一字一句同じコマンドだけを対象とし、覚えて照合するのは Mac 側。
 
 本人確認の前にも同じ条件を確認する。この時点では本人確認が可能なら認証を開始できる。認証後に接続、内容、期限、現在のモードで許可できる範囲を再確認する。拒否に追加の本人確認は要らない。拒否には、代わりにしてほしいことを添えられる。拒否が届いた後に普通の依頼として送り、届かなければ入力欄に残す。
 
@@ -15,7 +15,7 @@ iOS の `PiRemoteApprovalRules` と `PiRemoteConnection.answer` に合わせる�
 | A2 | 止める | 操作内容の一部が欠けている | 対象と許可条件を送信直前に確認する | 既存。PiRemoteApprovalRules.swift, PiRemoteConnection.answer |
 | A3 | 止める | コマンドと差分を末尾まで表示していない | 対象と許可条件を送信直前に確認する | 既存。PiRemoteApprovalRules.swift, PiRemoteConnection.answer |
 | A4 | 止める | 期限が切れた | 対象と許可条件を送信直前に確認する | 既存。PiRemoteApprovalRules.swift, PiRemoteConnection.answer |
-| A5 | 止める | 現在の実行モードまたは Mac の要求がセッション全体の許可を認めない | AI確認では1回ごとに操作を確認する | 既存。MacSession.canAllowSession, MacController.answer |
+| A5 | 止める | 現在の実行モードまたは Mac の要求が、選んだ範囲の許可を認めない | AI確認ではセッション全体を許可できない。「常に許可」は Mac が提供したコマンドだけに出す | 既存。MacSession.canAllowSession, MacController.answer |
 | A6 | 止める | 本人確認が無効 | 対象と許可条件を送信直前に確認する | 既存。PiRemoteApprovalRules.swift, PiRemoteConnection.answer |
 <!-- /rules:answer -->
 

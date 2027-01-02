@@ -67,6 +67,9 @@ private class DemoMac : Macs {
     } + listOf(
         obj("provider" to "google", "id" to "gemini-3-pro", "name" to "Gemini 3 Pro"),
     )
+    private val allowed = mutableListOf(
+        obj("id" to "r1", "folder" to PI, "command" to "cargo test --offline", "created_at" to 0),
+    )
     private val sessions = mutableListOf(
         DemoSession("1", PROJECT, "README に起動手順を追加", agent = "claude-code").apply {
             add("user", "README に Android の起動手順を追加してください。")
@@ -167,7 +170,7 @@ private class DemoMac : Macs {
             val result = JSONObject()
             when (method) {
                 "hello" -> {
-                    result.put("protocol", 1).put("aiReview", true).put("model_selection", true).put("mode_selection", true).put("session_archive", true).put("folders", JSONArray(listOf(PROJECT, PI).map {
+                    result.put("protocol", 1).put("aiReview", true).put("model_selection", true).put("mode_selection", true).put("session_archive", true).put("allow_always", true).put("folders", JSONArray(listOf(PROJECT, PI).map {
                         obj("path" to it, "name" to it.substringAfterLast('/'), "new_worktree" to true)
                     }))
                     update(obj("type" to "power", "power" to obj("percent" to 78, "plugged" to false)))
@@ -183,6 +186,8 @@ private class DemoMac : Macs {
                     session.prompt(text)
                     result.put("session", session.id)
                 }
+                "rules.list" -> result.put("rules", JSONArray(allowed))
+                "rules.remove" -> allowed.removeAll { it.getString("id") == params.getString("rule") }
                 "models.list", "models.forFolder" -> result.put("models", JSONArray(models)).put("current", models.first())
                 else -> with(sessions.first { it.id == params.getString("session") }) {
                     when (method) {

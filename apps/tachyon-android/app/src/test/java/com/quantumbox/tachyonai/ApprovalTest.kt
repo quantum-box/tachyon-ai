@@ -24,6 +24,21 @@ class ApprovalTest {
         }
     }
 
+    @Test fun aCommandIsAllowedForGoodOnlyWhenTheMacOffersIt() {
+        fun allows(approval: Approval, current: Boolean = true, seen: Boolean = true, verified: Boolean = true, now: Long = 99) =
+            approval.allows(Decision.Always, current, seen, verified, now)
+        assertFalse(allows(Approval(row().put("can_allow_session", true))))
+        assertFalse(allows(Approval(row().put("can_allow_always", "true"))))
+        val offered = row().put("can_allow_always", true)
+        assertTrue(allows(Approval(offered)))
+        assertFalse(Approval(offered).allows(Decision.Session, true, true, true, 99))
+        assertFalse(allows(Approval(offered), current = false))
+        assertFalse(allows(Approval(offered), seen = false))
+        assertFalse(allows(Approval(offered), verified = false))
+        assertFalse(allows(Approval(offered), now = 100))
+        assertFalse(allows(Approval(offered.put("complete", false))))
+    }
+
     @Test fun aReasonIsOnlyShownWhenThereIsOne() {
         assertNull(Approval(row()).reason)
         assertNull(Approval(row().put("reason", JSONObject.NULL)).reason)

@@ -325,10 +325,11 @@ final class PiRemoteToolGroupTests: XCTestCase {
 
 final class PiRemoteApprovalTests: XCTestCase {
     func testEveryCombinationOfTheRules() {
-        for bits in 0..<64 {
-            let on = (0..<6).map { bits & (1 << $0) != 0 }
+        for bits in 0..<128 {
+            let on = (0..<7).map { bits & (1 << $0) != 0 }
             let (complete, session, seen, expired, connected, answering) = (on[0], on[1], on[2], on[3], on[4], on[5])
-            let rules = PiRemoteApprovalRules(complete: complete, canAllowSession: session, seenAll: seen,
+            let always = on[6]
+            let rules = PiRemoteApprovalRules(complete: complete, canAllowSession: session, canAllowAlways: always, seenAll: seen,
                                               expired: expired, connected: connected, answering: answering)
             let note = "\(on)"
             XCTAssertEqual(rules.allowOnce == .absent, !complete, note)
@@ -336,6 +337,8 @@ final class PiRemoteApprovalTests: XCTestCase {
             let mayAllow = complete && seen && !expired && connected && !answering
             XCTAssertEqual(rules.allows(.allowOnce), mayAllow, note)
             XCTAssertEqual(rules.allows(.allowSession), mayAllow && session, note)
+            XCTAssertEqual(rules.allowAlways == .absent, !(complete && always), note)
+            XCTAssertEqual(rules.allows(.allowAlways), mayAllow && always, note)
             XCTAssertEqual(rules.allows(.deny), connected && !answering, note)
             XCTAssertNotEqual(rules.deny, .absent, note)
         }
@@ -1100,6 +1103,42 @@ final class PiRemoteConnectionTests: XCTestCase {
         })
         await connection.answer(approval, .allowSession, seenAll: true, verifier: changed)
         XCTAssertEqual(count("approval.answer"), 0)
+    }
+
+    func testACommandIsAllowedForGoodUntilItIsTakenBack() async throws {
+        let connection = try await open()
+        for (id, always) in [("p", false), ("q", true)] {
+            mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval(id, detail: "make", always: always)], in: "s1")
+            mac.approvals["s1", default: []].append(PiRemoteFakeMac.approval(id, detail: "make", always: always))
+        }
+        await eventually("approvals") { connection.transcript?.approvals.count == 2 }
+        let approvals = try XCTUnwrap(connection.transcript?.approvals)
+        await connection.answer(approvals[0], .allowAlways, seenAll: true, verifier: library.verifier)
+        await connection.answer(approvals[1], .allowAlways, seenAll: false, verifier: library.verifier)
+        XCTAssertEqual(count("approval.answer"), 0)
+        // Also in AI review, which has no permission for a session.
+        XCTAssertEqual(connection.transcript?.mode, .ai)
+        await connection.answer(approvals[1], .allowAlways, seenAll: true, verifier: library.verifier)
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(mac.rules.count, 1)
+        XCTAssertNil(connection.allowed)
+        try await connection.refreshAllowed()
+        let rule = try XCTUnwrap(connection.allowed?.first)
+        XCTAssertEqual(rule.command, "make")
+        try await connection.forget(rule)
+        XCTAssertEqual(connection.allowed, [])
+        XCTAssertTrue(mac.rules.isEmpty)
+        // Another phone was faster.
+        try await connection.forget(rule)
+    }
+
+    func testAnOlderMacIsNotAskedForAllowedCommands() async throws {
+        mac.supportsAllowAlways = false
+        let connection = try await open()
+        do { try await connection.refreshAllowed(); XCTFail("an older Mac") } catch {
+            XCTAssertEqual(error as? PiRemoteFailure, .version)
+        }
+        XCTAssertEqual(count("rules.list"), 0)
     }
 
     func testAConversationOpenAtTheComputerGoesOnInACopy() async throws {

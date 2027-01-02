@@ -23,6 +23,8 @@ class MacControllerTest {
         var modelGaps = false
         var modeChoice = false
         var archive = false
+        var always = false
+        val rules = mutableListOf<JSONObject>()
         var refuse: String? = null
         var listed = listOf("s")
         val away = mutableListOf<String>()
@@ -82,6 +84,16 @@ class MacControllerTest {
                     if (modelChoice) put("model_selection", true)
                     if (modeChoice) put("mode_selection", true)
                     if (archive) put("session_archive", true)
+                    if (always) put("allow_always", true)
+                }
+                "rules.list" -> JSONObject().put("rules", org.json.JSONArray(rules))
+                "rules.remove" -> {
+                    val rule = message.getJSONObject("params").getString("rule")
+                    if (!rules.removeAll { it.getString("id") == rule }) {
+                        inbox.send(JSONObject().put("id", message.getString("id")).put("error", JSONObject().put("code", "not_found")))
+                        return
+                    }
+                    JSONObject()
                 }
                 "session.create", "session.createWithModel" -> {
                     creates.add(message.getJSONObject("params"))
@@ -381,6 +393,39 @@ class MacControllerTest {
         assertEquals(1, host.calls.count { it == "session.close" })
         assertEquals(2, failures.size)
         assertNull(mac.problem)
+    }
+
+    @Test fun allowedCommandsAreListedAndTakenBack() = runTest {
+        val host = Host().apply { always = true }
+        for (id in listOf("a", "b")) host.rules += JSONObject("""{"id":"$id","folder":"/p","command":"make $id","created_at":1}""")
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        assertNull(mac.allowed)
+        assertNull(mac.loadAllowed())
+        assertEquals(listOf("make a", "make b"), mac.allowed?.map { it.command })
+        val (a, b) = mac.allowed!!
+        mac.forget(a) { fail(it) }
+        runCurrent()
+        assertEquals(listOf(b), mac.allowed)
+        // Another phone was faster.
+        host.rules.clear()
+        mac.forget(b) { fail(it) }
+        runCurrent()
+        assertEquals(emptyList<MacAllowed>(), mac.allowed)
+        mac.close()
+        assertFalse(mac.supportsAllowAlways)
+    }
+
+    @Test fun anOlderMacIsNotAskedForAllowedCommands() = runTest {
+        val host = Host()
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        assertNull(mac.loadAllowed())
+        assertNull(mac.allowed)
+        assertFalse("rules.list" in host.calls)
+        mac.close()
     }
 
     @Test fun anOlderMacIsNotAskedToArchive() = runTest {

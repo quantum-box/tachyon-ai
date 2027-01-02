@@ -104,6 +104,8 @@ final class PiRemoteFakeMac {
     var supportsModelChoice = true
     var supportsModeChoice = true
     var supportsArchive = true
+    var supportsAllowAlways = true
+    var rules: [[String: Any]] = []
     var archived: Set<String> = []
     /// Where the phones take notices, by key.
     private(set) var tokens: [String: String] = [:]
@@ -316,6 +318,7 @@ final class PiRemoteFakeMac {
             if supportsModelChoice { hello["model_selection"] = true }
             if supportsModeChoice { hello["mode_selection"] = true }
             if supportsArchive { hello["session_archive"] = true }
+            if supportsAllowAlways { hello["allow_always"] = true }
             return hello
         case "sessions.list":
             let wanted = request.params["archived"] as? Bool == true
@@ -393,7 +396,19 @@ final class PiRemoteFakeMac {
             guard request.params["decision"] as? String == "deny" || request.params["verified"] as? Bool == true else {
                 throw Refusal(code: "invalid")
             }
+            if request.params["decision"] as? String == "allow_always",
+               let asked = approvals[id]?.first(where: { $0["id"] as? String == approval }) {
+                guard asked["can_allow_always"] as? Bool == true else { throw Refusal(code: "invalid") }
+                rules.insert(["id": approval ?? "", "folder": asked["folder"] ?? "", "command": asked["detail"] ?? "",
+                              "created_at": 0], at: 0)
+            }
             approvals[id]?.removeAll { $0["id"] as? String == approval }
+            return [:]
+        case "rules.list": return ["rules": rules]
+        case "rules.remove":
+            let count = rules.count
+            rules.removeAll { $0["id"] as? String == request.params["rule"] as? String }
+            guard rules.count < count else { throw Refusal(code: "not_found") }
             return [:]
         case "join.answer":
             guard let asking, request.params["join"] as? String == asking["id"] else { throw Refusal(code: "not_found") }
@@ -426,10 +441,10 @@ final class PiRemoteFakeMac {
     }
 
     static func approval(_ id: String, detail: String = "rm -rf target", diff: String? = nil, complete: Bool = true,
-                         session: Bool = false, reason: String? = nil, lasts: Double = 600) -> [String: Any] {
+                         session: Bool = false, always: Bool = false, reason: String? = nil, lasts: Double = 600) -> [String: Any] {
         ["id": id, "tool": diff == nil ? "bash" : "edit", "title": detail, "detail": detail,
          "diff": (diff as Any?) ?? NSNull(), "folder": "/Users/me/git/pi-rs", "complete": complete,
-         "can_allow_session": session, "reason": (reason as Any?) ?? NSNull(), "expires_at": (Date().timeIntervalSince1970 + lasts) * 1000]
+         "can_allow_session": session, "can_allow_always": always, "reason": (reason as Any?) ?? NSNull(), "expires_at": (Date().timeIntervalSince1970 + lasts) * 1000]
     }
 
     /// The request of a new device that the paired ones are told of.
