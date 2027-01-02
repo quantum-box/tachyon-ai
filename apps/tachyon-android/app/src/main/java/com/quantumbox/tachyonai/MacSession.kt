@@ -46,6 +46,10 @@ internal class Approval(row: JSONObject) {
     val reason = (row.opt("reason") as? String)?.takeIf { it.isNotBlank() }
     /** A permission for the session covers changes to files, or only this very command. */
     val changesFile = tool == "edit" || tool == "write"
+    val sessionLabel = if (changesFile) "このセッションでは許可" else "同じコマンドはこのセッション中許可"
+    /** Short enough to read to its end in the card of the conversation. */
+    val fitsCard = complete && listOf(reason.orEmpty(), detail.orEmpty(), diff.orEmpty()).joinToString("\n")
+        .let { text -> text.length <= 4000 && text.count { it == '\n' } < 60 }
 
     fun allows(decision: Decision, current: Boolean, seen: Boolean, verified: Boolean, now: Long): Boolean =
         current && (decision == Decision.Deny ||

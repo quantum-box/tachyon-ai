@@ -233,6 +233,12 @@ struct PiRemoteApproval: Decodable, Hashable, Identifiable, Sendable {
 
     /// A permission for the session covers changes to files, or only this very command.
     var changesFile: Bool { ["edit", "write"].contains(tool) }
+    var sessionTitle: String { changesFile ? "このセッションでは許可" : "同じコマンドはこのセッション中許可" }
+    /// Short enough to read to its end in the card of the conversation.
+    var fitsCard: Bool {
+        let text = [title, reason ?? "", detail, diff ?? ""].joined(separator: "\n")
+        return complete && text.unicodeScalars.count <= 4000 && text.components(separatedBy: "\n").count <= 60
+    }
     var expires: Date { Date(timeIntervalSince1970: expiresAt / 1000) }
 
     private enum Key: String, CodingKey {
