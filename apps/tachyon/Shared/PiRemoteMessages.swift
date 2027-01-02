@@ -454,7 +454,7 @@ struct PiRemoteTranscript: Equatable, Sendable {
         case .approvalDone(let id, let outcome): resolve(id, outcome)
         case .model(let model): self.model = model
         case .mode(let mode): self.mode = mode
-        case .sessions, .power, .unknown: break
+        case .sessions, .power, .join, .unknown: break
         case .broken: return .gap
         }
         seq = number
