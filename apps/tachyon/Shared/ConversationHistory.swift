@@ -161,7 +161,7 @@ struct ConversationHistory<ProjectHeader: View>: View {
         .scrollContentBackground(.hidden)
         #if os(macOS)
         .listStyle(.sidebar)
-        .searchable(text: $search, placement: .sidebar, prompt: "チャット名・Bot 名を検索")
+        .sidebarSearch($search, prompt: "チャット名・Bot 名を検索")
         .navigationSplitViewColumnWidth(min: 206, ideal: ChatLayout.sidebarWidth, max: 360)
         #else
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "チャット名・Bot 名を検索")

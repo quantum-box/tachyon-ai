@@ -273,12 +273,8 @@ private struct ChatView: View {
                 if workspace.shown { WorkspaceSidebar(workspace: workspace) } else { sidebar }
             }
             .safeAreaBar(edge: .top, spacing: 0) {
-                Picker("表示", selection: $workspace.shown) {
-                    Text("チャット").tag(false)
-                    Text("Workspace").tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden()
-                .padding(.horizontal, 12).padding(.bottom, 8)
+                SidebarTabs(workspace: $workspace.shown)
+                    .padding(.horizontal, 10).padding(.bottom, 8)
             }
             // On the column itself: inside the stack or a branch of it the width is ignored.
             .navigationSplitViewColumnWidth(min: workspace.shown ? 250 : 206,

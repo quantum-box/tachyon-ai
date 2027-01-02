@@ -191,7 +191,7 @@ struct WorkspaceHome: View {
         .listStyle(.sidebar)
         // The glass of the sidebar shows behind the list as behind its bars.
         .scrollContentBackground(.hidden)
-        .searchable(text: $search, placement: .sidebar, prompt: "会話を検索")
+        .sidebarSearch($search, prompt: "会話を検索")
         .overlay {
             if !query.isEmpty && !places.isEmpty && !(list + temporary).contains(where: { found($0, query) }) {
                 ContentUnavailableView.search(text: query)

@@ -38,7 +38,7 @@ final class MacWorkspace {
             library = demo.library
             scripted = true
             state = WorkspaceState()
-            shown = true
+            shown = !ProcessInfo.processInfo.arguments.contains("chats")
             Task { await demo.start() }
             return
         }
