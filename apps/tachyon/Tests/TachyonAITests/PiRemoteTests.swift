@@ -1848,6 +1848,17 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertEqual(again.filter { $0.path == folder }.count, 1)
     }
 
+    func testBrowsingFoldersOfTheMac() async throws {
+        let connection = try await open()
+        let home = try await connection.browseFolders()
+        XCTAssertEqual(home.path, "/Users/me")
+        XCTAssertEqual(home.parent, "/Users")
+        XCTAssertEqual(home.home, "/Users/me")
+        XCTAssertTrue(home.folders.isEmpty)
+        let git = try await connection.browseFolders("/Users/me/git")
+        XCTAssertEqual(git.folders.map(\.path), ["/Users/me/git/pi-rs"])
+    }
+
     func testAnOlderMacIsNotAskedToAddAFolder() async throws {
         mac.supportsFolderAdd = false
         let connection = try await open()
