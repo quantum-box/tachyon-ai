@@ -374,10 +374,10 @@ final class PiRemoteFakeMac {
     }
 
     static func approval(_ id: String, detail: String = "rm -rf target", diff: String? = nil, complete: Bool = true,
-                         session: Bool = false, lasts: Double = 600) -> [String: Any] {
+                         session: Bool = false, reason: String? = nil, lasts: Double = 600) -> [String: Any] {
         ["id": id, "tool": diff == nil ? "bash" : "edit", "title": detail, "detail": detail,
          "diff": (diff as Any?) ?? NSNull(), "folder": "/Users/me/git/pi-rs", "complete": complete,
-         "can_allow_session": session, "expires_at": (Date().timeIntervalSince1970 + lasts) * 1000]
+         "can_allow_session": session, "reason": (reason as Any?) ?? NSNull(), "expires_at": (Date().timeIntervalSince1970 + lasts) * 1000]
     }
 
     func changePower(_ power: [String: Any]?) {

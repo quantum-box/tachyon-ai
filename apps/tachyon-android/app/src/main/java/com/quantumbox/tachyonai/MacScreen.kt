@@ -500,7 +500,8 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Emblem(R.drawable.ic_shield, attention, 36.dp)
                 Column(Modifier.weight(1f)) {
-                    Text("操作を確認する（${session.approvals.size} 件）", fontWeight = FontWeight.Bold)
+                    Text("${session.agent} が確認を待っています" +
+                        if (session.approvals.size > 1) "（ほか ${session.approvals.size - 1} 件）" else "", fontWeight = FontWeight.Bold)
                     (approval.detail?.takeIf { it.isNotBlank() } ?: approval.tool)?.let {
                         Text(visible(it), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -756,6 +757,7 @@ internal fun Code(value: String) {
 private fun Review(mac: MacController, session: MacSession, approval: Approval, access: MacAccess, close: () -> Unit) {
     val scroll = rememberScrollState()
     var seen by remember { mutableStateOf(false) }
+    var instruction by remember { mutableStateOf("") }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(scroll) {
         snapshotFlow { scroll.maxValue != Int.MAX_VALUE && scroll.value == scroll.maxValue }
@@ -769,9 +771,18 @@ private fun Review(mac: MacController, session: MacSession, approval: Approval, 
     }
     AlertDialog(onDismissRequest = close, title = { Text("コンピュータでの操作") }, text = {
         Column(Modifier.verticalScroll(scroll)) {
+            approval.reason?.let {
+                Text("${session.agent} の説明", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer { Text(visible(it), Modifier.padding(bottom = 14.dp)) }
+            }
             Code(listOfNotNull(approval.folder, approval.tool, approval.detail, approval.diff).joinToString("\n\n"))
             if (!approval.complete) Text("内容が不完全です。コンピュータで確認してください。")
             if (now >= approval.expires) Text("確認の期限が切れました。")
+            // The Bot gives its own work the next instruction.
+            if (session.bot == null) OutlinedTextField(instruction, { instruction = it },
+                Modifier.fillMaxWidth().padding(top = 14.dp), maxLines = 4,
+                label = { Text("${session.agent} への指示（任意）") })
         }
     }, confirmButton = {
         Column {
@@ -785,14 +796,18 @@ private fun Review(mac: MacController, session: MacSession, approval: Approval, 
                                 mac.answer(session, approval, decision, seen, true)
                                 close()
                             }
-                        }) { Text(if (decision == Decision.Once) "今回だけ許可" else "セッション中は許可") }
+                        }) { Text(when {
+                            decision == Decision.Once -> "今回だけ許可"
+                            approval.changesFile -> "このセッションでは許可"
+                            else -> "同じコマンドはこのセッション中許可"
+                        }) }
                 }
             }
         }
     }, dismissButton = {
         TextButton(enabled = mac.online && !mac.busy, onClick = {
-            mac.answer(session, approval, Decision.Deny, seen, false)
+            mac.answer(session, approval, Decision.Deny, seen, false, instruction)
             close()
-        }) { Text("拒否") }
+        }) { Text(if (instruction.isBlank()) "拒否" else "拒否して指示を送る") }
     })
 }

@@ -200,6 +200,11 @@ final class PiRemoteConnection {
     }
 
     var online: Bool { status == .online }
+    /// Who works in the open session. A computer leaves it out for pi-rs.
+    var agentName: String {
+        let word = transcript?.session.agent ?? WorkAgent.pi.word
+        return WorkAgent(word)?.name ?? word
+    }
 
     // MARK: - Connecting
 
@@ -785,6 +790,19 @@ final class PiRemoteConnection {
         } catch {
             if openID == id { notice = PiRemoteFailure.text(error) }
         }
+    }
+
+    /// Refuses, and tells the agent what to do instead. What does not arrive stays in the composer.
+    func refuse(_ approval: PiRemoteApproval, saying text: String, verifier: PiRemoteVerifier) async {
+        guard let id = openID else { return }
+        await answer(approval, .deny, seenAll: false, verifier: verifier)
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, openID == id,
+              let outcome = transcript?.outcomes[approval.id] else { return }
+        let draft = drafts[id] ?? ""
+        drafts[id] = text
+        if outcome == .init(decision: .denied, by: .phone) { await send() }
+        guard !draft.isEmpty else { return }
+        drafts[id] = [draft, drafts[id]].compactMap { $0 }.joined(separator: "\n\n")
     }
 
     /// Keeps what the Mac said, which knows better who answered.

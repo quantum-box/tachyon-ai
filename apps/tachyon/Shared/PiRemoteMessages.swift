@@ -225,12 +225,16 @@ struct PiRemoteApproval: Decodable, Hashable, Identifiable, Sendable {
     let folder: String
     let complete: Bool
     let canAllowSession: Bool
+    /// Why the agent wants it, in its own words. Nobody checked them.
+    let reason: String?
     let expiresAt: Double
 
+    /// A permission for the session covers changes to files, or only this very command.
+    var changesFile: Bool { ["edit", "write"].contains(tool) }
     var expires: Date { Date(timeIntervalSince1970: expiresAt / 1000) }
 
     private enum Key: String, CodingKey {
-        case id, tool, title, detail, diff, folder, complete, canAllowSession, expiresAt
+        case id, tool, title, detail, diff, folder, complete, canAllowSession, reason, expiresAt
     }
 
     init(from decoder: Decoder) throws {
@@ -249,6 +253,9 @@ struct PiRemoteApproval: Decodable, Hashable, Identifiable, Sendable {
         let readable = tool != nil && detail != nil && folder != nil && (!hasDiff || diff != nil)
         complete = readable && (try? c.decode(Bool.self, forKey: .complete)) == true
         canAllowSession = (try? c.decode(Bool.self, forKey: .canAllowSession)) == true
+        reason = (try? c.decode(String.self, forKey: .reason)).flatMap {
+            $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+        }
     }
 }
 

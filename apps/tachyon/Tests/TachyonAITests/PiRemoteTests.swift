@@ -357,6 +357,12 @@ final class PiRemoteApprovalTests: XCTestCase {
         }
         XCTAssertFalse(try approval(whole.replacingOccurrences(of: #""diff":null"#, with: #""diff":[1]"#)).complete)
         XCTAssertFalse(try approval(whole.replacingOccurrences(of: #""can_allow_session":true,"#, with: "")).canAllowSession)
+        XCTAssertNil(try approval(whole).reason)
+        XCTAssertTrue(try approval(whole).changesFile)
+        let asked = whole.replacingOccurrences(of: #""tool":"edit""#, with: #""tool":"bash","reason":"実行しますか？""#)
+        XCTAssertEqual(try approval(asked).reason, "実行しますか？")
+        XCTAssertFalse(try approval(asked).changesFile)
+        XCTAssertNil(try approval(asked.replacingOccurrences(of: "実行しますか？", with: " ")).reason)
         XCTAssertEqual(try approval(whole.replacingOccurrences(of: #","expires_at":5000"#, with: "")).expiresAt, 0)
     }
 
@@ -989,6 +995,23 @@ final class PiRemoteConnectionTests: XCTestCase {
         })
         await connection.answer(approval, .allowSession, seenAll: true, verifier: changed)
         XCTAssertEqual(count("approval.answer"), 0)
+    }
+
+    func testARefusalCanSayWhatToDoInstead() async throws {
+        let connection = try await open()
+        for id in ["p", "q"] {
+            mac.emit(["type": "approval", "approval": PiRemoteFakeMac.approval(id)], in: "s1")
+        }
+        await eventually("approvals") { connection.transcript?.approvals.count == 2 }
+        let approvals = try XCTUnwrap(connection.transcript?.approvals)
+        connection.drafts["s1"] = "書きかけ"
+        await connection.refuse(approvals[0], saying: " ", verifier: library.verifier)
+        XCTAssertEqual(count("session.prompt"), 0)
+        await connection.refuse(approvals[1], saying: "先にテストを書いて", verifier: library.verifier)
+        XCTAssertEqual(count("approval.answer"), 2)
+        XCTAssertEqual(count("session.prompt"), 1)
+        XCTAssertEqual(connection.drafts["s1"], "書きかけ")
+        XCTAssertEqual(asked, 0)
     }
 
     func testTheBatteryIsShownOnlyWhileConnected() async throws {

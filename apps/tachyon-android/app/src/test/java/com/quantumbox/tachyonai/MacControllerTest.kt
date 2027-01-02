@@ -574,6 +574,24 @@ class MacControllerTest {
         mac.close()
     }
 
+    @Test fun aRefusalCanSayWhatToDoInstead() = runTest {
+        for (lost in listOf(false, true)) {
+            val host = Host().apply { failOnPrompt = lost }
+            val mac = MacController(host, backgroundScope) { fail() }
+            mac.connect(host.hosts().single())
+            runCurrent()
+            mac.open("s")
+            runCurrent()
+            mac.drafts["s"] = "書きかけ"
+            val session = mac.session!!
+            mac.answer(session, session.approvals.single(), Decision.Deny, false, false, "先にテストを書いて")
+            runCurrent()
+            assertEquals(listOf("approval.answer", "session.prompt"), host.calls.takeLast(2))
+            assertEquals(if (lost) "書きかけ\n\n先にテストを書いて" else "書きかけ", mac.drafts["s"])
+            mac.close()
+        }
+    }
+
     @Test fun aLostAnswerNeverReplaysAnActionOrClearsTheDraft() = runTest {
         val host = Host().apply { failOnPrompt = true }
         val mac = MacController(host, backgroundScope) { fail() }
