@@ -40,7 +40,10 @@ interface ChatApi {
     suspend fun models(): List<Model>
     suspend fun create(projectId: String? = null): String
     suspend fun history(id: String): List<Event>
-    fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject? = null): Flow<Event>
+    fun execute(
+        id: String, task: String, model: String, effort: String?, project: ChatProject? = null,
+        attachments: List<ChatAttachment> = emptyList(),
+    ): Flow<Event>
     /** What the page of a tool result asks of its own server. */
     suspend fun operateApp(id: String, app: String, body: JSONObject): JSONObject = throw ApiError(BAD_RESPONSE)
 }
@@ -95,7 +98,10 @@ class TachyonApi(
         ) { JSONObject(it.string()) }
     }
 
-    override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?): Flow<Event> {
+    override fun execute(
+        id: String, task: String, model: String, effort: String?, project: ChatProject?,
+        attachments: List<ChatAttachment>,
+    ): Flow<Event> {
         val tools = JSONArray()
         for (name in listOf("web_search", "url_fetch")) {
             tools.put(JSONObject().put("type", "builtin").put("name", name))
@@ -104,6 +110,10 @@ class TachyonApi(
             // The transcript shows the pages of connected services.
             .put("mcp_apps", true)
         project?.applyTo(payload)
+        val files = JSONArray()
+        project?.files?.forEach { files.put(it.attachment()) }
+        attachments.forEach { files.put(it.json()) }
+        if (files.length() > 0) payload.put("attachments", files)
         if (model.supportsReasoning() && effort in listOf("low", "medium", "high")) {
             payload.put("reasoning_effort", effort)
         }

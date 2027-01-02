@@ -93,7 +93,8 @@ internal fun MessageBar(
     chat: Chat, value: String, change: (String) -> Unit, hint: String,
     actionLabel: String, enabled: Boolean, action: () -> Unit, dictate: (String) -> Unit,
     stop: Boolean = false, voiceEnabled: Boolean = true, request: FocusRequester = remember { FocusRequester() },
-    controlsOnFocus: Boolean = false, controls: (@Composable RowScope.() -> Unit)? = null
+    controlsOnFocus: Boolean = false, leading: (@Composable () -> Unit)? = null,
+    controls: (@Composable RowScope.() -> Unit)? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -135,6 +136,7 @@ internal fun MessageBar(
                 }
             }
             Row(Modifier.align(Alignment.BottomEnd), verticalAlignment = Alignment.CenterVertically) {
+                leading?.invoke()
                 VoiceButton(chat, voiceEnabled, dictate)
                 if (showAction) FilledIconButton(onClick = action, enabled = enabled,
                     colors = IconButtonDefaults.filledIconButtonColors(
