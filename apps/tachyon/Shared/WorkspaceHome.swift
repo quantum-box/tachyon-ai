@@ -163,7 +163,7 @@ struct WorkspaceHome: View {
                 let named = Dictionary(grouping: list, by: \.name)
                 LazyVStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        Text("プロジェクト").font(.subheadline.weight(.medium)).accessibilityAddTraits(.isHeader)
+                        Text("プロジェクト").font(.subheadline.weight(.medium)).lineLimit(1).accessibilityAddTraits(.isHeader)
                         Spacer()
                         #if os(macOS)
                         HomeButton(title: "更新", symbol: "arrow.clockwise", surrounded: false) { Task { await refresh() } }

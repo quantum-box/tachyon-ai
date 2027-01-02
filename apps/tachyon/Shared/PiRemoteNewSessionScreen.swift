@@ -201,7 +201,7 @@ struct PiRemoteNewSessionScreen: View {
                     hint("このコンピュータで \(draft.agent.name) を使えません。インストールとサインインを確認してください。")
                     Button { tries += 1 } label: {
                         Text("もう一度確認").font(.footnote.weight(.semibold)).frame(minHeight: ChatLayout.target).contentShape(Rectangle())
-                    }
+                    }.rowButton()
                 }
             }
         } else if !isCloud {

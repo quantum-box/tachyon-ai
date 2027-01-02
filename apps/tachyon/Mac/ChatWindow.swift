@@ -182,6 +182,10 @@ private struct ChatView: View {
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 if workspace.shown { WorkspaceSidebar(workspace: workspace) } else { sidebar }
             }
+            // On the column itself: inside the stack or a branch of it the width is ignored.
+            .navigationSplitViewColumnWidth(min: workspace.shown ? 250 : 206,
+                                            ideal: workspace.shown ? ChatLayout.workspaceWidth : ChatLayout.sidebarWidth,
+                                            max: workspace.shown ? 420 : 360)
         } detail: {
             // A plain panel rather than `.inspector`: the inspector column's real width
             // drifted from the width its content was laid out at, clipping the pane.

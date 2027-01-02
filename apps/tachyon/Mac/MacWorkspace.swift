@@ -92,7 +92,6 @@ struct WorkspaceSidebar: View {
         }
         .foregroundStyle(HomeStyle.ink)
         .piRemotePrivate()
-        .navigationSplitViewColumnWidth(min: 250, ideal: ChatLayout.workspaceWidth, max: 420)
     }
 }
 
