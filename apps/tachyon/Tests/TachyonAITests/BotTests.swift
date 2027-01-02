@@ -363,7 +363,7 @@ final class BotTests: XCTestCase {
 
     func testOnlyAReaderFarFromTheEndIsLedBack() {
         func far(_ y: CGFloat) -> Bool {
-            BotChatView.isFar(ScrollGeometry(
+            ChatLayout.isFar(ScrollGeometry(
                 contentOffset: CGPoint(x: 0, y: y), contentSize: CGSize(width: 390, height: 2400),
                 contentInsets: EdgeInsets(top: 0, leading: 0, bottom: 80, trailing: 0),
                 containerSize: CGSize(width: 390, height: 800)))
