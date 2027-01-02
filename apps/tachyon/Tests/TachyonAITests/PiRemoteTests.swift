@@ -1102,6 +1102,23 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertEqual(count("approval.answer"), 0)
     }
 
+    func testAConversationOpenAtTheComputerGoesOnInACopy() async throws {
+        let connection = try await open()
+        mac.openElsewhere = ["s1"]
+        connection.drafts["s1"] = "続けて"
+        await connection.send()
+        XCTAssertEqual(count("session.prompt"), 1)
+        XCTAssertNil(connection.drafts["s1"])
+        XCTAssertNil(connection.notice)
+        XCTAssertEqual(library.path, [.mac(mac.hostID), .session("s1-copy")])
+        library.follow()
+        await eventually("the copy") { connection.transcript?.session.id == "s1-copy" }
+        // The copy is not open there, so it stays.
+        connection.drafts["s1-copy"] = "もう一つ"
+        await connection.send()
+        XCTAssertEqual(library.path.last, .session("s1-copy"))
+    }
+
     func testARefusalCanSayWhatToDoInstead() async throws {
         let connection = try await open()
         for id in ["p", "q"] {

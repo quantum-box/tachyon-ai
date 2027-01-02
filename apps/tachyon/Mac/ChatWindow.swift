@@ -39,10 +39,6 @@ final class ChatWindowController {
                 defer: false)
             window.contentViewController = hosting
             window.toolbarStyle = .unified
-            // See-through window: the desktop shows, blurred, behind the glass pieces.
-            window.titlebarAppearsTransparent = true
-            window.isOpaque = false
-            window.backgroundColor = .clear
             window.isReleasedWhenClosed = false
             window.minSize = NSSize(width: 420, height: 420)
             window.setContentSize(size)
@@ -268,20 +264,17 @@ private struct ChatView: View {
             // Set here: a window that AppKit opened reports no phase of its own.
             .environment(\.scenePhase, workspace.phase)
             .environment(\.openURL, OpenURLAction(handler: openLink))
-            .background { WindowBackdrop().ignoresSafeArea() }
             .toolbar { tools }
     }
 
     private var panes: some View {
         NavigationSplitView(columnVisibility: $columns) {
-            VStack(spacing: 0) {
-                Picker("表示", selection: $workspace.shown) {
-                    Text("チャット").tag(false)
-                    Text("Workspace").tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden()
-                .padding(.horizontal, 12).padding(.vertical, 8)
+            Group {
                 if workspace.shown { WorkspaceSidebar(workspace: workspace) } else { sidebar }
+            }
+            .safeAreaBar(edge: .top, spacing: 0) {
+                SidebarTabs(workspace: $workspace.shown)
+                    .padding(.horizontal, 10).padding(.bottom, 8)
             }
             // On the column itself: inside the stack or a branch of it the width is ignored.
             .navigationSplitViewColumnWidth(min: workspace.shown ? 250 : 206,
@@ -325,8 +318,11 @@ private struct ChatView: View {
     }
 
     @ToolbarContentBuilder private var tools: some ToolbarContent {
-        ToolbarItem(placement: .primaryAction) {
-            BotMenu(library: model.bots) { showChats() }
+        // The sidebar of the chats lists them too.
+        if workspace.shown || columns == .detailOnly {
+            ToolbarItem(placement: .primaryAction) {
+                BotMenu(library: model.bots) { showChats() }
+            }
         }
         ToolbarItem(placement: .primaryAction) {
             Button(action: startNewChat) {
@@ -494,7 +490,7 @@ private struct ChatView: View {
             } message: { id in
                 Text(repeatable(id) ?? "元の質問や添付を取得できません。")
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaBar(edge: .bottom, spacing: 0) { composer }
             .frame(minWidth: Self.conversationMinWidth, minHeight: 320)
             .navigationTitle(model.conversationTitle)
             .navigationSubtitle(model.currentProject?.name ?? "")
@@ -603,20 +599,6 @@ private struct PaneDivider: View {
     }
 }
 
-/// Blurs whatever is behind the window (other apps, the desktop).
-private struct WindowBackdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.blendingMode = .behindWindow
-        view.material = .underWindowBackground
-        // Stay translucent when the window is not the active one.
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
 /// The project of the chat: a menu before the first message, a label after.
 private struct ProjectControl: View {
     @ObservedObject var model: ChatModel
@@ -662,12 +644,11 @@ private struct ProjectControl: View {
                     Image(systemName: "chevron.down").font(.caption2.weight(.bold))
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, ChatLayout.choice)
             .frame(minHeight: ChatLayout.target)
             icon.frame(width: ChatLayout.target, height: ChatLayout.target)
         }
-        .font(.callout.weight(.medium))
-        .background(.quaternary, in: Capsule())
-        .contentShape(Capsule())
+        .foregroundStyle(.secondary)
+        .contentShape(Rectangle())
     }
 }

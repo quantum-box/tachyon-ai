@@ -18,18 +18,45 @@ enum HomeStyle {
     static let panel = Color(light: .init(red: 0.965, green: 0.965, blue: 0.975, alpha: 1), dark: .secondarySystemBackground)
     #else
     static let paper = Color(nsColor: .textBackgroundColor)
-    static let fill = Color.primary.opacity(0.07)
-    static let panel = Color.primary.opacity(0.045)
+    static let fill = Color(nsColor: .quaternarySystemFill)
+    static let panel = Color(nsColor: .quinarySystemFill)
     #endif
+    #if os(iOS)
     static let ink = Color(light: .init(red: 0.08, green: 0.08, blue: 0.09, alpha: 1), dark: .white)
+    /// The color of the button that sends.
+    static let send = ink
+    /// Whether the controls of a composer stay when nobody writes in it.
+    static let controlsStay = false
+    #else
+    static let ink = Color(nsColor: .labelColor)
+    static let send = Color.accentColor
+    static let controlsStay = true
+    #endif
     #if os(iOS)
     static let chip = Color(uiColor: .systemGray5)
     #else
     static let chip = fill
     #endif
     static let line = Color.primary.opacity(0.085)
+    #if os(iOS)
     static let muted = Color(light: .init(red: 0.41, green: 0.42, blue: 0.46, alpha: 1), dark: .lightGray)
+    #else
+    static let muted = Color(nsColor: .secondaryLabelColor)
+    #endif
 }
+
+#if os(macOS)
+/// Where a button of Workspace is. A Mac draws it differently in each place.
+enum HomePlace {
+    case content, toolbar, sheet
+}
+
+extension EnvironmentValues {
+    @Entry var homePlace = HomePlace.content
+    /// Whether the screen is a sheet, which has no toolbar of a window.
+    @Entry var homeSheet = false
+}
+#endif
 
 extension View {
     func homeColumn(inset: CGFloat = ChatLayout.column) -> some View {
@@ -41,7 +68,11 @@ extension View {
     /// Let the system sample the content behind the controls, including its
     /// own response to Increase Contrast and Reduce Transparency.
     func homeSurface(_ radius: CGFloat = 30) -> some View {
+        #if os(iOS)
         glassEffect(.regular, in: .rect(cornerRadius: radius))
+        #else
+        glassEffect(.regular, in: .rect(cornerRadius: 18))
+        #endif
     }
 }
 
@@ -52,14 +83,20 @@ struct HomeComposerRows<Field: View, Controls: View>: View {
     let twoActions: Bool
     @ViewBuilder let field: () -> Field
     @ViewBuilder let controls: () -> Controls
+    #if os(macOS)
+    private static var text: CGFloat { 6 }
+    #else
+    private static var text: CGFloat { 10 }
+    #endif
 
     var body: some View {
+        let focused = focused || HomeStyle.controlsStay
         let layout = focused ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(ZStackLayout())
         layout {
             field()
                 .frame(maxWidth: .infinity, minHeight: ChatLayout.target, alignment: .leading)
-                .padding(.leading, focused ? 10 : ChatLayout.target + 4)
-                .padding(.trailing, focused ? 10 : (twoActions ? 2 : 1) * (ChatLayout.target + 2))
+                .padding(.leading, focused ? Self.text : ChatLayout.target + 4)
+                .padding(.trailing, focused ? Self.text : (twoActions ? 2 : 1) * (ChatLayout.target + 2))
             HStack(spacing: 2) { controls() }
         }
         .padding(focused ? 8 : 5)
@@ -112,6 +149,17 @@ struct HomeIcon: View {
     var size: CGFloat = ChatLayout.symbol
     var surrounded = true
 
+    #if os(macOS)
+    @Environment(\.homePlace) private var place
+
+    var body: some View {
+        if place == .toolbar { Image(systemName: symbol) } else {
+            Image(systemName: symbol).font(.system(size: ChatLayout.symbol))
+                .frame(width: ChatLayout.target, height: ChatLayout.target)
+                .contentShape(Rectangle())
+        }
+    }
+    #else
     var body: some View {
         Group {
             if symbol == "line.3.horizontal" {
@@ -127,6 +175,7 @@ struct HomeIcon: View {
         .contentShape(Circle())
         .glassEffect(surrounded ? .regular.interactive() : .identity, in: .circle)
     }
+    #endif
 }
 
 /// Leads from a conversation to the list. A window shows both next to each other.
@@ -148,11 +197,25 @@ struct HomeButton: View {
     var surrounded = true
     let action: () -> Void
 
+    #if os(macOS)
+    @Environment(\.homePlace) private var place
+
+    var body: some View {
+        switch place {
+        case .toolbar: Button(title, systemImage: symbol, action: action).help(title)
+        case .sheet: Button(title, action: action)
+        case .content:
+            Button(action: action) { HomeIcon(symbol: symbol) }
+                .buttonStyle(.borderless).help(title).accessibilityLabel(title)
+        }
+    }
+    #else
     var body: some View {
         Button(action: action) { HomeIcon(symbol: symbol, surrounded: surrounded) }
             .buttonStyle(.plain)
             .accessibilityLabel(title)
     }
+    #endif
 }
 
 /// The title stays centered even without an action, and makes room for a second one.
@@ -165,6 +228,35 @@ struct HomeHeader<Leading: View, Trailing: View>: View {
     var trailingButtons = 1
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
+    #if os(macOS)
+    @Environment(\.homeSheet) private var inSheet
+
+    /// The title and the buttons go to the toolbar of the window.
+    var body: some View {
+        if inSheet {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+                    if let subtitle { Text(subtitle).font(.subheadline).foregroundStyle(.secondary) }
+                }
+                .lineLimit(1)
+                Spacer(minLength: 8)
+                leading().keyboardShortcut(.cancelAction)
+                trailing()
+            }
+            .environment(\.homePlace, .sheet)
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 12)
+        } else {
+            Color.clear.frame(height: 0).accessibilityHidden(true)
+                .navigationTitle(title)
+                .navigationSubtitle((subtitle ?? "") + (worktree ? " · worktree" : ""))
+                .toolbar {
+                    ToolbarItemGroup(placement: .navigation) { leading().environment(\.homePlace, .toolbar) }
+                    ToolbarItemGroup(placement: .primaryAction) { trailing().environment(\.homePlace, .toolbar) }
+                }
+        }
+    }
+    #else
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -200,12 +292,16 @@ struct HomeHeader<Leading: View, Trailing: View>: View {
                 .frame(width: CGFloat(trailingButtons) * (ChatLayout.target + 8) - 8, height: ChatLayout.target)
         }
     }
+    #endif
 }
 
 extension View {
     /// Keeps a title readable over text that scrolls beneath it. The system's
     /// soft edge alone leaves that text legible behind the title.
     func homeTitleBackdrop() -> some View {
+        #if os(macOS)
+        self
+        #else
         background {
             LinearGradient(stops: [.init(color: HomeStyle.paper.opacity(0.94), location: 0),
                                    .init(color: HomeStyle.paper.opacity(0.94), location: 0.78),
@@ -215,6 +311,7 @@ extension View {
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
         }
+        #endif
     }
 }
 
@@ -232,6 +329,14 @@ struct HomeSearch: View {
     var focus: FocusState<Bool>.Binding? = nil
     @FocusState private var localFocus: Bool
 
+    #if os(macOS)
+    var body: some View {
+        TextField(placeholder, text: $query, prompt: Text(placeholder))
+            .textFieldStyle(.roundedBorder)
+            .focused(focus ?? $localFocus)
+            .literalInput()
+    }
+    #else
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -254,17 +359,7 @@ struct HomeSearch: View {
         .frame(minHeight: ChatLayout.target)
         .background(HomeStyle.fill, in: .capsule)
     }
-}
-
-private extension View {
-    @ViewBuilder func homeActionSurface(_ color: Color) -> some View {
-        #if os(iOS)
-        glassEffect(color == HomeStyle.fill ? .regular.interactive() : .regular.tint(color).interactive(), in: .capsule)
-        #else
-        // Glass loses its tint in a window behind others, and the white title with it.
-        background(color, in: .capsule)
-        #endif
-    }
+    #endif
 }
 
 struct HomeAction: View {
@@ -274,6 +369,29 @@ struct HomeAction: View {
     var foreground: Color = HomeStyle.paper
     var busy = false
     let action: () -> Void
+    #if os(macOS)
+    /// A push button of the system, as wide as its title needs.
+    var body: some View {
+        Group {
+            if color == HomeStyle.ink || color == .blue {
+                Button(action: action) { label }.buttonStyle(.borderedProminent)
+            } else {
+                Button(role: foreground == .red ? .destructive : nil, action: action) { label }.buttonStyle(.bordered)
+            }
+        }
+        .controlSize(.large)
+        .disabled(busy)
+    }
+
+    private var label: some View {
+        HStack(spacing: 6) {
+            if busy { ProgressView().controlSize(.small) }
+            else if let symbol { Image(systemName: symbol) }
+            Text(title)
+        }
+        .padding(.horizontal, 8)
+    }
+    #else
     @Environment(\.isEnabled) private var enabled
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -295,12 +413,13 @@ struct HomeAction: View {
                 }
                 .foregroundStyle(foreground)
                 .contentShape(Capsule())
-                .homeActionSurface(color)
+                .glassEffect(color == HomeStyle.fill ? .regular.interactive() : .regular.tint(color).interactive(), in: .capsule)
         }
         .buttonStyle(.plain)
         .disabled(busy)
         .opacity(enabled || busy ? 1 : 0.58)
     }
+    #endif
 }
 
 struct HomeRow: View {
@@ -308,11 +427,16 @@ struct HomeRow: View {
     let title: String
     var detail: String?
     var chevron = true
+    #if os(macOS)
+    private static let height: CGFloat = 36
+    #else
+    private static let height: CGFloat = 60
+    #endif
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(spacing: 13) {
-            Image(systemName: symbol).font(.title3)
+            Image(systemName: symbol).font(Self.height < 60 ? .body : .title3)
                 .foregroundStyle(.primary.opacity(0.75))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .frame(width: 30)
@@ -337,7 +461,7 @@ struct HomeRow: View {
             }
         }
         .foregroundStyle(HomeStyle.ink)
-        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .leading)
         .contentShape(Rectangle())
     }
 }
@@ -346,10 +470,18 @@ struct HomeBubble: View {
     let text: String
 
     var body: some View {
-        Text(text).lineSpacing(5).textSelection(.enabled)
+        Text(text).textSelection(.enabled)
+            #if os(macOS)
+            .lineSpacing(3)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(HomeStyle.fill, in: .rect(cornerRadius: 15))
+            #else
+            .lineSpacing(5)
             .padding(.horizontal, 17)
             .padding(.vertical, 13)
             .background(HomeStyle.fill, in: .rect(cornerRadius: 23))
+            #endif
             .padding(.leading, 36)
             .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -358,6 +490,18 @@ struct HomeBubble: View {
 struct HomeChoice: View {
     let title: String
     var filled = true
+    #if os(macOS)
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title).lineLimit(1).truncationMode(.middle)
+            Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, ChatLayout.choice)
+        .frame(minHeight: ChatLayout.target)
+        .contentShape(Rectangle())
+    }
+    #else
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -378,4 +522,5 @@ struct HomeChoice: View {
         .frame(minHeight: ChatLayout.target)
         .contentShape(Rectangle())
     }
+    #endif
 }

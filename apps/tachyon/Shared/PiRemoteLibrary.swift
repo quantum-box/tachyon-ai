@@ -622,6 +622,10 @@ final class PiRemoteLibrary {
             if connections[mac.id] == nil {
                 let next = PiRemoteConnection(mac: mac, api: api, timing: timing, attempts: attempts, connect: connect)
                 next.drafts = drafts.removeValue(forKey: mac.id) ?? [:]
+                next.moved = { [weak self, weak next] from, to in
+                    guard let self, let next, connection === next, path.last == .session(from) else { return }
+                    path[path.count - 1] = .session(to)
+                }
                 connections[mac.id] = next
             }
             connections[mac.id]?.start()

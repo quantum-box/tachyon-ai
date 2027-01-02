@@ -13,13 +13,17 @@ struct ModelControl: View {
                     Text(title).lineLimit(1).truncationMode(.middle)
                     Image(systemName: "chevron.down").font(.caption2.weight(.bold))
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, ChatLayout.choice)
                 .frame(minHeight: ChatLayout.target)
                 Image(systemName: "slider.horizontal.3")
                     .frame(width: ChatLayout.target, height: ChatLayout.target)
             }
+            #if os(macOS)
+            .foregroundStyle(.secondary)
+            #else
             .font(.callout.weight(.medium))
             .background(.quaternary, in: Capsule())
+            #endif
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)

@@ -78,9 +78,9 @@ struct AttachmentButton: View {
 
     private var icon: some View {
         Image(systemName: "paperclip")
-            .font(.system(size: 15, weight: .medium))
+            .font(.system(size: ChatLayout.symbol))
+            .foregroundStyle(.secondary)
             .frame(width: ChatLayout.target, height: ChatLayout.target)
-            .background(.quaternary, in: Circle())
             .contentShape(Circle())
     }
 

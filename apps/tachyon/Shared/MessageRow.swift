@@ -46,9 +46,9 @@ struct MessageRow: View {
                         #else
                         .lineSpacing(3)
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 15)
-                        .padding(.vertical, 11)
-                        .background(ChatLayout.blue, in: .rect(cornerRadius: 18))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(ChatLayout.blue, in: .rect(cornerRadius: 15))
                         #endif
                         .contextMenu {
                             Button {
@@ -154,22 +154,16 @@ struct MessageRow: View {
 
     private var reply: some View {
         VStack(alignment: .leading, spacing: 10) {
-            #if os(macOS)
-            HStack(spacing: 7) {
-                ChatMark(size: 22)
-                Text("Tachyon AI")
-                    .zoomedFont(.callout, weight: .semibold)
-                    .accessibilityAddTraits(.isHeader)
-            }
-
-            #endif
             assistantContent
 
             if !isStreaming && !message.text.isEmpty {
                 HStack(spacing: 18) {
                     CopyTextButton(text: message.text)
+                        .labelStyle(.iconOnly)
                         #if os(iOS)
-                        .labelStyle(.iconOnly).frame(width: 30)
+                        .frame(width: 30)
+                        #else
+                        .help("コピー")
                         #endif
                     #if os(iOS)
                     ShareLink(item: message.text) { Image(systemName: "square.and.arrow.up").frame(width: 32, height: 44) }
@@ -185,6 +179,7 @@ struct MessageRow: View {
                     if let onOpenReply {
                         Button(action: onOpenReply) {
                             Label("右で開く", systemImage: "sidebar.right")
+                                .labelStyle(.iconOnly)
                                 .frame(minHeight: ChatLayout.target)
                                 .contentShape(Rectangle())
                         }
