@@ -764,7 +764,7 @@ private fun Choice(title: String, detail: String, selected: Boolean, choose: () 
 internal fun Code(value: String, size: TextUnit = 14.sp) {
     SelectionContainer {
         Text(visible(value), fontFamily = FontFamily.Monospace, fontSize = size, lineHeight = size * 1.5f,
-            style = MaterialTheme.typography.bodyMedium.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
+            style = MaterialTheme.typography.bodyMedium.copy(letterSpacing = 0.sp, textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
     }
 }
 
@@ -796,6 +796,8 @@ private fun ApprovalCard(mac: MacController, session: MacSession, approval: Appr
     fun allow(decision: Decision) = access.verify { mac.answer(session, approval, decision, seen, true) }
     val others = session.approvals.size - 1
     val colors = MaterialTheme.colorScheme
+    // The spacing of the Material styles is for Latin letters and tears Japanese apart.
+    val plain = MaterialTheme.typography.bodyMedium.copy(letterSpacing = 0.sp)
     Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
         color = if (isSystemInDarkTheme()) Color(0xFF2C241C) else Color(0xFFFFF8EB),
         contentColor = attention, border = BorderStroke(1.dp, attention.copy(.26f))) {
@@ -805,7 +807,7 @@ private fun ApprovalCard(mac: MacController, session: MacSession, approval: Appr
                 Emblem(R.drawable.ic_shield, attention, 32.dp)
                 Column(Modifier.weight(1f)) {
                     Text("${session.agent} が確認を待っています" + if (others > 0) "（ほか $others 件）" else "",
-                        fontWeight = FontWeight.Bold)
+                        style = plain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     if (!approval.fitsCard) (approval.detail?.takeIf { it.isNotBlank() } ?: approval.tool)?.let {
                         Text(visible(it.take(200)), maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
@@ -818,11 +820,16 @@ private fun ApprovalCard(mac: MacController, session: MacSession, approval: Appr
                 Column(Modifier.heightIn(max = if (typing) 100.dp else 260.dp).verticalScroll(scroll).padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     approval.reason?.let {
-                        Text("${session.agent} の説明: ${visible(it)}", style = MaterialTheme.typography.bodySmall,
+                        Text("${session.agent} の説明: ${visible(it)}", style = plain,
                             color = colors.onSurfaceVariant)
                     }
-                    Code(listOfNotNull(approval.detail, approval.diff).joinToString("\n\n"), 13.sp)
-                    Text(visible("${approval.tool} · ${approval.folder}"), style = MaterialTheme.typography.labelSmall,
+                    // Only what runs or changes is code: words in a fixed width are hard to read.
+                    approval.detail?.let {
+                        if (approval.diff == null) Code(it, 13.sp)
+                        else SelectionContainer { Text(visible(it), style = plain) }
+                    }
+                    approval.diff?.let { Code(it, 13.sp) }
+                    Text(visible("${approval.tool} · ${approval.folder}"), style = plain, fontSize = 12.sp,
                         color = colors.onSurfaceVariant)
                 }
             }
@@ -830,7 +837,7 @@ private fun ApprovalCard(mac: MacController, session: MacSession, approval: Appr
                 now >= approval.expires -> "確認の期限が切れました。"
                 approval.fitsCard && settled && !reachedEnd -> "最後までスクロールすると許可できます。"
                 else -> null
-            }?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant) }
+            }?.let { Text(it, style = plain, fontSize = 12.sp, color = colors.onSurfaceVariant) }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 CardButton("拒否", ready && settled, colors.errorContainer, colors.onErrorContainer) {
                     mac.answer(session, approval, Decision.Deny, seen, false)
@@ -855,7 +862,7 @@ private fun CardButton(title: String, enabled: Boolean, color: Color, ink: Color
     Button(onClick = action, enabled = enabled, shape = CircleShape, contentPadding = PaddingValues(horizontal = 14.dp),
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = ink),
         modifier = Modifier.heightIn(min = 32.dp).semantics { description?.let { contentDescription = it } }) {
-        Text(title, style = MaterialTheme.typography.labelMedium)
+        Text(title, style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp), fontSize = 13.sp)
     }
 }
 

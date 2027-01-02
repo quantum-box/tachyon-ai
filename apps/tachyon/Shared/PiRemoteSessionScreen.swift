@@ -694,10 +694,15 @@ private struct PiRemoteApprovalCard: View {
                 if !approval.title.isEmpty, !approval.detail.contains(approval.title) {
                     Text(PiRemoteText.visible(approval.title)).font(.footnote)
                 }
-                PiRemoteLines(lines: PiRemoteLine.plain(approval.detail), few: true)
+                // Only what runs or changes is code: words in a fixed width are hard to read.
+                if approval.diff == nil {
+                    PiRemoteLines(lines: PiRemoteLine.plain(approval.detail), few: true)
+                } else {
+                    Text(PiRemoteText.visible(approval.detail)).font(.footnote).textSelection(.enabled)
+                }
                 if let diff = approval.diff { PiRemoteLines(lines: PiRemoteLine.diff(diff), few: true) }
                 Text(PiRemoteText.visible(approval.tool) + " · " + PiRemoteText.visible(approval.folder))
-                    .font(.caption2.monospaced()).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary)
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
