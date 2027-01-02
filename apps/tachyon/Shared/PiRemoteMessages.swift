@@ -386,6 +386,13 @@ struct PiRemoteEvent: Decodable, Sendable {
     let seq: Int64?
 }
 
+extension PiRemoteEvent {
+    /// A change that came without its envelope.
+    init(_ event: Change, session: String, epoch: PiRemoteToken, seq: Int64) {
+        (self.event, self.session, self.epoch, self.seq) = (event, session, epoch, seq)
+    }
+}
+
 /// How an approval ended, on this phone or elsewhere.
 struct PiRemoteOutcome: Equatable, Sendable {
     enum Decision: String, Sendable { case allowed, denied, expired }
@@ -419,6 +426,30 @@ struct PiRemoteOpened: Decodable, Sendable {
     private let mode: PiRemoteMode.Wire?
     private let aiReview: Bool?
     var executionMode: PiRemoteMode? { mode?.resolved(aiReview: aiReview) }
+
+    private enum Key: String, CodingKey {
+        case session, epoch, seq, reset, items, events, approvals, model, mode, aiReview
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        let session = try c.decode(PiRemoteSession.self, forKey: .session)
+        let epoch = try c.decode(PiRemoteToken.self, forKey: .epoch)
+        let seq = try c.decode(Int64.self, forKey: .seq)
+        (self.session, self.epoch, self.seq) = (session, epoch, seq)
+        reset = try c.decode(Bool.self, forKey: .reset)
+        items = try c.decode([PiRemoteItem].self, forKey: .items)
+        // The Mac sends these without an envelope. They end at `seq`, without a gap.
+        let changes = try c.decode([PiRemoteEvent.Change].self, forKey: .events)
+        let first = seq - Int64(changes.count) + 1
+        events = changes.enumerated().map {
+            PiRemoteEvent($1, session: session.id, epoch: epoch, seq: first + Int64($0))
+        }
+        approvals = try c.decode([PiRemoteApproval].self, forKey: .approvals)
+        model = try c.decodeIfPresent(PiRemoteModel.self, forKey: .model)
+        mode = try c.decodeIfPresent(PiRemoteMode.Wire.self, forKey: .mode)
+        aiReview = try c.decodeIfPresent(Bool.self, forKey: .aiReview)
+    }
 }
 
 /// One opened session as the Mac tells it.

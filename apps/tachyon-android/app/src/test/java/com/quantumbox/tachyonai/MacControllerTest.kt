@@ -2,6 +2,7 @@ package com.quantumbox.tachyonai
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
 import org.json.JSONObject
@@ -792,9 +793,65 @@ class MacControllerTest {
         assertEquals(1, host.calls.count { it == "session.prompt" })
         assertEquals("依頼", mac.drafts["s"])
         assertFalse(mac.online)
-        assertNull(mac.session)
-        assertNotNull(mac.problem)
+        val warning = mac.problem
+        assertNotNull(warning)
+        host.reopen()
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertTrue(mac.online)
+        assertEquals("the person still has to check", warning, mac.problem)
+        assertEquals(1, host.calls.count { it == "session.prompt" })
+        assertEquals("依頼", mac.drafts["s"])
         mac.close()
         assertTrue(mac.drafts.isEmpty())
+    }
+
+    @Test fun aLostConnectionComesBackWithItsConversation() = runTest {
+        val host = Host()
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.connect(host.hosts().single())
+        runCurrent()
+        mac.open("s")
+        runCurrent()
+        val before = mac.session!!
+        host.close()
+        runCurrent()
+        assertFalse(mac.online)
+        assertNotNull(mac.problem)
+        assertSame("still there to read", before, mac.session)
+        // The first try fails too.
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertFalse(mac.online)
+        host.reopen()
+        advanceTimeBy(2_001)
+        runCurrent()
+        assertTrue(mac.online)
+        assertNull(mac.problem)
+        assertNotSame(before, mac.session)
+        assertEquals("再取得", mac.session!!.items.single().text)
+        mac.close()
+    }
+
+    @Test fun aConversationCanBeLeftWithoutAConnection() = runTest {
+        val host = Host()
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.connect(host.hosts().single())
+        runCurrent()
+        mac.open("s")
+        runCurrent()
+        host.close()
+        runCurrent()
+        mac.leave()
+        assertNull(mac.session)
+        host.reopen()
+        // By hand it does not wait for the next try.
+        mac.connect(mac.active!!)
+        runCurrent()
+        assertTrue(mac.online)
+        assertNull(mac.session)
+        mac.close()
+        advanceTimeBy(60_000)
+        assertEquals("closed for good", 2, host.connections.size)
     }
 }

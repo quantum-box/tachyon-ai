@@ -34,6 +34,8 @@ internal class FolderModels(val rows: List<JSONObject>, private val current: Mac
 /** The key of the draft for a session that has not started. No session has it. */
 internal const val NEW_DRAFT = "new"
 
+private const val RECONNECTING = "接続が切れました。つなぎ直しています。"
+
 /** Text for the work of a Bot, and how long the conversation was when it was first tried. */
 internal class WorkMessage(val text: String, val items: Int) {
     val request = UUID.randomUUID().toString()
@@ -96,6 +98,8 @@ internal class MacController(
     private val accepted = mutableStateMapOf<String, WorkMessage>()
 
     private var connection: Job? = null
+    /** Between two tries to connect. Asking for it then does not wait. */
+    private var resting = false
     private var work: Job? = null
     private var peer: MacPeer? = null
     private val waiting = mutableMapOf<String, CompletableDeferred<JSONObject>>()
@@ -204,7 +208,8 @@ internal class MacController(
         }
     }
 
-    private fun clearConnection() {
+    /** [again] is when the connection is made anew by itself: the open conversation stays to be read. */
+    private fun clearConnection(again: Boolean = false) {
         peer?.close()
         peer = null
         online = false
@@ -218,7 +223,7 @@ internal class MacController(
         starting = null
         power = null
         asking = null
-        session = null
+        if (!again) session = null
         models = null
         diff = null
         opening = null
@@ -250,80 +255,110 @@ internal class MacController(
     }
 
     private fun startConnection(host: MacHost) {
-        if (!macs.enabled || !host.paired || online || connection?.isActive == true) return
+        if (!macs.enabled || !host.paired || online || (connection?.isActive == true && !resting)) return
         connection?.cancel()
         active = host
         problem = null
+        resting = false
         connection = scope.launch {
-            try {
-                val socket = macs.connect(host.id)
-                if (!isActive) {
-                    socket.close()
-                    return@launch
-                }
-                peer = socket
-                coroutineScope {
-                    val update = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
-                    launch {
-                        while (isActive) {
-                            val message = try {
-                                socket.receive()
-                            } catch (e: CancellationException) {
-                                ensureActive()
-                                throw ApiError("接続が切れました。")
-                            }
+            // Only a connection that worked before is made again without being asked.
+            var worked = session != null
+            var failures = 0
+            while (true) {
+                val again = attempt(host, worked) { worked = true; failures = 0 }
+                if (!again) return@launch
+                resting = true
+                delay(minOf(1_000L shl minOf(failures++, 5), 30_000L))
+                resting = false
+            }
+        }
+    }
+
+    /** Runs one connection until it ends. True when another one should follow. */
+    private suspend fun attempt(host: MacHost, worked: Boolean, connected: () -> Unit): Boolean = coroutineScope {
+        var again = worked
+        try {
+            val socket = macs.connect(host.id)
+            if (!isActive) {
+                socket.close()
+                return@coroutineScope false
+            }
+            peer = socket
+            coroutineScope {
+                val update = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+                launch {
+                    while (isActive) {
+                        val message = try {
+                            socket.receive()
+                        } catch (e: CancellationException) {
                             ensureActive()
-                            if (message.has("id")) {
-                                val answer = waiting[message.getString("id")] ?: continue
-                                if (!message.isNull("error")) {
-                                    answer.completeExceptionally(refusal(message.optJSONObject("error")))
-                                } else answer.complete(message.getJSONObject("result"))
-                            } else if (message.has("event")) {
-                                val event = message.getJSONObject("event")
-                                when (event.getString("type")) {
-                                    "power" -> power = event.optJSONObject("power")?.let {
-                                        MacPower(it.getInt("percent").coerceIn(0, 100), it.optBoolean("plugged"))
-                                    }
-                                    "join" -> asking = event.optJSONObject("join")?.let {
-                                        MacJoin(it.getString("id"), it.getString("label"), it.getString("code"))
-                                    }
-                                    "sessions" -> update.trySend(Unit)
+                            throw ApiError("接続が切れました。")
+                        }
+                        ensureActive()
+                        if (message.has("id")) {
+                            val answer = waiting[message.getString("id")] ?: continue
+                            if (!message.isNull("error")) {
+                                answer.completeExceptionally(refusal(message.optJSONObject("error")))
+                            } else answer.complete(message.getJSONObject("result"))
+                        } else if (message.has("event")) {
+                            val event = message.getJSONObject("event")
+                            when (event.getString("type")) {
+                                "power" -> power = event.optJSONObject("power")?.let {
+                                    MacPower(it.getInt("percent").coerceIn(0, 100), it.optBoolean("plugged"))
                                 }
-                                val buffer = opening
-                                if (buffer != null) {
-                                    check(buffer.size < 4096)
-                                    buffer.add(message)
-                                } else if (session?.apply(message) == false) {
-                                    val id = session!!.id
-                                    session = null
-                                    launch(start = CoroutineStart.UNDISPATCHED) { load(id) }
+                                "join" -> asking = event.optJSONObject("join")?.let {
+                                    MacJoin(it.getString("id"), it.getString("label"), it.getString("code"))
                                 }
+                                "sessions" -> update.trySend(Unit)
+                            }
+                            val buffer = opening
+                            if (buffer != null) {
+                                check(buffer.size < 4096)
+                                buffer.add(message)
+                            } else if (session?.apply(message) == false) {
+                                // What is on screen stays until the whole conversation is here.
+                                val id = session!!.id
+                                launch(start = CoroutineStart.UNDISPATCHED) { load(id) }
                             }
                         }
                     }
-                    val hello = call("hello", JSONObject().put("protocol", 1))
-                    require(hello.getInt("protocol") == 1)
-                    supportsAiReview = hello.opt("aiReview") == true
-                    supportsModelChoice = hello.opt("model_selection") == true
-                    supportsModeChoice = hello.opt("mode_selection") == true
-                    supportsArchive = hello.opt("session_archive") == true
-                    supportsAllowAlways = hello.opt("allow_always") == true
-                    folders = hello.objects("folders")
-                    update.trySend(Unit)
-                    for (signal in update) {
-                        sessions = call("sessions.list").objects("sessions")
-                        online = true
+                }
+                val hello = call("hello", JSONObject().put("protocol", 1))
+                require(hello.getInt("protocol") == 1)
+                supportsAiReview = hello.opt("aiReview") == true
+                supportsModelChoice = hello.opt("model_selection") == true
+                supportsModeChoice = hello.opt("mode_selection") == true
+                supportsArchive = hello.opt("session_archive") == true
+                supportsAllowAlways = hello.opt("allow_always") == true
+                folders = hello.objects("folders")
+                session?.id?.let { id ->
+                    try {
+                        load(id)
+                    } catch (e: MacRefused) {
+                        session = null
+                        problem = e.message
                     }
                 }
-            } catch (e: Exception) {
-                if (isActive) {
-                    if (e is AuthExpired) expire()
-                    else problem = "接続できないか、接続が切れました。コンピュータ側の状態を確認してから再接続してください。"
+                update.trySend(Unit)
+                for (signal in update) {
+                    sessions = call("sessions.list").objects("sessions")
+                    if (problem == RECONNECTING) problem = null
+                    online = true
+                    again = true
+                    connected()
                 }
-            } finally {
-                if (connection == coroutineContext.job || isActive) clearConnection()
             }
+        } catch (e: Exception) {
+            if (isActive) {
+                if (e is AuthExpired || (e is ApiError && e.status in listOf(401, 403, 404))) again = false
+                if (e is AuthExpired) expire()
+                else problem = if (again) RECONNECTING
+                    else "接続できないか、接続が切れました。コンピュータ側の状態を確認してから再接続してください。"
+            }
+        } finally {
+            if (isActive) clearConnection(again)
         }
+        again
     }
 
     private fun refusal(error: JSONObject?) = MacRefused(error?.optString("code"), when (error?.optString("code")) {
@@ -498,10 +533,9 @@ internal class MacController(
         }
     }
 
-    fun leave() = act("session.close") {
-        session = null
-        models = null
-        diff = null
+    fun leave() {
+        if (online) return act("session.close") { closed(session!!.id) }
+        session?.let { closed(it.id) }
     }
 
     fun prompt() {

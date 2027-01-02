@@ -1231,14 +1231,47 @@ final class PiRemoteConnectionTests: XCTestCase {
             mac.emit(["type": "state", "state": "idle"], in: "s1", skipping: 1)
         }
         mac.emit(["type": "state", "state": "idle"], in: "s1", skipping: 1)
-        await eventually("gives up") { connection.openError != nil }
+        await eventually("tells") { connection.openError != nil }
+        // It goes on by itself for a while, and then stops.
+        try await Task.sleep(for: .milliseconds(500))
         let asked = count("session.open")
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(count("session.open"), asked)
-        XCTAssertLessThan(asked, 8)
+        XCTAssertLessThan(asked, 16)
+        XCTAssertNotNil(connection.openError)
         mac.after = nil
         connection.reopen()
         await eventually("by hand") { connection.openError == nil && self.count("session.open") == asked + 1 }
+    }
+
+    /// What the agent wrote while the phone was away arrives without reading everything again.
+    func testWhatWasMissedArrivesAfterReconnecting() async throws {
+        let connection = try await open()
+        let opened = count("session.open")
+        library.enteredBackground()
+        mac.drop(1000)
+        mac.emit(["type": "item", "item": ["id": "i2", "kind": "assistant", "text": "離れている", "done": false]], in: "s1")
+        mac.emit(["type": "append", "id": "i2", "text": "間"], in: "s1")
+        library.enteredForeground()
+        await eventually("caught up") { self.text(connection) == ["こんにちは", "離れている間"] }
+        XCTAssertNil(connection.openError)
+        XCTAssertEqual(count("session.open"), opened + 1)
+        mac.emit(["type": "append", "id": "i2", "text": "!"], in: "s1")
+        await eventually("goes on") { self.text(connection).last == "離れている間!" }
+        XCTAssertEqual(count("session.open"), opened + 1)
+    }
+
+    func testAnUnreadableSessionIsReadAgainByItself() async throws {
+        let connection = try await open()
+        mac.unreadable = 3
+        connection.reopen()
+        await eventually("read") { self.mac.unreadable == 0 && self.count("session.open") == 5 }
+        await eventually("no word of it") { connection.openError == nil && self.text(connection) == ["こんにちは"] }
+
+        mac.unreadable = 6
+        connection.reopen()
+        await eventually("says so") { connection.openError != nil }
+        await eventually("and still gets there") { self.mac.unreadable == 0 && connection.openError == nil }
     }
 
     func testTheSameRequestIsSentAgainWithItsId() async throws {
