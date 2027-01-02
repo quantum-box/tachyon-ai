@@ -293,10 +293,11 @@ class MacScreenTest {
         ui.onNode(picker).performClick()
         ui.onNodeWithText("Nova Lite").assertIsDisplayed()
         // The strip jumps to a provider further down.
-        ui.onNode(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange))
-            .performScrollToNode(hasText("openai"))
+        val strip = hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
+        ui.onNode(strip).performScrollToNode(hasText("openai"))
         ui.onAllNodesWithText("openai").onFirst().performClick()
         ui.onNode(hasText("GPT-6") and isSelected()).assertIsDisplayed()
+        ui.onNode(strip).performScrollToNode(hasText("amazon-bedrock"))
         ui.onAllNodesWithText("amazon-bedrock").onFirst().performTouchInput { longClick() }
         ui.onNodeWithText("すべて非表示").performClick()
         ui.onNodeWithText("amazon-bedrock").assertDoesNotExist()
