@@ -619,7 +619,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
             if (it != agent) picked = null
             agent = it
         }
-        PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy, Modifier.widthIn(max = 220.dp))
+        PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy)
         Picker(Modifier.widthIn(max = 220.dp), R.drawable.ic_folder, name ?: "作業フォルダがありません", "作業フォルダ",
             !mac.busy && mac.folders.size > 1, true) { choosing = true }
     }
@@ -631,7 +631,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                 (agent == WorkAgent.Pi || model != null),
             action = {
                 focus.clearFocus()
-                val start = { verified: Boolean -> 
+                val start = { verified: Boolean ->
                     // The computer has its own default for pi-rs.
                     mac.create(requireNotNull(path), draft, if (agent == WorkAgent.Pi) picked else model, mode, verified)
                 }
@@ -640,7 +640,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
             dictate = { text -> mac.drafts[NEW_DRAFT] = listOf(mac.drafts[NEW_DRAFT].orEmpty(), text)
                 .filter(String::isNotBlank).joinToString("\n") },
             voiceEnabled = !mac.busy) {
-            MacInputControls(model, mode, !mac.busy && path != null, mac.supportsAiReview,
+            MacInputControls(model, mode, !mac.busy && path != null && (agent == WorkAgent.Pi || model != null), mac.supportsAiReview,
                 onModel = {
                     when {
                         !mac.supportsModelChoice -> outdated = true

@@ -194,7 +194,9 @@ struct PiRemoteNewSessionScreen: View {
                 if loadingModels { hint("\(draft.agent.name) の準備を確認しています…") }
                 else {
                     hint("このコンピュータで \(draft.agent.name) を使えません。インストールとサインインを確認してください。")
-                    Button("もう一度確認") { tries += 1 }.font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                    Button { tries += 1 } label: {
+                        Text("もう一度確認").font(.footnote.weight(.semibold)).frame(minHeight: 44).contentShape(Rectangle())
+                    }
                 }
             }
         } else if !isCloud {
@@ -291,7 +293,8 @@ struct PiRemoteNewSessionScreen: View {
                 if !isCloud, let connection {
                     Button { sheet = .models } label: { HomeChoice(title: modelName) }
                         .buttonStyle(.plain)
-                        .disabled(!connection.online || !connection.supportsModelChoice || folder == nil)
+                        .disabled(!connection.online || !connection.supportsModelChoice || folder == nil
+                                  || (draft.agent != .pi && model == nil))
                     PiRemoteModeMenu(mode: draft.mode, modes: connection.modes, choose: select)
                         .disabled(!connection.online || !connection.supportsModeChoice)
                 }
