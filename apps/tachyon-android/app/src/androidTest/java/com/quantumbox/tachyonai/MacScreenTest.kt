@@ -290,13 +290,25 @@ class MacScreenTest {
         preferences.edit().clear().commit()
     }
 
+    @Test fun theCardAnswersWithoutOpeningTheReview() {
+        openSession()
+        ui.onNodeWithText("edit · ", substring = true).performScrollTo()
+        ui.waitUntil(5_000) { ui.onAllNodes(hasText("今回だけ許可") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("README.md にインストール手順を追加", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("このセッションでは許可").assertDoesNotExist()
+        ui.onNodeWithText("今回だけ許可").performClick()
+        ui.onNodeWithText("デモの README を更新しました。").assertIsDisplayed()
+        ui.onNodeWithText("が確認を待っています", substring = true).assertDoesNotExist()
+    }
+
     @Test fun demoMacReviewAndFollowUp() {
         openSession()
         ui.onNodeWithText("が確認を待っています", substring = true).performClick()
-        ui.onNodeWithText("Run ./gradlew", substring = true).performScrollTo()
+        val dialog = hasAnyAncestor(isDialog())
+        ui.onNode(hasText("Run ./gradlew", substring = true) and dialog).performScrollTo()
         ui.onNodeWithText("このセッションでは許可").assertDoesNotExist()
         ui.onNodeWithText("Claude Code への指示（任意）").assertExists()
-        ui.onNodeWithText("今回だけ許可").assertIsEnabled().performClick()
+        ui.onNode(hasText("今回だけ許可") and dialog).assertIsEnabled().performClick()
         ui.onNodeWithText("デモの README を更新しました。").assertIsDisplayed()
         ui.onNodeWithText("差分").performClick()
         ui.onNodeWithText("Run ./gradlew", substring = true).assertIsDisplayed()

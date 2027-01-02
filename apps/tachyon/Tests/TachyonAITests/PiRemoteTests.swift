@@ -347,6 +347,19 @@ final class PiRemoteApprovalTests: XCTestCase {
         return try decoder.decode(PiRemoteApproval.self, from: Data(json.utf8))
     }
 
+    func testOnlyAShortRequestIsAnsweredInTheCard() throws {
+        func fits(_ detail: String, complete: Bool = true, diff: String? = nil) throws -> Bool {
+            let row: [String: Any] = ["id": "a", "tool": "bash", "title": "", "folder": "/p", "detail": detail,
+                                      "diff": diff as Any? ?? NSNull(), "complete": complete, "expires_at": 1]
+            return try approval(String(decoding: JSONSerialization.data(withJSONObject: row), as: UTF8.self)).fitsCard
+        }
+        XCTAssertTrue(try fits("cargo test"))
+        XCTAssertFalse(try fits("cargo test", complete: false))
+        XCTAssertFalse(try fits(String(repeating: "x", count: 4001)))
+        XCTAssertFalse(try fits(String(repeating: "x\n", count: 60)))
+        XCTAssertFalse(try fits("x", diff: String(repeating: "+x\n", count: 60)))
+    }
+
     func testWhatIsMissingAllowsLess() throws {
         let whole = #"{"id":"a","tool":"edit","title":"t","detail":"d","diff":null,"folder":"/f","complete":true,"can_allow_session":true,"expires_at":5000}"#
         XCTAssertTrue(try approval(whole).complete)

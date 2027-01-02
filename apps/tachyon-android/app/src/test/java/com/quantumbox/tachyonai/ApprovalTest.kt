@@ -33,6 +33,14 @@ class ApprovalTest {
         assertFalse(Approval(row().put("tool", "bash")).changesFile)
     }
 
+    @Test fun onlyAShortRequestIsAnsweredInTheCard() {
+        assertTrue(Approval(row()).fitsCard)
+        assertFalse(Approval(row().put("complete", false)).fitsCard)
+        assertFalse(Approval(row().put("detail", "x".repeat(4001))).fitsCard)
+        assertFalse(Approval(row().put("detail", "x\n".repeat(60))).fitsCard)
+        assertFalse(Approval(row().put("diff", "+x\n".repeat(60))).fitsCard)
+    }
+
     @Test fun incompleteRequestsCannotBeApproved() {
         for (invalid in listOf(row().put("diff", 7), row().put("complete", "true"), row().put("detail", JSONObject.NULL))) {
             assertFalse(Approval(invalid).allows(Decision.Once, true, true, true, 99))

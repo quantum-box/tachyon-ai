@@ -57,6 +57,8 @@ struct PiRemoteSessionScreen: View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaBar(edge: .top, spacing: 0) { place.homeTitleBackdrop() }
+            // What scrolled out of the box in the card counts as the bar, and would blur the conversation.
+            .scrollEdgeEffectHidden(connection.transcript?.approvals.isEmpty == false, for: .bottom)
             .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
             .onChange(of: session?.id) { changes = nil }
             .onChange(of: session?.id, initial: true) {
@@ -204,31 +206,12 @@ struct PiRemoteSessionScreen: View {
     }
 
     private func card(_ approval: PiRemoteApproval) -> some View {
-        let others = (connection.transcript?.approvals.count ?? 1) - 1
-        return Button {
+        PiRemoteApprovalCard(connection: connection, verifier: library.verifier, approval: approval, small: focused) {
             focused = false
             sheet = .approval(approval)
-        } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "hand.raised.fill").font(.title3).foregroundStyle(.orange).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("\(connection.agentName) が確認を待っています" + (others > 0 ? "（ほか \(others) 件）" : ""))
-                        .font(.callout.weight(.semibold))
-                    Text(PiRemoteText.line(approval.title)).font(.footnote.monospaced()).foregroundStyle(.secondary).lineLimit(2)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
-            .multilineTextAlignment(.leading)
-            .padding(14)
-            .background(.background, in: .rect(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.orange.opacity(0.7), lineWidth: 1.5) }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("承認待ち、\(PiRemoteText.line(approval.title))" + (others > 0 ? "、ほか\(others)件" : ""))
-        .accessibilityHint("内容を見て、許可か拒否を選びます")
+        // What was seen of one request says nothing about the next.
+        .id(approval)
     }
 
     private func botNote(_ bot: PiRemoteSession.Bot) -> some View {
@@ -495,21 +478,29 @@ private struct PiRemoteToolRow: View {
 struct PiRemoteLines: View {
     let lines: [PiRemoteLine]
     var lineLimit: Int?
+    /// A few lines are laid out at once, so that their height is known.
+    var few = false
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(lines) { line in
-                Text(line.text.isEmpty ? " " : line.text)
-                    .font(.footnote.monospaced().weight(line.kind == .header ? .semibold : .regular))
-                    .foregroundStyle(line.kind == .hunk ? .secondary : .primary)
-                    .lineLimit(lineLimit)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background { Rectangle().fill(color(line.kind)) }
-            }
+        if few {
+            VStack(alignment: .leading, spacing: 0) { rows }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) { rows }
+        }
+    }
+
+    private var rows: some View {
+        ForEach(lines) { line in
+            Text(line.text.isEmpty ? " " : line.text)
+                .font(.footnote.monospaced().weight(line.kind == .header ? .semibold : .regular))
+                .foregroundStyle(line.kind == .hunk ? .secondary : .primary)
+                .lineLimit(lineLimit)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background { Rectangle().fill(color(line.kind)) }
         }
     }
 
@@ -645,6 +636,168 @@ struct PiRemoteModelPicker: View {
 
 // MARK: - Approval
 
+/// Answers in the conversation. What is too long to read here opens in the screen below.
+private struct PiRemoteApprovalCard: View {
+    let connection: PiRemoteConnection
+    let verifier: PiRemoteVerifier
+    let approval: PiRemoteApproval
+    /// The keyboard leaves little room.
+    let small: Bool
+    let open: () -> Void
+    @State private var height: CGFloat?
+    @State private var reachedEnd = false
+    /// A tap meant for the request before this one must not answer it.
+    @State private var settled = false
+
+    private static let radius: CGFloat = 16
+    private var limit: CGFloat { small ? 100 : 240 }
+    private var others: Int { (connection.transcript?.approvals.count ?? 1) - 1 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: open) { heading }
+                .buttonStyle(.plain)
+                .accessibilityLabel("承認待ち、\(PiRemoteText.line(approval.title))" + (others > 0 ? "、ほか\(others)件" : ""))
+                .accessibilityHint("全文と、ほかの選択肢を開きます")
+            if approval.fitsCard { content }
+            TimelineView(.periodic(from: .now, by: 1)) { time in answers(time.date) }
+        }
+        .padding([.horizontal, .top], 14).padding(.bottom, 8)
+        .background(.background, in: .rect(cornerRadius: Self.radius))
+        .overlay {
+            RoundedRectangle(cornerRadius: Self.radius).strokeBorder(.orange.opacity(0.7), lineWidth: 1.5)
+                .allowsHitTesting(false)
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(700))
+            if !Task.isCancelled { settled = true }
+        }
+    }
+
+    private var heading: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "hand.raised.fill").foregroundStyle(.orange).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("\(connection.agentName) が確認を待っています" + (others > 0 ? "（ほか \(others) 件）" : ""))
+                    .font(.callout.weight(.semibold))
+                if !approval.fitsCard {
+                    Text(PiRemoteText.line(approval.title)).font(.footnote.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+        }
+        .multilineTextAlignment(.leading)
+        .contentShape(Rectangle())
+    }
+
+    /// Everything that the screen shows, in a box that scrolls.
+    private var content: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                if let reason = approval.reason {
+                    Text("\(connection.agentName) の説明: " + PiRemoteText.visible(reason)).font(.footnote).foregroundStyle(.secondary)
+                }
+                if !approval.title.isEmpty, !approval.detail.contains(approval.title) {
+                    Text(PiRemoteText.visible(approval.title)).font(.footnote)
+                }
+                // Only what runs or changes is code: words in a fixed width are hard to read.
+                if approval.diff == nil {
+                    PiRemoteLines(lines: PiRemoteLine.plain(approval.detail), few: true)
+                } else {
+                    Text(PiRemoteText.visible(approval.detail)).font(.footnote).textSelection(.enabled)
+                }
+                if let diff = approval.diff { PiRemoteLines(lines: PiRemoteLine.diff(diff), few: true) }
+                Text(PiRemoteText.visible(approval.tool) + " · " + PiRemoteText.visible(approval.folder))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottom) {
+                Color.clear.frame(height: 1)
+                    .onScrollVisibilityChange(threshold: 0.5) { if $0 { reachedEnd = true } }
+            }
+            .padding(10)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollEdgeEffectHidden(true, for: .all)
+        .frame(height: min(height ?? limit, limit))
+        .background(HomeStyle.fill, in: .rect(cornerRadius: 10))
+    }
+
+    private func answers(_ now: Date) -> some View {
+        let seen = approval.fitsCard && reachedEnd && settled
+        let rules = connection.rules(for: approval, seenAll: seen, at: now)
+        let expired = approval.expires <= now
+        return VStack(alignment: .leading, spacing: 2) {
+            if let hint = hint(expired: expired) {
+                Text(hint).font(.caption).foregroundStyle(.secondary)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons(rules, seen: seen) }
+                VStack(alignment: .trailing, spacing: 0) { buttons(rules, seen: seen) }
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        }
+    }
+
+    @ViewBuilder private func buttons(_ rules: PiRemoteApprovalRules, seen: Bool) -> some View {
+        button("拒否", .red.opacity(0.1), .red) { await connection.answer(approval, .deny, seenAll: seen, verifier: verifier) }
+            .disabled(rules.deny != .enabled || !settled)
+        if !approval.fitsCard {
+            button(approval.complete ? "全文を見て許可" : "内容を見る", HomeStyle.fill, HomeStyle.ink) { open() }
+        } else {
+            if rules.allowSession != .absent {
+                button("セッション中許可", HomeStyle.fill, HomeStyle.ink) {
+                    await connection.answer(approval, .allowSession, seenAll: seen, verifier: verifier)
+                }
+                .accessibilityLabel(approval.sessionTitle)
+                .help(approval.sessionTitle)
+                .disabled(rules.allowSession != .enabled)
+            }
+            button("今回だけ許可", .blue, .white) {
+                await connection.answer(approval, .allowOnce, seenAll: seen, verifier: verifier)
+            }
+            .disabled(rules.allowOnce != .enabled)
+        }
+    }
+
+    private func hint(expired: Bool) -> String? {
+        if connection.answering != nil { return "コンピュータに送っています…" }
+        if expired { return "確認の期限が切れました。" }
+        if approval.fitsCard, settled, !reachedEnd { return "最後までスクロールすると許可できます。" }
+        return nil
+    }
+
+    private func button(_ title: String, _ color: Color, _ ink: Color, action: @escaping () async -> Void) -> some View {
+        PiRemoteCardButton(title: title, color: color, ink: ink) { Task { await action() } }
+    }
+}
+
+private struct PiRemoteCardButton: View {
+    let title: String
+    let color: Color
+    let ink: Color
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.footnote.weight(.semibold)).fixedSize()
+                .foregroundStyle(ink)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(color, in: .capsule)
+                // Small to look at, but not to hit.
+                .frame(minHeight: ChatLayout.target)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.4)
+    }
+}
+
 /// Shows everything the Mac is about to do before it can be allowed.
 struct PiRemoteApprovalScreen: View {
     let connection: PiRemoteConnection
@@ -763,8 +916,7 @@ struct PiRemoteApprovalScreen: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 button("今回だけ許可", .allowOnce, rules.allowOnce)
-                button(approval.changesFile ? "このセッションでは許可" : "同じコマンドはこのセッション中許可",
-                       .allowSession, rules.allowSession)
+                button(approval.sessionTitle, .allowSession, rules.allowSession)
                 // The Bot gives its own work the next instruction.
                 if connection.transcript?.session.bot == nil {
                     TextField("\(connection.agentName) への指示（任意）", text: $instruction, axis: .vertical)

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.*
@@ -523,24 +525,8 @@ private fun ColumnScope.MacChat(chat: Chat, work: Workspace, mac: MacController,
         }
     }
     session.approvals.firstOrNull()?.let { approval ->
-        Surface(onClick = { reviewing = approval }, enabled = !mac.busy,
-            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
-            color = if (isSystemInDarkTheme()) Color(0xFF2C241C) else Color(0xFFFFF8EB),
-            contentColor = attention, border = BorderStroke(1.dp, attention.copy(.26f))) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Emblem(R.drawable.ic_shield, attention, 36.dp)
-                Column(Modifier.weight(1f)) {
-                    Text("${session.agent} が確認を待っています" +
-                        if (session.approvals.size > 1) "（ほか ${session.approvals.size - 1} 件）" else "", fontWeight = FontWeight.Bold)
-                    (approval.detail?.takeIf { it.isNotBlank() } ?: approval.tool)?.let {
-                        Text(visible(it), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                Glyph(R.drawable.ic_next, size = 16.dp)
-            }
-        }
+        // What was seen of one request says nothing about the next.
+        key(approval) { ApprovalCard(mac, session, approval, access) { reviewing = approval } }
     }
     val botWork = mac.botWork(session)
     if (botWork != null) {
@@ -814,10 +800,108 @@ private fun Choice(title: String, detail: String, selected: Boolean, choose: () 
 }
 
 @Composable
-internal fun Code(value: String) {
+internal fun Code(value: String, size: TextUnit = 14.sp) {
     SelectionContainer {
-        Text(visible(value), fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 21.sp,
-            style = MaterialTheme.typography.bodyMedium.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
+        Text(visible(value), fontFamily = FontFamily.Monospace, fontSize = size, lineHeight = size * 1.5f,
+            style = MaterialTheme.typography.bodyMedium.copy(letterSpacing = 0.sp, textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
+    }
+}
+
+/** Answers in the conversation. What is too long to read here opens in [Review]. */
+@Composable
+private fun ApprovalCard(mac: MacController, session: MacSession, approval: Approval, access: MacAccess, open: () -> Unit) {
+    val scroll = rememberScrollState()
+    var reachedEnd by remember { mutableStateOf(false) }
+    // A tap meant for the request before this one must not answer it.
+    var settled by remember { mutableStateOf(false) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    val typing by remember(density, ime) { derivedStateOf { ime.getBottom(density) > 0 } }
+    LaunchedEffect(scroll) {
+        snapshotFlow { scroll.maxValue != Int.MAX_VALUE && scroll.value == scroll.maxValue }
+            .collect { if (it) reachedEnd = true }
+    }
+    LaunchedEffect(Unit) {
+        delay(700)
+        settled = true
+        while (now < approval.expires) {
+            now = System.currentTimeMillis()
+            delay(500)
+        }
+    }
+    val seen = approval.fitsCard && reachedEnd && settled
+    val ready = mac.online && !mac.busy
+    fun allow(decision: Decision) = access.verify { mac.answer(session, approval, decision, seen, true) }
+    val others = session.approvals.size - 1
+    val colors = MaterialTheme.colorScheme
+    // The spacing of the Material styles is for Latin letters and tears Japanese apart.
+    val plain = MaterialTheme.typography.bodyMedium.copy(letterSpacing = 0.sp)
+    Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+        color = if (isSystemInDarkTheme()) Color(0xFF2C241C) else Color(0xFFFFF8EB),
+        contentColor = attention, border = BorderStroke(1.dp, attention.copy(.26f))) {
+        Column(Modifier.padding(start = 14.dp, top = 14.dp, end = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().clickable(onClickLabel = "全文と、ほかの選択肢を開く", onClick = open),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Emblem(R.drawable.ic_shield, attention, 32.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("${session.agent} が確認を待っています" + if (others > 0) "（ほか $others 件）" else "",
+                        style = plain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    if (!approval.fitsCard) (approval.detail?.takeIf { it.isNotBlank() } ?: approval.tool)?.let {
+                        Text(visible(it.take(200)), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                    }
+                }
+                Glyph(R.drawable.ic_next, size = 16.dp)
+            }
+            if (approval.fitsCard) Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
+                color = colors.surface, contentColor = colors.onSurface) {
+                Column(Modifier.heightIn(max = if (typing) 100.dp else 260.dp).verticalScroll(scroll).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    approval.reason?.let {
+                        Text("${session.agent} の説明: ${visible(it)}", style = plain,
+                            color = colors.onSurfaceVariant)
+                    }
+                    // Only what runs or changes is code: words in a fixed width are hard to read.
+                    approval.detail?.let {
+                        if (approval.diff == null) Code(it, 13.sp)
+                        else SelectionContainer { Text(visible(it), style = plain) }
+                    }
+                    approval.diff?.let { Code(it, 13.sp) }
+                    Text(visible("${approval.tool} · ${approval.folder}"), style = plain, fontSize = 12.sp,
+                        color = colors.onSurfaceVariant)
+                }
+            }
+            when {
+                now >= approval.expires -> "確認の期限が切れました。"
+                approval.fitsCard && settled && !reachedEnd -> "最後までスクロールすると許可できます。"
+                else -> null
+            }?.let { Text(it, style = plain, fontSize = 12.sp, color = colors.onSurfaceVariant) }
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                CardButton("拒否", ready && settled, colors.errorContainer, colors.onErrorContainer) {
+                    mac.answer(session, approval, Decision.Deny, seen, false)
+                }
+                if (!approval.fitsCard) CardButton(if (approval.complete) "全文を見て許可" else "内容を見る", true,
+                    colors.secondaryContainer, colors.onSecondaryContainer, action = open)
+                else {
+                    if (session.canAllowSession(approval)) CardButton("セッション中許可",
+                        approval.allows(Decision.Session, ready, seen, true, now),
+                        colors.secondaryContainer, colors.onSecondaryContainer, approval.sessionLabel) { allow(Decision.Session) }
+                    CardButton("今回だけ許可", approval.allows(Decision.Once, ready, seen, true, now),
+                        colors.primary, colors.onPrimary) { allow(Decision.Once) }
+                }
+            }
+        }
+    }
+}
+
+/** Small to look at: the space to hit around it stays 48 dp. */
+@Composable
+private fun CardButton(title: String, enabled: Boolean, color: Color, ink: Color, description: String? = null, action: () -> Unit) {
+    Button(onClick = action, enabled = enabled, shape = CircleShape, contentPadding = PaddingValues(horizontal = 14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = ink),
+        modifier = Modifier.heightIn(min = 32.dp).semantics { description?.let { contentDescription = it } }) {
+        Text(title, style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp), fontSize = 13.sp)
     }
 }
 
@@ -867,11 +951,7 @@ private fun Review(mac: MacController, session: MacSession, approval: Approval, 
                                 mac.answer(session, approval, decision, seen, true)
                                 close()
                             }
-                        }) { Text(when {
-                            decision == Decision.Once -> "今回だけ許可"
-                            approval.changesFile -> "このセッションでは許可"
-                            else -> "同じコマンドはこのセッション中許可"
-                        }) }
+                        }) { Text(if (decision == Decision.Once) "今回だけ許可" else approval.sessionLabel) }
                 }
             }
             // Below the others: beside them, a long label would lie over it.
