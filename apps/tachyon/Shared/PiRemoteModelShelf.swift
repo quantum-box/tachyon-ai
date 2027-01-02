@@ -73,6 +73,17 @@ struct PiRemoteModelChoices: Codable, Equatable {
             + names.map { Group(provider: $0, models: providers[$0] ?? []) }
     }
 
+    /// The models that have every word of the search in their name, ID or provider.
+    static func found(_ models: [PiRemoteModel], _ search: String) -> [PiRemoteModel] {
+        let words = search.split(whereSeparator: \.isWhitespace)
+        return models.filter { model in
+            let agent = WorkAgent(model.provider)
+            let text = [model.name ?? "", model.id, model.provider, agent?.name ?? "", agent == .antigravity ? "agy" : ""]
+                .joined(separator: "\n")
+            return words.allSatisfy { text.localizedStandardContains($0) }
+        }
+    }
+
     func hiddenCount(_ models: [PiRemoteModel]) -> Int { models.count { !shows($0) } }
 }
 

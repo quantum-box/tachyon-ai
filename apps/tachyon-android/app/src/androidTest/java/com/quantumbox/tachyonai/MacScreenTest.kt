@@ -2,6 +2,7 @@ package com.quantumbox.tachyonai
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.espresso.Espresso
 import org.junit.Rule
@@ -255,8 +256,28 @@ class MacScreenTest {
         ui.onNodeWithContentDescription("モデルを選択、GPT-6 Luna").assertIsDisplayed()
         ui.onNodeWithContentDescription("エージェント、Codex").performClick()
         chooseControl("Antigravity")
-        ui.onNodeWithText("Antigravity を使えません", substring = true).assertIsDisplayed()
-        ui.onNodeWithContentDescription("コンピュータに送信").assertIsNotEnabled()
+        ui.onNodeWithContentDescription("モデルを選択、Gemini 3 Pro (High)").assertIsDisplayed()
+    }
+
+    @Test fun aModelIsSearchedAndOneOfAntigravityBringsItsAgent() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithContentDescription("pi-rs で新しいセッション").performClick()
+        val picker = hasContentDescription("モデルを選択、GPT-6")
+        ui.waitUntil(5_000) { ui.onAllNodes(hasContentDescription("エージェント、pi-rs")).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasSetTextAction()).performTextInput("依頼")
+        ui.waitUntil(5_000) { ui.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(picker).performClick()
+        val search = hasSetTextAction() and hasAnyAncestor(isDialog())
+        ui.onNode(search).performTextInput("ない名前")
+        ui.onNodeWithText("一致するモデルがありません。").assertIsDisplayed()
+        ui.onNodeWithContentDescription("検索をクリア").performClick()
+        ui.onNode(search).performTextInput("agy")
+        ui.onNodeWithText("Nova Lite").assertDoesNotExist()
+        ui.onNodeWithText("Gemini 3 Pro (High)").performClick()
+        ui.onNodeWithContentDescription("エージェント、Antigravity").assertIsDisplayed()
+        ui.onNodeWithContentDescription("モデルを選択、Gemini 3 Pro (High)").assertIsDisplayed()
+        ui.onNodeWithContentDescription("コンピュータに送信").assertIsEnabled()
     }
 
     @Test fun providersAndModelsAreHiddenAndPinnedFromTheList() {
@@ -272,8 +293,11 @@ class MacScreenTest {
         ui.onNode(picker).performClick()
         ui.onNodeWithText("Nova Lite").assertIsDisplayed()
         // The strip jumps to a provider further down.
+        val strip = hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)
+        ui.onNode(strip).performScrollToNode(hasText("openai"))
         ui.onAllNodesWithText("openai").onFirst().performClick()
         ui.onNode(hasText("GPT-6") and isSelected()).assertIsDisplayed()
+        ui.onNode(strip).performScrollToNode(hasText("amazon-bedrock"))
         ui.onAllNodesWithText("amazon-bedrock").onFirst().performTouchInput { longClick() }
         ui.onNodeWithText("すべて非表示").performClick()
         ui.onNodeWithText("amazon-bedrock").assertDoesNotExist()

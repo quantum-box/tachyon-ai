@@ -47,6 +47,12 @@ final class WorkRequest: Identifiable {
         model = nil
         notice = nil
     }
+
+    /// A model of another agent brings its agent.
+    func choose(_ model: PiRemoteModel) {
+        select(model.agent)
+        self.model = model
+    }
 }
 
 @Observable @MainActor

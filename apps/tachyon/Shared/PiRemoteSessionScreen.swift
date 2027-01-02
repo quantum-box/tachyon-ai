@@ -85,6 +85,7 @@ struct PiRemoteSessionScreen: View {
                     PiRemoteApprovalScreen(connection: connection, verifier: library.verifier, approval: approval)
                 case .models:
                     PiRemoteModelPicker(current: connection.transcript?.model, shelf: library.modelShelf, load: { try await connection.models() },
+                                        note: { _ in session?.agent == nil ? "Antigravity のモデルは、新しいセッションで選べます。" : nil },
                                         choose: { try await connection.select($0) })
                 case .diff: PiRemoteDiffScreen(connection: connection, changes: $changes)
                 case .text(let title, let lines): PiRemoteTextScreen(title: title, lines: lines)
@@ -588,25 +589,37 @@ struct PiRemoteRoundButton: View {
 struct PiRemoteModelPicker: View {
     let current: PiRemoteModel?
     let shelf: PiRemoteModelShelf
-    /// Only the models of this one.
+    /// Only what a new session with this one offers.
     var agent: WorkAgent?
     let load: @MainActor () async throws -> PiRemoteModels
+    /// Says why a model is not in the list.
+    var note: (PiRemoteModels) -> String? = { _ in nil }
     let choose: @MainActor (PiRemoteModel) async throws -> Void
     @State private var models: PiRemoteModels?
     @State private var busy = false
     @State private var error: String?
+    @State private var search = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                #if os(macOS)
+                // The field of a sheet's toolbar pushes the title out of line.
+                HomeSearch(placeholder: "モデルを検索", query: $search).padding(.horizontal, 20).padding(.vertical, 8)
+                #endif
                 if let error { Label(error, systemImage: "exclamationmark.triangle").homeColumn().padding(.vertical, 12) }
                 if let models {
-                    PiRemoteModelList(models: agent.map(models.of) ?? models.models, current: current ?? models.current, shelf: shelf, select: select)
+                    PiRemoteModelList(models: agent.map(models.offered) ?? models.models, current: current ?? models.current,
+                                      shelf: shelf, search: search, note: note(models), select: select)
                 } else if error == nil { ProgressView("モデルを読み込んでいます…").frame(maxHeight: .infinity) }
                 else { Spacer() }
             }
             .disabled(busy)
+            #if os(iOS)
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "モデルを検索")
+            .literalInput()
+            #endif
             .navigationTitle("モデル")
             .inlineTitle()
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完了") { dismiss() } } }

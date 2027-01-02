@@ -80,6 +80,17 @@ internal data class ModelChoices(
     companion object {
         fun key(model: MacModel) = model.provider + "\n" + model.id
 
+        /** The models that have every word of the search in their name, ID or provider. */
+        fun found(models: List<MacModel>, search: String): List<MacModel> {
+            val words = search.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            return models.filter { model ->
+                val agent = WorkAgent.of(model.provider)
+                val text = listOf(model.name, model.id, model.provider, agent?.label.orEmpty(),
+                    if (agent == WorkAgent.Antigravity) "agy" else "").joinToString("\n")
+                words.all { text.contains(it, ignoreCase = true) }
+            }
+        }
+
         /** Shows everything if what was kept cannot be read. */
         fun read(text: String?): ModelChoices = try {
             val data = JSONObject(text ?: "{}")
