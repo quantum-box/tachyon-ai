@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.window.DialogProperties
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -769,7 +770,10 @@ private fun Review(mac: MacController, session: MacSession, approval: Approval, 
             now = System.currentTimeMillis()
         }
     }
-    AlertDialog(onDismissRequest = close, title = { Text("コンピュータでの操作") }, text = {
+    // Without this, the keyboard lies over the answers.
+    AlertDialog(onDismissRequest = close, modifier = Modifier.systemBarsPadding().imePadding(),
+        properties = DialogProperties(decorFitsSystemWindows = false),
+        title = { Text("コンピュータでの操作") }, text = {
         Column(Modifier.verticalScroll(scroll)) {
             approval.reason?.let {
                 Text("${session.agent} の説明", style = MaterialTheme.typography.labelSmall,
