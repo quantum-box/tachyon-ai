@@ -1,0 +1,52 @@
+# Temporary: pictures of the Mac app with scripted data, for looking at a change.
+name: Mac screens
+
+on:
+  pull_request:
+    paths:
+      - "apps/tachyon/**"
+      - ".github/workflows/mac-screens.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-screens-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screens:
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/tachyon
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          xcodebuild -project TachyonAI.xcodeproj -scheme TachyonAIMac -configuration Debug \
+            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build | grep -E "error|BUILD" || true
+          ls build/dd/Build/Products/Debug
+      - name: Look
+        run: |
+          mkdir -p shots
+          app="$(ls -d build/dd/Build/Products/Debug/*.app | head -1)"
+          binary="$app/Contents/MacOS/$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)"
+          for look in light dark; do
+            [[ $look == dark ]] && defaults write -g AppleInterfaceStyle Dark || defaults delete -g AppleInterfaceStyle 2>/dev/null || true
+            for scene in session new bot busy archive list; do
+              "$binary" --chat --pi-remote-demo $scene > "shots/$look-$scene.log" 2>&1 &
+              pid=$!
+              sleep 9
+              screencapture -x "shots/$look-$scene.png" || true
+              kill $pid; wait $pid 2>/dev/null || true
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: apps/tachyon/shots
+          retention-days: 2

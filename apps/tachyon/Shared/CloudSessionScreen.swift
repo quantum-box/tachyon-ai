@@ -103,21 +103,21 @@ struct CloudSessionScreen: View {
     private func composer(_ session: CloudSession) -> some View {
         let text = Binding(get: { cloud.drafts[session.id] ?? "" }, set: { cloud.drafts[session.id] = $0 })
         let canSend = !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let showAction = focused || canSend || dictation == nil
+        let showAction = focused || HomeStyle.controlsStay || canSend || dictation == nil
         return VStack(alignment: .leading, spacing: 0) {
             if let dictation { HomeDictationStatus(dictation: dictation) }
             HomeComposerRows(focused: focused, twoActions: showAction && dictation != nil) {
                 TextField("追加の指示を入力", text: text, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .lineLimit(1...(focused ? 5 : 1)).focused($focused)
+                    .lineLimit(1...(focused || HomeStyle.controlsStay ? 5 : 1)).focused($focused)
                     .sendsOnReturn { if canSend, (dictation?.phase ?? .idle) == .idle { confirmingResume = true } }
             } controls: {
                 WorkTextImport(text: text)
-                if focused { Text(session.latest.agent ?? "クラウド").font(.subheadline.weight(.medium)) }
+                if focused || HomeStyle.controlsStay { Text(session.latest.agent ?? "クラウド").font(.subheadline.weight(.medium)) }
                 Spacer(minLength: 0)
                 if let dictation { HomeMicrophone(dictation: dictation, text: text) { focused = false } }
                 if showAction {
-                    PiRemoteRoundButton(symbol: "arrow.up", title: "送信", color: HomeStyle.ink,
+                    PiRemoteRoundButton(symbol: "arrow.up", title: "送信", color: HomeStyle.send,
                                         enabled: canSend && (dictation?.phase ?? .idle) == .idle) { confirmingResume = true }
                 }
             }

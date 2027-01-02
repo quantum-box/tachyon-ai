@@ -97,7 +97,6 @@ struct WorkspaceSidebar: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .foregroundStyle(HomeStyle.ink)
         .piRemotePrivate()
     }
 }
@@ -110,21 +109,18 @@ struct WorkspacePane: View {
 
     var body: some View {
         Group {
-            if !library.signedIn { WorkspaceSignedOut() }
+            if !library.signedIn { WorkspaceSignedOut().navigationTitle("Workspace") }
             else if !library.unlocked { PiRemoteLock(library: library) }
             else {
                 switch library.path.last {
-                case nil, .mac: start
+                case nil, .mac: start.navigationTitle("Workspace").navigationSubtitle("")
                 default: WorkspaceDetail(library: library, workspace: workspace.state, dictation: workspace.dictation)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .foregroundStyle(HomeStyle.ink)
         .background { HomeStyle.paper.ignoresSafeArea() }
         .piRemotePrivate()
-        .navigationTitle("Workspace")
-        .navigationSubtitle("")
         .workspaceLife(library, workspace.state, workspace.dictation)
         // Drafts and the cloud belong to an account.
         .id(ObjectIdentifier(workspace.state))
@@ -145,7 +141,7 @@ struct WorkspacePane: View {
             } description: {
                 Text("左の一覧から会話を選ぶか、新しく作業を依頼してください。")
             } actions: {
-                Button("作業を依頼する", action: workspace.startSession).buttonStyle(.borderedProminent)
+                Button("新しいセッション", action: workspace.startSession)
             }
         }
     }

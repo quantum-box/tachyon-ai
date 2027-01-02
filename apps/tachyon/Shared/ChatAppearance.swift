@@ -8,18 +8,26 @@ enum ChatLayout {
     static let sidebarWidth: CGFloat = 244
     static let workspaceWidth: CGFloat = 300
     static let inset: CGFloat = 20
-    static let target: CGFloat = 32
+    static let target: CGFloat = 28
     /// The margins of the screens in Workspace, and the symbols on their buttons.
     static let column: CGFloat = 16
     static let symbol: CGFloat = 14
+    /// Around the name of a choice in the composer.
+    static let choice: CGFloat = 6
     #else
     static let inset: CGFloat = 14
     static let target: CGFloat = 44
     static let column: CGFloat = 24
     static let symbol: CGFloat = 19
+    static let choice: CGFloat = 12
     #endif
     static var placeholder: Text { Text("メッセージを入力").foregroundColor(.primary.opacity(0.56)) }
+    #if os(macOS)
+    /// The accent color that the person chose for the Mac.
+    static let blue = Color.accentColor
+    #else
     static let blue = Color(red: 0.14, green: 0.34, blue: 0.84)
+    #endif
 }
 
 struct ChatMark: View {
@@ -52,14 +60,22 @@ struct ChatMark: View {
     }
 }
 
+#if os(macOS)
+/// A window of a Mac has the plain background of a document.
+struct ChatBackdrop: View {
+    var welcoming = false
+
+    var body: some View {
+        HomeStyle.paper.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+#else
 /// Keep the center calm for reading. Only the welcome screen has the stronger
 /// wash of color. The four outer edges of the mesh always cover the window.
 struct ChatBackdrop: View {
     var welcoming = false
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.scenePhase) private var phase
 
     private var dark: Bool { scheme == .dark }
 
@@ -71,17 +87,7 @@ struct ChatBackdrop: View {
                 Color(red: 0.978, green: 0.983, blue: 0.998)
             }
             if !reduceTransparency {
-                #if os(macOS)
-                if welcoming && !reduceMotion && phase == .active {
-                    TimelineView(.animation(minimumInterval: 1 / 15)) { time in
-                        mesh(offset: Float(sin(time.date.timeIntervalSinceReferenceDate / 7)) * 0.12)
-                    }
-                } else {
-                    mesh(offset: 0)
-                }
-                #else
                 mesh(offset: 0)
-                #endif
             }
         }
         .ignoresSafeArea()
@@ -105,6 +111,8 @@ struct ChatBackdrop: View {
             ])
     }
 }
+
+#endif
 
 /// A prompt is a starting point. Picking a different one replaces just the
 /// unedited prompt, leaving any notes the user has already entered intact.
@@ -165,15 +173,27 @@ struct ChatWelcome: View {
         }
     }
 
+    #if os(macOS)
+    private static let title = TextSize.title2
+    private static let radius: CGFloat = 12
+    #else
+    private static let title = TextSize.title
+    private static let radius: CGFloat = 20
+    #endif
+
     private func welcome(compact: Bool) -> some View {
         ScrollView {
             VStack(spacing: typeSize.isAccessibilitySize ? 14 : 24) {
                 if !compact {
+                    #if os(macOS)
+                    ChatMark(size: 56)
+                    #else
                     ChatMark(size: typeSize.isAccessibilitySize ? 48 : 68)
                         .shadow(color: .blue.opacity(0.20), radius: 18, y: 8)
+                    #endif
                     VStack(spacing: 8) {
                         Text("何から始めますか？")
-                            .zoomedFont(.title, weight: .bold)
+                            .zoomedFont(Self.title, weight: .bold)
                             .accessibilityAddTraits(.isHeader)
                         #if os(macOS)
                         Text(Settings.chatOnly
@@ -194,28 +214,38 @@ struct ChatWelcome: View {
                 VStack(spacing: 0) {
                     ForEach(ChatStarter.allCases) { starter in
                         if starter != ChatStarter.allCases.first {
+                            #if os(macOS)
+                            Divider().padding(.leading, 44)
+                            #else
                             Divider().padding(.leading, 60)
+                            #endif
                         }
                         Button {
                             choose(starter)
                         } label: {
                             HStack(spacing: 12) {
+                                #if os(macOS)
+                                Image(systemName: starter.symbol).foregroundStyle(.tint).frame(width: 20)
+                                #else
                                 Image(systemName: starter.symbol)
                                     .font(.system(size: 16, weight: .medium))
                                     .foregroundStyle(starter.color)
                                     .frame(width: 32, height: 32)
                                     .background(starter.color.opacity(0.12), in: .rect(cornerRadius: 10))
+                                #endif
                                 Text(starter.title)
-                                    .zoomedFont(.body, weight: .medium)
+                                    .zoomedFont(.body, weight: Self.radius == 12 ? .regular : .medium)
                                     .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 0)
+                                #if os(iOS)
                                 Image(systemName: "arrow.down.left")
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(.primary.opacity(0.66))
+                                #endif
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
+                            .padding(.horizontal, Self.radius == 12 ? 12 : 16)
+                            .padding(.vertical, Self.radius == 12 ? 9 : 12)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -224,12 +254,17 @@ struct ChatWelcome: View {
                         .help(starter.prompt)
                     }
                 }
-                .background(.background.opacity(scheme == .dark ? 0.55 : 0.85), in: .rect(cornerRadius: 20))
+                #if os(macOS)
+                // The group of a form, as in System Settings.
+                .background(HomeStyle.panel, in: .rect(cornerRadius: Self.radius))
+                #else
+                .background(.background.opacity(scheme == .dark ? 0.55 : 0.85), in: .rect(cornerRadius: Self.radius))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 20).strokeBorder(.primary.opacity(0.09))
+                    RoundedRectangle(cornerRadius: Self.radius).strokeBorder(.primary.opacity(0.09))
                         .allowsHitTesting(false)
                 }
                 .shadow(color: .black.opacity(0.035), radius: 14, y: 5)
+                #endif
             }
             .frame(maxWidth: 380)
             .padding(.horizontal, ChatLayout.inset + 4)

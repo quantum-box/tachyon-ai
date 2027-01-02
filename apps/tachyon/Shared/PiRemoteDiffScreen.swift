@@ -146,8 +146,10 @@ struct PiRemoteDiffScreen: View {
                 .homeColumn().padding(.vertical, 32)
             }
             .refreshable { await load() }
+            #if os(iOS)
             HomeAction(title: "セッションに戻る", color: HomeStyle.fill, foreground: HomeStyle.ink) { dismiss() }
                 .homeColumn().padding(.vertical, 14)
+            #endif
         }
         .piRemotePrivate()
         .task { await load() }

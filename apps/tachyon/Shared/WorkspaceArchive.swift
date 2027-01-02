@@ -116,7 +116,12 @@ struct SessionMenuButton<Actions: View>: View {
 
     var body: some View {
         Menu { actions() } label: { HomeIcon(symbol: "ellipsis") }
-            .buttonStyle(.plain).plainMenu()
+            .plainMenu()
+            #if os(iOS)
+            .buttonStyle(.plain)
+            #else
+            .help("会話の操作")
+            #endif
             .accessibilityLabel("会話の操作")
     }
 }
