@@ -131,6 +131,7 @@ class MacControllerTest {
                         }
                     """).apply {
                         if (aiReview) put("aiReview", true)
+                        getJSONObject("session").put("id", opened.last())
                         bot?.let { getJSONObject("session").put("bot", it).put("state", "idle") }
                     }
                 }
