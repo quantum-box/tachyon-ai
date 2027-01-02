@@ -636,7 +636,13 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
     // Shows what can be chosen for a folder that was just picked.
     val places = rememberScrollState()
     var picks by remember { mutableIntStateOf(0) }
-    LaunchedEffect(picks) { if (picks > 0) places.animateScrollTo(places.maxValue) }
+    LaunchedEffect(picks) {
+        if (picks > 0) {
+            // The row has its new width after this frame.
+            withFrameNanos {}
+            places.animateScrollTo(places.maxValue)
+        }
+    }
     val name = folder?.let { row -> visible(row.optString("name").ifBlank { row.optString("path") }) }
 
     MobileHeader("新しいセッション", listOfNotNull(visible(mac.active?.name ?: "コンピュータ"), mac.power?.description).joinToString(" · "),
@@ -675,6 +681,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
             !mac.busy && mac.folders.size > 1, true) { choosing = true }
         if (canWorktree) WorktreePicker(worktree, !mac.busy) {
             prefersWorktree = it
+            picks++
             preferences.edit().putBoolean("worktree", it).apply()
         }
     }

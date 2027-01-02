@@ -288,6 +288,7 @@ struct PiRemoteNewSessionScreen: View {
             .buttonStyle(.plain).tint(.primary)
             .padding(.horizontal, 20)
         }
+        .onChange(of: prefersWorktree) { picks += 1 }
         .onChange(of: picks) { withAnimation { scroll.scrollTo("worktree", anchor: .trailing) } }
         }
         .frame(maxWidth: ChatLayout.columnWidth).frame(maxWidth: .infinity)
