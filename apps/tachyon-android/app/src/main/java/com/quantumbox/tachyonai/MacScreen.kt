@@ -537,7 +537,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
                 },
                 dictate = dictate,
                 stop = stop, voiceEnabled = !mac.busy, controlsOnFocus = true) {
-                MacInputControls(session.model, session.mode, !mac.busy, mac.supportsAiReview, mac::listModels) { target ->
+                MacInputControls(session.model, session.mode, !mac.busy, mac.supportsAiReview, onModel = mac::listModels) { target ->
                     if (target == MacMode.Confirm) mac.mode(session, target, verified = false)
                     else switching = target
                 }
@@ -624,11 +624,11 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         }
     }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (mac.supportsModelChoice) AgentPicker(agent, WorkAgent.entries, !mac.busy) {
+        if (mac.supportsModelChoice || agent != WorkAgent.Pi) AgentPicker(agent, WorkAgent.entries, !mac.busy) {
             if (it != agent) picked = null
             agent = it
         }
-        PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy, Modifier.widthIn(max = 220.dp))
+        PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy)
         Picker(Modifier.widthIn(max = 220.dp), R.drawable.ic_folder, name ?: "作業フォルダがありません", "作業フォルダ",
             !mac.busy && mac.folders.size > 1, true) { choosing = true }
     }
@@ -640,7 +640,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                 (agent == WorkAgent.Pi || model != null),
             action = {
                 focus.clearFocus()
-                val start = { verified: Boolean -> 
+                val start = { verified: Boolean ->
                     // The computer has its own default for pi-rs.
                     mac.create(requireNotNull(path), draft, if (agent == WorkAgent.Pi) picked else model, mode, verified)
                 }
@@ -650,10 +650,11 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                 .filter(String::isNotBlank).joinToString("\n") },
             voiceEnabled = !mac.busy) {
             MacInputControls(model, mode, !mac.busy && path != null, mac.supportsAiReview,
+                modelEnabled = !mac.busy && path != null && (agent == WorkAgent.Pi || model != null),
                 onModel = {
                     when {
                         !mac.supportsModelChoice -> outdated = true
-                        else -> known?.let { mac.models = it.rows } ?: mac.listModels(requireNotNull(path))
+                        else -> known?.takeIf { it.whole }?.let { mac.models = it.rows } ?: mac.listModels(requireNotNull(path))
                     }
                 }) { target ->
                 when {

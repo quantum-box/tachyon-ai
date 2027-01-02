@@ -205,12 +205,12 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
 
 /** The computer of a new session, above the message bar. */
 @Composable
-internal fun PlacePicker(work: Workspace, current: Place, canCloud: Boolean, enabled: Boolean, modifier: Modifier = Modifier) {
+internal fun PlacePicker(work: Workspace, current: Place, canCloud: Boolean, enabled: Boolean) {
     var open by remember { mutableStateOf(false) }
     val macs = work.computers.values.filter { it.online && it.supportsAiReview && it.folders.isNotEmpty() }.mapNotNull { it.active }
     val name = (current as? Place.Mac)?.let { place -> macs.find { it.id == place.id }?.name ?: "コンピュータ" } ?: "クラウド"
-    Box(modifier) {
-        Picker(Modifier, if (current == Place.Cloud) R.drawable.ic_layers else R.drawable.ic_mac, visible(name), "コンピュータ", enabled, true) { open = true }
+    Box {
+        Picker(Modifier.widthIn(max = 220.dp), if (current == Place.Cloud) R.drawable.ic_layers else R.drawable.ic_mac, visible(name), "コンピュータ", enabled, true) { open = true }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = MaterialTheme.colorScheme.surface) {
             fun choose(place: Place) { open = false; if (place != current) work.begin(place) }
             for (mac in macs) {
@@ -253,7 +253,7 @@ internal fun AgentPicker(current: WorkAgent, agents: List<WorkAgent>, enabled: B
     val tint = { agent: WorkAgent -> if (agent.colored) Color.Unspecified else colors.onSurfaceVariant }
     var open by remember { mutableStateOf(false) }
     Box {
-        Picker(Modifier, current.icon, current.label, "エージェント", enabled, true, tint(current)) { open = true }
+        Picker(Modifier.widthIn(max = 220.dp), current.icon, current.label, "エージェント", enabled, true, tint(current)) { open = true }
         DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = colors.surface) {
             for (agent in agents) DropdownMenuItem({ Text(agent.label) }, { open = false; choose(agent) },
                 leadingIcon = { Glyph(agent.icon, size = 18.dp, tint = tint(agent)) },

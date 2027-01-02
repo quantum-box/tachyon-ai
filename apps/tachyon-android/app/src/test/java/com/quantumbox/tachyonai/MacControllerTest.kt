@@ -20,6 +20,7 @@ class MacControllerTest {
         var failOnPrompt = false
         var aiReview = false
         var modelChoice = false
+        var modelGaps = false
         var modeChoice = false
         var archive = false
         var refuse: String? = null
@@ -74,6 +75,7 @@ class MacControllerTest {
                 }
                 "models.forFolder" -> JSONObject("""{"models":[{"provider":"p","id":"m","name":"M"}]}""").apply {
                     if (modeChoice) put("current", JSONObject("""{"provider":"p","id":"m"}"""))
+                    if (modelGaps) put("other_unavailable", true)
                 }
                 "session.mode" -> {
                     val params = message.getJSONObject("params")
@@ -502,6 +504,17 @@ class MacControllerTest {
         assertEquals(MacModel.from(rows[2]), known.usual(WorkAgent.Codex))
         assertNull(known.usual(WorkAgent.Antigravity))
         assertEquals(WorkAgent.Pi, WorkAgent.of(MacModel.from(rows[0])))
+    }
+
+    @Test fun anAgentStaysUsableWhenAnotherCannotBeAsked() = runTest {
+        val host = Host().apply { aiReview = true; modelChoice = true; modelGaps = true }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        val known = mac.folderModels("project")!!
+        assertEquals("m", MacModel.from(known.rows.single()).id)
+        assertFalse(known.whole)
+        mac.close()
     }
 
     /** pi-remote 0.6.1 takes a model but no mode, and does not tell the default. */

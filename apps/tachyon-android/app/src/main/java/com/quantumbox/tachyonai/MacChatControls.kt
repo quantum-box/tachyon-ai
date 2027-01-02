@@ -44,14 +44,15 @@ private val MacMode.icon get() = when (this) {
 
 @Composable
 internal fun MacInputControls(
-    model: MacModel?, mode: MacMode?, enabled: Boolean, aiReview: Boolean, onModel: () -> Unit, onMode: (MacMode) -> Unit
+    model: MacModel?, mode: MacMode?, enabled: Boolean, aiReview: Boolean,
+    modelEnabled: Boolean = enabled, onModel: () -> Unit, onMode: (MacMode) -> Unit
 ) {
     val name = model?.name?.takeIf { it.isNotBlank() }?.let(::visible) ?: "モデル"
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val icons = maxWidth >= 238.dp && LocalDensity.current.fontScale <= 1.2f
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Picker(Modifier.weight(1f, fill = false), R.drawable.ic_layers, name, "モデルを選択",
-                enabled, icons, click = onModel)
+                modelEnabled, icons, click = onModel)
             mode?.let { current ->
                 var expanded by remember(current) { mutableStateOf(false) }
                 Box {
