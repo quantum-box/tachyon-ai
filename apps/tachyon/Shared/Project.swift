@@ -15,10 +15,8 @@ struct Project: Codable, Identifiable, Equatable {
     var folderPath: String?
     /// Lets the agent write files without asking each time.
     var allowsWritesWithoutAsking = false
-    #if os(iOS)
     /// A local copy, attached only when starting a new project conversation.
     var documents: [ProjectDocument] = []
-    #endif
 
     var folderName: String? {
         folderPath.map { URL(fileURLWithPath: $0).lastPathComponent }
@@ -63,6 +61,19 @@ struct Project: Codable, Identifiable, Equatable {
             parts.append(WorkspaceTools.instructions(folderName: folderName))
         }
         return parts.joined(separator: "\n\n")
+    }
+}
+
+extension Project {
+    /// The projects of a Mac were stored without documents before it had them.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(String.self, forKey: .id), name: try c.decode(String.self, forKey: .name),
+                  instructions: try c.decode(String.self, forKey: .instructions),
+                  folderBookmark: try c.decodeIfPresent(Data.self, forKey: .folderBookmark),
+                  folderPath: try c.decodeIfPresent(String.self, forKey: .folderPath),
+                  allowsWritesWithoutAsking: try c.decode(Bool.self, forKey: .allowsWritesWithoutAsking),
+                  documents: try c.decodeIfPresent([ProjectDocument].self, forKey: .documents) ?? [])
     }
 }
 

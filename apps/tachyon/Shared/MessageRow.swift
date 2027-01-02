@@ -174,11 +174,14 @@ struct MessageRow: View {
                     #if os(iOS)
                     ShareLink(item: message.text) { Image(systemName: "square.and.arrow.up").frame(width: 32, height: 44) }
                         .accessibilityLabel("回答を共有")
-                    if let onRepeat {
-                        Button(action: onRepeat) { Image(systemName: "arrow.clockwise").frame(width: 32, height: 44) }
-                            .accessibilityLabel("もう一度質問する")
-                    }
                     #endif
+                    if let onRepeat {
+                        Button(action: onRepeat) {
+                            Image(systemName: "arrow.clockwise").frame(width: 32, height: ChatLayout.target)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("もう一度質問する").help("もう一度質問する")
+                    }
                     if let onOpenReply {
                         Button(action: onOpenReply) {
                             Label("右で開く", systemImage: "sidebar.right")

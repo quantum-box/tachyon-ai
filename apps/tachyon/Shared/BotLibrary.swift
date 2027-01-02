@@ -23,6 +23,7 @@ enum BotSheet: Identifiable {
 @Observable
 final class BotLibrary {
     let api: BotAPI
+    let icons: BotIcons
     #if os(macOS) && SWIFT_PACKAGE
     let macHost: BotMacHost?
     #endif
@@ -42,6 +43,7 @@ final class BotLibrary {
 
     init(api: BotAPI, now: @escaping () -> ContinuousClock.Instant = { .now }) {
         self.api = api
+        icons = BotIcons(scope: api.macScope?.storageKey)
         self.now = now
         #if os(macOS) && SWIFT_PACKAGE
         macHost = BotMacHost.start(api: api)

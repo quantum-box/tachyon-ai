@@ -86,6 +86,14 @@ final class ChatInteractionTests: XCTestCase {
         XCTAssertTrue(ChatStarter.plan.inserting(into: edited).hasSuffix(edited))
     }
 
+    func testProjectsOfAMacFromBeforeDocumentsStillOpen() throws {
+        let old = #"[{"id":"a","name":"Alpha","instructions":"Be brief","allowsWritesWithoutAsking":true,"folderPath":"/tmp/alpha"}]"#
+        let project = try XCTUnwrap(JSONDecoder().decode([Project].self, from: Data(old.utf8)).first)
+        XCTAssertEqual(project, Project(id: "a", name: "Alpha", instructions: "Be brief", folderPath: "/tmp/alpha",
+                                        allowsWritesWithoutAsking: true))
+        XCTAssertEqual(try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project)), project)
+    }
+
     private let projects = [Project(id: "a", name: "Alpha"), Project(id: "b", name: "Beta")]
     private let sessions = [
         SessionSummary(id: "1", name: "定例メモ", projectID: "a"),

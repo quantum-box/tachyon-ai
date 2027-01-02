@@ -18,7 +18,9 @@ struct BotSidebar: View {
                         }
                     }
                 } icon: {
-                    Image(systemName: bot.visibility == "tenant" ? "person.2" : "bubble.left.and.text.bubble.right")
+                    let icon = library.icons.value(bot)
+                    if icon == .bot { Image(systemName: bot.visibility == "tenant" ? "person.2" : "bubble.left.and.text.bubble.right") }
+                    else { Image(systemName: icon.icon).foregroundStyle(icon.color) }
                 }
                 .tag(ConversationSelection.bot(bot.id))
             }
@@ -136,6 +138,7 @@ private struct BotEditor: View {
     let models: [ModelInfo]
     let bot: BotInfo?
     @State private var draft: BotDraft
+    @State private var symbol: BotSymbol?
     @State private var busy = false
     @State private var error: String?
     @State private var deleting = false
@@ -155,6 +158,10 @@ private struct BotEditor: View {
         NavigationStack {
             Form {
                 Section {
+                    Picker("アイコン", selection: Binding(
+                        get: { symbol ?? bot.map(library.icons.value) ?? .suggested(draft.name) }, set: { symbol = $0 })) {
+                        ForEach(BotSymbol.allCases, id: \.self) { Label($0.label, systemImage: $0.icon).tag($0) }
+                    }
                     TextField("名前", text: $draft.name)
                     TextField("説明（任意）", text: $draft.description, axis: .vertical)
                         .lineLimit(1...3)
@@ -236,8 +243,13 @@ private struct BotEditor: View {
         Task {
             defer { busy = false }
             do {
-                if deleting, let bot { try await library.delete(bot.id) }
-                else { try await library.save(draft, editing: bot?.id) }
+                if deleting, let bot {
+                    try await library.delete(bot.id)
+                    library.icons.set(nil, for: bot.id)
+                } else {
+                    try await library.save(draft, editing: bot?.id)
+                    if let symbol, let id = bot?.id ?? library.chat?.bot.id { library.icons.set(symbol, for: id) }
+                }
             } catch {
                 self.error = BotLibrary.message(error)
             }

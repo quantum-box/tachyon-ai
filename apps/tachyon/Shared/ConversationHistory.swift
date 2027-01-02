@@ -54,13 +54,14 @@ struct ConversationHistory<ProjectHeader: View>: View {
     @State private var newName = ""
     @State private var deleting: SessionSummary?
     @State private var discarding: ChatDrafts.Unsent?
+    @State private var showsArchive = false
 
     var body: some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let drafts = model.unsentChats
         let unsent = drafts.filter { query.isEmpty || $0.title.localizedStandardContains(query) }
         let sections = ConversationSections(
-            sessions: model.sessions, pins: model.pinnedSessionIDs, projects: projects, search: search)
+            sessions: model.visibleSessions, pins: model.pinnedSessionIDs, projects: projects, search: search)
         List(selection: Binding(
             get: { model.selection },
             set: { if let id = $0 { open(id) } }
@@ -113,11 +114,20 @@ struct ConversationHistory<ProjectHeader: View>: View {
                     Text("最近のチャット").foregroundStyle(Color.primary.opacity(0.66))
                 }
             }
+            let archived = model.archivedSessions.filter { query.isEmpty || $0.displayTitle.localizedStandardContains(query) }
+            if !archived.isEmpty {
+                // A search opens it, so that nothing found stays hidden.
+                Section(isExpanded: Binding(get: { showsArchive || !query.isEmpty }, set: { showsArchive = $0 })) {
+                    rows(archived, archived: true)
+                } header: {
+                    Text("アーカイブ済み").foregroundStyle(Color.primary.opacity(0.66))
+                }
+            }
             if model.sessionsError != nil || (model.sessions.isEmpty && drafts.isEmpty && model.bots.items.isEmpty) {
                 emptyState
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
-            } else if !query.isEmpty && unsent.isEmpty && sections.recent.isEmpty && sections.pinned.isEmpty
+            } else if !query.isEmpty && archived.isEmpty && unsent.isEmpty && sections.recent.isEmpty && sections.pinned.isEmpty
                         && sections.projects.isEmpty && !model.bots.items.contains(where: { $0.name.localizedStandardContains(query) }) {
                 VStack(spacing: 10) {
                     Image(systemName: "magnifyingglass").font(.title2)
@@ -246,10 +256,10 @@ struct ConversationHistory<ProjectHeader: View>: View {
         }
     }
 
-    private func rows(_ sessions: [SessionSummary], pinned: Bool = false) -> some View {
+    private func rows(_ sessions: [SessionSummary], pinned: Bool = false, archived: Bool = false) -> some View {
         ForEach(sessions) { session in
             HStack(spacing: 9) {
-                Image(systemName: pinned ? "pin.fill" : "bubble.left")
+                Image(systemName: pinned ? "pin.fill" : archived ? "archivebox" : "bubble.left")
                     .font(.callout)
                     .foregroundStyle(iconStyle(for: session, pinned: pinned))
                     .frame(width: 18)
@@ -274,8 +284,12 @@ struct ConversationHistory<ProjectHeader: View>: View {
             .accessibilityElement(children: .combine)
             .tag(ConversationSelection.agent(session.id))
             .contextMenu {
-                pinButton(session, pinned: pinned)
+                if !archived { pinButton(session, pinned: pinned) }
                 renameButton(session)
+                Button(archived ? "履歴に戻す" : "アーカイブ", systemImage: archived ? "tray.and.arrow.up" : "archivebox") {
+                    model.setArchived(!archived, for: session.id)
+                }
+                .disabled(!archived && model.sessionID == session.id && model.isRunning)
                 Divider()
                 deleteButton(session)
             }

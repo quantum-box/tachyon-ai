@@ -135,6 +135,8 @@ private struct ChatView: View {
     @State private var collapsedForSize = false
     /// The agent's request to read the open page, waiting for the user's answer.
     @State private var shareRequest: ShareRequest?
+    /// The reply whose question the person wants to send again.
+    @State private var repeatID: UUID?
     /// The agent's request to write a file in the project's folder, waiting for the user.
     @State private var writeRequest: WriteConfirmation?
     /// The pane opens at the width it was last left at.
@@ -456,7 +458,16 @@ private struct ChatView: View {
             onOpenArtifact: { reference in
                 guard let artifact = model.artifact(reference.artifactID) else { return }
                 Task { await pane.open(artifact, version: reference.version) }
-            })
+            },
+            onRepeat: { repeatID = $0.id })
+            .confirmationDialog("同じ質問をもう一度送信しますか？", isPresented: Binding(
+                get: { repeatID != nil }, set: { if !$0 { repeatID = nil } }
+            ), titleVisibility: .visible, presenting: repeatID) { id in
+                if repeatable(id) != nil { Button("もう一度送信") { model.repeatRequest(for: id) } }
+                Button("キャンセル", role: .cancel) {}
+            } message: { id in
+                Text(repeatable(id) ?? "元の質問や添付を取得できません。")
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .frame(minWidth: Self.conversationMinWidth, minHeight: 320)
             .navigationTitle(model.conversationTitle)
@@ -466,6 +477,12 @@ private struct ChatView: View {
                 model.attach(urls: urls)
                 return true
             }
+    }
+
+    private func repeatable(_ reply: UUID) -> String? {
+        guard let question = model.transcript.request(for: reply),
+              question.files.count == question.attachments.count else { return nil }
+        return question.text
     }
 
     /// Downloads a file Field stored and shows it in the side pane.
