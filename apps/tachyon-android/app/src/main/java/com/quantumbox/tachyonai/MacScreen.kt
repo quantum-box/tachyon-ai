@@ -528,7 +528,7 @@ private fun ColumnScope.MacChat(chat: Chat, mac: MacController, session: MacSess
                 },
                 dictate = dictate,
                 stop = stop, voiceEnabled = !mac.busy, controlsOnFocus = true) {
-                MacInputControls(session.model, session.mode, !mac.busy, mac.supportsAiReview, mac::listModels) { target ->
+                MacInputControls(session.model, session.mode, !mac.busy, mac.supportsAiReview, onModel = mac::listModels) { target ->
                     if (target == MacMode.Confirm) mac.mode(session, target, verified = false)
                     else switching = target
                 }
@@ -640,7 +640,8 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
             dictate = { text -> mac.drafts[NEW_DRAFT] = listOf(mac.drafts[NEW_DRAFT].orEmpty(), text)
                 .filter(String::isNotBlank).joinToString("\n") },
             voiceEnabled = !mac.busy) {
-            MacInputControls(model, mode, !mac.busy && path != null && (agent == WorkAgent.Pi || model != null), mac.supportsAiReview,
+            MacInputControls(model, mode, !mac.busy && path != null, mac.supportsAiReview,
+                modelEnabled = !mac.busy && path != null && (agent == WorkAgent.Pi || model != null),
                 onModel = {
                     when {
                         !mac.supportsModelChoice -> outdated = true
