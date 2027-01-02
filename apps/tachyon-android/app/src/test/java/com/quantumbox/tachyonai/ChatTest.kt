@@ -20,7 +20,10 @@ class ChatTest {
             Event.User("質問"), Event.Text("ひと"), Event.Text("こと"),
             Event.Text("結論", completion = true), Event.Options(listOf("続ける"))
         )
-        override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?) = flow {
+        override fun execute(
+            id: String, task: String, model: String, effort: String?, project: ChatProject?,
+            attachments: List<ChatAttachment>,
+        ) = flow {
             requests++
             emit(Event.Accepted)
             emit(Event.User(task))
@@ -94,7 +97,10 @@ class ChatTest {
         val attempts = mutableListOf<ChatProject?>()
         val api = object : ChatApi by OfflineAfterCreation() {
             override suspend fun history(id: String) = emptyList<Event>()
-            override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?) = flow {
+            override fun execute(
+            id: String, task: String, model: String, effort: String?, project: ChatProject?,
+            attachments: List<ChatAttachment>,
+        ) = flow {
                 assertEquals("new", id)
                 attempts.add(project)
                 if (attempts.size < 3) throw ApiError("未受付", 503)
@@ -226,5 +232,35 @@ class ChatTest {
         assertEquals("依頼\n添付：写真.png", SharedText.request("依頼\n$note"))
         assertEquals("前", SharedText.reply("前<field_call>内部"))
         assertEquals("前後<b>文</b>", SharedText.reply("前<field_call>内部</field_call>後<b>文</b>"))
+    }
+
+    @Test fun photosCanBeSentWithoutTextAndComeBackWhenInterrupted() = runTest {
+        val seen = mutableListOf<List<ChatAttachment>>()
+        val api = object : ChatApi by OfflineAfterCreation() {
+            override suspend fun history(id: String) = emptyList<Event>()
+            override fun execute(
+                id: String, task: String, model: String, effort: String?, project: ChatProject?,
+                attachments: List<ChatAttachment>,
+            ) = flow {
+                seen.add(attachments)
+                emit(Event.Accepted)
+                throw ApiError("切断")
+            }
+        }
+        val chat = Chat(login, api, backgroundScope) {}
+        runCurrent()
+        chat.book.load(null)
+        val photo = ChatAttachment("photo", "写真.jpg", "image/jpeg", byteArrayOf(1, 2, 3))
+        chat.addAttachments(listOf(photo))
+        chat.send()
+        runCurrent()
+        assertEquals(listOf(listOf(photo)), seen)
+        assertEquals("添付したファイルを確認してください。", chat.messages.single().text)
+        assertTrue(chat.messages.single().user)
+        assertTrue(chat.attachments.isEmpty())
+        val turn = chat.turn as Turn.Interrupted
+        chat.restoreAttachments(turn.files)
+        assertEquals(listOf(photo), chat.attachments)
+        chat.close()
     }
 }

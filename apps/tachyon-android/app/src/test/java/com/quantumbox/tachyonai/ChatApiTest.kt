@@ -77,6 +77,17 @@ class ChatApiTest {
         assertEquals("対象は端末", java.util.Base64.getDecoder().decode(file.getString("data")).decodeToString())
     }
 
+    @Test fun explicitAttachmentsAreSentWithTheTurn() = runBlocking {
+        server.enqueue(MockResponse().setBody("data: {\"type\":\"done\"}\n\n"))
+        val photo = ChatAttachment("photo", "写真.jpg", "image/jpeg", byteArrayOf(1, 2, 3))
+        api.execute("s", "見て", "m", null, attachments = listOf(photo)).toList()
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val file = body.getJSONArray("attachments").getJSONObject(0)
+        assertEquals("写真.jpg", file.getString("filename"))
+        assertEquals("image/jpeg", file.getString("content_type"))
+        assertEquals("AQID", file.getString("data"))
+    }
+
     @Test fun historyOmitsProgressAndSubagentsButKeepsTurnsAfterAnError() = runBlocking {
         server.enqueue(MockResponse().setBody("""
             {"messages":[

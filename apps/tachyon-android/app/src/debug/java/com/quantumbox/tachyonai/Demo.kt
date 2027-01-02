@@ -26,7 +26,10 @@ private class Demo : ChatApi {
     }
     override suspend fun history(id: String) = conversations.getValue(id).toList()
 
-    override fun execute(id: String, task: String, model: String, effort: String?, project: ChatProject?) = flow {
+    override fun execute(
+        id: String, task: String, model: String, effort: String?, project: ChatProject?,
+        attachments: List<ChatAttachment>,
+    ) = flow {
         val events = conversations.getValue(id)
         events.add(Event.User(task))
         emit(Event.Accepted)

@@ -50,16 +50,16 @@ struct AttachmentChips: View {
     }
 }
 
-/// The paperclip: picks files (and, on iOS, photos) to attach.
+/// The paperclip: picks files and photos to attach.
 struct AttachmentButton: View {
     @ObservedObject var model: ChatModel
     @State private var pickingFiles = false
     @State private var pickingDraftID: UUID?
     #if os(iOS)
     var starter: ((ChatStarter) -> Void)?
+    #endif
     @State private var pickingPhotos = false
     @State private var photos: [PhotosPickerItem] = []
-    #endif
 
     /// What the agent API accepts: images, and anything that is text.
     private static let fileTypes: [UTType] = [.image, .text, .json, .xml, .yaml, .sourceCode, .data]
@@ -73,7 +73,7 @@ struct AttachmentButton: View {
                     model.attach(urls: urls)
                 }
             }
-            .help("ファイルを添付")
+            .help("写真やファイルを添付")
     }
 
     private var icon: some View {
@@ -85,7 +85,6 @@ struct AttachmentButton: View {
     }
 
     @ViewBuilder private var control: some View {
-        #if os(iOS)
         Menu {
             Button {
                 pickingDraftID = model.draftID
@@ -99,6 +98,7 @@ struct AttachmentButton: View {
             } label: {
                 Label("ファイルを選ぶ", systemImage: "folder")
             }
+            #if os(iOS)
             if let starter {
                 Menu("入力のヒント", systemImage: "lightbulb") {
                     ForEach(ChatStarter.allCases) { item in
@@ -106,6 +106,7 @@ struct AttachmentButton: View {
                     }
                 }
             }
+            #endif
             if let project = model.currentProject, !project.documents.isEmpty {
                 Menu("プロジェクトのファイル", systemImage: "folder") {
                     ForEach(project.documents) { document in
@@ -114,9 +115,16 @@ struct AttachmentButton: View {
                 }
             }
         } label: {
+            #if os(iOS)
             HomeIcon(symbol: "plus", surrounded: false)
+            #else
+            icon
+            #endif
         }
         .buttonStyle(.plain)
+        #if os(macOS)
+        .menuStyle(.button).menuIndicator(.hidden)
+        #endif
         .accessibilityLabel("写真やファイルを添付")
         .photosPicker(isPresented: $pickingPhotos, selection: $photos, maxSelectionCount: 4, matching: .images)
         .onChange(of: photos) {
@@ -137,15 +145,5 @@ struct AttachmentButton: View {
                 }
             }
         }
-        #else
-        Button {
-            pickingDraftID = model.draftID
-            pickingFiles = true
-        } label: {
-            icon
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("ファイルを添付")
-        #endif
     }
 }

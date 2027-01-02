@@ -1,6 +1,9 @@
 package com.quantumbox.tachyonai
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
@@ -314,7 +318,10 @@ private fun Transcript(chat: Chat) {
                 is Turn.Interrupted -> {
                     Text(turn.detail, color = colors.onSurfaceVariant)
                     if (chat.draft.isBlank()) {
-                        TextButton(onClick = { chat.draft = turn.request }) { Text("入力欄に戻す") }
+                        TextButton(onClick = {
+                            chat.draft = turn.request
+                            chat.restoreAttachments(turn.files)
+                        }) { Text("入力欄に戻す") }
                     }
                 }
                 else -> Unit
@@ -332,15 +339,48 @@ private fun Transcript(chat: Chat) {
 private fun Composer(chat: Chat, input: FocusRequester) {
     val streaming = chat.turn is Turn.Streaming
     val focus = LocalFocusManager.current
+    val context = LocalContext.current
     var picker by remember { mutableStateOf(false) }
+    var attachMenu by remember { mutableStateOf(false) }
     val model = chat.model
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(4)) { uris ->
+        chat.attach(context, uris)
+    }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        chat.attach(context, uris)
+    }
     Column(Modifier.widthIn(max = 760.dp).padding(horizontal = 16.dp, vertical = 4.dp)) {
         chat.modelError?.let {
             TextButton(onClick = chat::refreshModels) { Text("$it 再試行", color = colors.error) }
         }
+        if (chat.attachments.isNotEmpty() || chat.attachmentError != null) {
+            Column(Modifier.padding(bottom = 6.dp)) {
+                if (chat.attachments.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        chat.attachments.forEach { file ->
+                            Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceContainer,
+                                border = BorderStroke(1.dp, colors.outlineVariant)) {
+                                Row(Modifier.heightIn(min = 36.dp).padding(start = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Glyph(R.drawable.ic_file, size = 16.dp, tint = colors.onSurfaceVariant)
+                                    Text(file.filename, Modifier.padding(horizontal = 6.dp).widthIn(max = 160.dp),
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                                    IconButton(onClick = { chat.removeAttachment(file.id) },
+                                        modifier = Modifier.size(36.dp)) {
+                                        Icon(Icons.Default.Close, "${file.filename}を削除", Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                chat.attachmentError?.let { Text(it, color = colors.error, fontSize = 12.sp) }
+            }
+        }
         MessageBar(chat, chat.draft, { chat.draft = it }, "メッセージを入力",
             actionLabel = if (streaming) "生成を停止" else "送信",
-            enabled = streaming || (model != null && chat.draft.isNotBlank()),
+            enabled = streaming || (model != null && (chat.draft.isNotBlank() || chat.attachments.isNotEmpty())),
             action = {
                 if (streaming) chat.stop() else {
                     focus.clearFocus()
@@ -351,7 +391,24 @@ private fun Composer(chat: Chat, input: FocusRequester) {
                 chat.draft = if (chat.draft.isBlank()) text else chat.draft + "\n" + text
                 input.requestFocus()
             },
-            stop = streaming, voiceEnabled = !streaming, request = input, controlsOnFocus = true
+            stop = streaming, voiceEnabled = !streaming, request = input, controlsOnFocus = true,
+            leading = {
+                Box {
+                    IconButton(onClick = { attachMenu = true }, enabled = !streaming) {
+                        Icon(Icons.Default.Add, "写真やファイルを添付")
+                    }
+                    DropdownMenu(expanded = attachMenu, onDismissRequest = { attachMenu = false }) {
+                        DropdownMenuItem(text = { Text("写真を選ぶ") }, onClick = {
+                            attachMenu = false
+                            photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        })
+                        DropdownMenuItem(text = { Text("ファイルを選ぶ") }, onClick = {
+                            attachMenu = false
+                            files.launch(arrayOf("*/*"))
+                        })
+                    }
+                }
+            }
         ) {
             Box(Modifier.weight(1f)) {
                 TextButton(onClick = { picker = true }, enabled = model != null && !streaming,

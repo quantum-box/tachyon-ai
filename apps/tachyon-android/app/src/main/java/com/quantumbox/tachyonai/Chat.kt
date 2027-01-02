@@ -1,5 +1,7 @@
 package com.quantumbox.tachyonai
 
+import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -42,7 +44,11 @@ sealed interface Turn {
     data object Loading : Turn
     data class LoadError(val detail: String) : Turn
     data class Streaming(val status: String) : Turn
-    data class Interrupted(val detail: String, val request: String) : Turn
+    data class Interrupted(
+        val detail: String,
+        val request: String,
+        val files: List<ChatAttachment> = emptyList(),
+    ) : Turn
 }
 
 class Chat(
@@ -81,6 +87,44 @@ class Chat(
         excluded[id] = if (include) files - file else files + file
     }
 
+    fun attach(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        attachmentError = null
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                uris.map { uri -> runCatching { AttachmentLoader.load(context.applicationContext, uri) } }
+            }
+            for (result in loaded) {
+                result.fold(
+                    onSuccess = { addAttachments(listOf(it)) },
+                    onFailure = { attachmentError = attachmentError ?: it.message ?: "添付ファイルを読み込めませんでした" },
+                )
+            }
+        }
+    }
+
+    fun addAttachments(files: List<ChatAttachment>) {
+        attachmentError = null
+        for (file in files) {
+            val total = attachments.sumOf { it.data.size }
+            if (total + file.data.size > AttachmentLoader.maximumTotalBytes) {
+                attachmentError = "添付の合計が大きすぎます (合計 約3MB まで)"
+                continue
+            }
+            attachments.add(file)
+        }
+    }
+
+    fun removeAttachment(id: String) {
+        attachments.removeAll { it.id == id }
+        attachmentError = null
+    }
+
+    fun restoreAttachments(files: List<ChatAttachment>) {
+        attachments.clear()
+        addAttachments(files)
+    }
+
     internal fun loadLocalData(context: android.content.Context) {
         val tenant = tenantApi ?: return
         runRequest({ book.unavailable(it); archive.unavailable() }) {
@@ -103,6 +147,9 @@ class Chat(
     var turn by mutableStateOf<Turn>(Turn.Ready)
         private set
     var draft by mutableStateOf("")
+    val attachments = mutableStateListOf<ChatAttachment>()
+    var attachmentError by mutableStateOf<String?>(null)
+        private set
     var sessions by mutableStateOf(emptyList<Session>())
         private set
     internal val visibleSessions get() = if (tenantApi != null && !archive.ready && archive.error == null) {
@@ -215,23 +262,29 @@ class Chat(
 
     fun send() {
         val selected = model ?: return
-        val task = draft.trim()
-        if (task.isEmpty() || (turn !is Turn.Ready && turn !is Turn.Interrupted)) return
+        val files = attachments.toList()
+        val task = draft.trim().ifEmpty {
+            if (files.isEmpty()) return
+            "添付したファイルを確認してください。"
+        }
+        if (turn !is Turn.Ready && turn !is Turn.Interrupted) return
         val source = projectId
         val project = currentProject?.let { current ->
             val existing = session
-            val files = if (existing == null) activeFiles else {
+            val projectFiles = if (existing == null) activeFiles else {
                 // Do not include a file added or replaced since the interrupted attempt.
                 pendingFiles[DraftKey(existing.id, source)].orEmpty().filter { it in current.files }
             }
-            current.copy(files = files)
+            current.copy(files = projectFiles)
         }
         val reasoning = effort.takeIf { selected.supportsEffort }
         draft = ""
+        attachments.clear()
+        attachmentError = null
         messages.add(Message(task, user = true))
         turn = Turn.Streaming("考え中…")
         turnJob = runRequest({
-            turn = Turn.Interrupted(it, task)
+            turn = Turn.Interrupted(it, task, files)
             if (session != null) refreshSessions()
         }) {
             val id = session?.id ?: api.create(source).also {
@@ -245,7 +298,7 @@ class Chat(
                 sessions = listOf(created) + sessions.filterNot { old -> old.id == created.id }
             }
             val key = DraftKey(id, source)
-            api.execute(id, task, selected.id, reasoning, project).collect { event ->
+            api.execute(id, task, selected.id, reasoning, project, files).collect { event ->
                 currentCoroutineContext().ensureActive()
                 when (event) {
                     Event.Accepted -> pendingFiles.remove(key)
