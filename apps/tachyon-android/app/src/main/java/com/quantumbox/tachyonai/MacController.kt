@@ -16,6 +16,13 @@ internal data class MacJoin(val id: String, val label: String, val code: String)
 
 internal class MacRefused(val code: String?, message: String) : ApiError(message)
 
+/** A command that the Mac runs without asking, in one folder. */
+internal data class MacAllowed(val id: String, val folder: String, val command: String) {
+    companion object {
+        fun from(row: JSONObject) = MacAllowed(row.getString("id"), row.getString("folder"), row.getString("command"))
+    }
+}
+
 /** What a new session in a folder could use. Not every Mac tells the default. */
 /** [whole] is false when an agent could not be asked. Its models may be there the next time. */
 internal class FolderModels(val rows: List<JSONObject>, private val current: MacModel?, val whole: Boolean = true) {
@@ -61,6 +68,11 @@ internal class MacController(
         private set
     /** What the person put away. Null until it was asked for. */
     var archived by mutableStateOf<List<JSONObject>?>(null)
+        private set
+    var supportsAllowAlways by mutableStateOf(false)
+        private set
+    /** What runs without asking. Null until it was asked for. */
+    var allowed by mutableStateOf<List<MacAllowed>?>(null)
         private set
     /** The empty chat of a session that starts with its first message. */
     var creating by mutableStateOf(false)
@@ -201,6 +213,8 @@ internal class MacController(
         supportsModeChoice = false
         supportsArchive = false
         archived = null
+        supportsAllowAlways = false
+        allowed = null
         starting = null
         power = null
         asking = null
@@ -293,6 +307,7 @@ internal class MacController(
                     supportsModelChoice = hello.opt("model_selection") == true
                     supportsModeChoice = hello.opt("mode_selection") == true
                     supportsArchive = hello.opt("session_archive") == true
+                    supportsAllowAlways = hello.opt("allow_always") == true
                     folders = hello.objects("folders")
                     update.trySend(Unit)
                     for (signal in update) {
@@ -336,6 +351,29 @@ internal class MacController(
             currentCoroutineContext().ensureActive()
             "アーカイブした会話をコンピュータから読み込めませんでした。"
         }
+    }
+
+    /** Null, or why the list could not be read. */
+    suspend fun loadAllowed(): String? {
+        if (!supportsAllowAlways) return null
+        return try {
+            allowed = call("rules.list").objects("rules").map(MacAllowed::from)
+            null
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            "常に許可したコマンドをコンピュータから読み込めませんでした。"
+        }
+    }
+
+    /** The Mac asks again before this command. */
+    fun forget(rule: MacAllowed, failed: (String) -> Unit) = perform(failed) {
+        if (!supportsAllowAlways) throw ApiError("コンピュータの pi-remote を更新してください。")
+        try {
+            call("rules.remove", JSONObject().put("rule", rule.id))
+        } catch (e: MacRefused) {
+            if (e.code != "not_found") throw e
+        }
+        allowed = allowed?.filterNot { it.id == rule.id }
     }
 
     private fun putAway(method: String, params: JSONObject, failed: (String) -> Unit, done: suspend () -> Unit) = perform(failed) {

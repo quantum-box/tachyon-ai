@@ -123,7 +123,7 @@ internal fun ColumnScope.WorkspaceArchive(chat: Chat, work: Workspace, cloud: Wo
         for (mac in macs) {
             val host = mac.active ?: continue
             val rows = mac.archived.orEmpty()
-            if (rows.isNotEmpty()) item { Heading(R.drawable.ic_mac, visible(host.name)) }
+            if (rows.isNotEmpty()) item { PlaceHeading(R.drawable.ic_mac, visible(host.name)) }
             items(rows, key = { host.id + "\n" + it.optString("id") }) { row ->
                 ArchivedRow(macTitle(row), visible(row.optString("folder_name")), !busy,
                     macActions(work, mac, row, archived = true)) { work.selected = mac; mac.open(row.getString("id")) }
@@ -131,7 +131,7 @@ internal fun ColumnScope.WorkspaceArchive(chat: Chat, work: Workspace, cloud: Wo
             problems[host.id]?.let { item { Text(it, color = colors.onSurfaceVariant) } }
         }
         if (cloud != null) {
-            if (cloud.sessions.isNotEmpty()) item { Heading(R.drawable.ic_layers, "クラウド") }
+            if (cloud.sessions.isNotEmpty()) item { PlaceHeading(R.drawable.ic_layers, "クラウド") }
             // A cloud session has to be restored before it can be opened.
             items(cloud.sessions, key = { "cloud\n" + it.latest.key }) { session ->
                 ArchivedRow(visible(session.title), session.repo.orEmpty(), !busy,
@@ -156,7 +156,7 @@ private suspend fun cloudRefresh(chat: Chat, cloud: WorkspaceCloud?, more: Boole
 }
 
 @Composable
-private fun Heading(@DrawableRes icon: Int, text: String) {
+internal fun PlaceHeading(@DrawableRes icon: Int, text: String) {
     Row(Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(min = 48.dp).semantics(mergeDescendants = true) { heading() },
         verticalAlignment = Alignment.CenterVertically) {
         Glyph(icon, size = 22.dp)

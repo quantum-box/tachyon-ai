@@ -111,6 +111,7 @@ final class PiRemoteConnection {
         case create = "session.create", createWithModel = "session.createWithModel", prompt = "session.prompt", abort = "session.abort"
         case models = "models.list", folderModels = "models.forFolder", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff", app = "session.app"
         case join = "join.answer"
+        case allowed = "rules.list", forget = "rules.remove"
 
         enum Repeat { case fresh, read, act }
 
@@ -119,8 +120,8 @@ final class PiRemoteConnection {
         var policy: Repeat {
             switch self {
             case .hello, .list, .open, .close: .fresh
-            case .models, .folderModels, .diff: .read
-            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete, .app, .join: .act
+            case .models, .folderModels, .diff, .allowed: .read
+            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete, .app, .join, .forget: .act
             }
         }
     }
@@ -148,6 +149,9 @@ final class PiRemoteConnection {
     private(set) var supportsModelChoice = false
     private(set) var supportsModeChoice = false
     private(set) var supportsArchive = false
+    private(set) var supportsAllowAlways = false
+    /// What runs without asking. Nil until it was asked for.
+    private(set) var allowed: [PiRemoteAllowed]?
     var modes: [PiRemoteMode] { supportsAIReview ? PiRemoteMode.allCases : [.confirm, .auto] }
     /// As of now, so only while connected. Nil for an older Mac, or one without a battery.
     var power: PiRemotePower? { online ? lastPower : nil }
@@ -257,6 +261,7 @@ final class PiRemoteConnection {
         transcript = nil
         sessions = nil
         archived = nil
+        allowed = nil
         folders = []
         drafts = [:]
         sending = [:]
@@ -358,6 +363,7 @@ final class PiRemoteConnection {
         supportsModelChoice = hello.modelSelection == true
         supportsModeChoice = hello.modeSelection == true
         supportsArchive = hello.sessionArchive == true
+        supportsAllowAlways = hello.allowAlways == true
         gaps = 0
         status = .online
         let now = ContinuousClock.now
@@ -466,6 +472,22 @@ final class PiRemoteConnection {
         sessions?.removeAll { $0.id == id }
         archived?.removeAll { $0.id == id }
         drafts[id] = nil
+    }
+
+    func refreshAllowed() async throws {
+        guard supportsAllowAlways else { throw PiRemoteFailure.version }
+        struct Rules: Decodable, Sendable { let rules: [PiRemoteAllowed] }
+        let list: Rules = try await call(.allowed)
+        allowed = list.rules
+    }
+
+    /// The Mac asks again before this command.
+    func forget(_ rule: PiRemoteAllowed) async throws {
+        guard supportsAllowAlways else { throw PiRemoteFailure.version }
+        do {
+            let _: Nothing = try await call(.forget, ["rule": rule.id])
+        } catch PiRemoteFailure.refused("not_found", _) {}
+        allowed?.removeAll { $0.id == rule.id }
     }
 
     func refreshSessions() async {
@@ -786,7 +808,7 @@ final class PiRemoteConnection {
         // Its words are still on their way.
         let refusesAnother = openID.flatMap { refusing[$0] }.map { $0.approval != approval.id } ?? false
         return PiRemoteApprovalRules(complete: approval.complete,
-                                     canAllowSession: allowsSessionGrant(approval),
+                                     canAllowSession: allowsSessionGrant(approval), canAllowAlways: approval.canAllowAlways,
                                      seenAll: seenAll, expired: approval.expires <= date,
                                      connected: online, answering: answering != nil || refusesAnother)
     }

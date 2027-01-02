@@ -176,6 +176,7 @@ final class PiRemoteLibrary {
         case cloud(String)
         /// Sessions that the person put away.
         case archive
+        case allowed
     }
 
     private(set) var macs: [PiRemoteMac] = []

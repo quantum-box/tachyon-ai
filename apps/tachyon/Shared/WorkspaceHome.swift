@@ -330,6 +330,9 @@ struct WorkspaceHome: View {
             if cloud.permissions != nil || library.connections.values.contains(where: \.supportsArchive) {
                 HomeButton(title: "アーカイブ済み", symbol: "archivebox") { library.path = [.archive] }
             }
+            if library.connections.values.contains(where: \.supportsAllowAlways) {
+                HomeButton(title: WorkspaceAllowed.title, symbol: "checkmark.shield") { library.path = [.allowed] }
+            }
             HomeButton(title: "コンピュータを管理", symbol: "laptopcomputer", action: manage)
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
@@ -366,6 +369,11 @@ struct WorkspaceHome: View {
                         if cloud.permissions != nil || library.connections.values.contains(where: \.supportsArchive) {
                             HomeButton(title: "アーカイブ済み", symbol: "archivebox", surrounded: false) {
                                 library.path = [.archive]
+                            }
+                        }
+                        if library.connections.values.contains(where: \.supportsAllowAlways) {
+                            HomeButton(title: WorkspaceAllowed.title, symbol: "checkmark.shield", surrounded: false) {
+                                library.path = [.allowed]
                             }
                         }
                     }
