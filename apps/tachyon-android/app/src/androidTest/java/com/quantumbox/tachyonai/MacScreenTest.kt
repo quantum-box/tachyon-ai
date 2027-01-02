@@ -259,6 +259,24 @@ class MacScreenTest {
         ui.onNodeWithContentDescription("モデルを選択、Gemini 3 Pro (High)").assertIsDisplayed()
     }
 
+    @Test fun theNextSessionOpensWithWhatWasChosen() {
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithContentDescription("pi-rs で新しいセッション").performClick()
+        ui.waitUntil(5_000) { ui.onAllNodesWithContentDescription("エージェント、pi-rs").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithContentDescription("エージェント、pi-rs").performClick()
+        chooseControl("Codex")
+        ui.onNodeWithContentDescription("モデルを選択、GPT-6 Astra").performClick()
+        ui.onNodeWithText("GPT-6 Luna").performClick()
+        ui.onNodeWithContentDescription("実行モード、AI確認").performClick()
+        chooseControl("承認制")
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithContentDescription("pi-rs で新しいセッション").performClick()
+        ui.onNodeWithContentDescription("エージェント、Codex").assertIsDisplayed()
+        ui.onNodeWithContentDescription("モデルを選択、GPT-6 Luna").assertIsDisplayed()
+        ui.onNodeWithContentDescription("実行モード、承認制").assertIsDisplayed()
+    }
+
     @Test fun aModelIsSearchedAndOneOfAntigravityBringsItsAgent() {
         openSession()
         ui.onNodeWithContentDescription("戻る").performClick()

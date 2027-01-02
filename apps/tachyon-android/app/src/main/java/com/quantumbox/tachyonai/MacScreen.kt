@@ -151,7 +151,9 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
     val work = remember {
         val registry = if (chat.isDemo) requireNotNull(demoMacs())
             else MacRegistry(activity.applicationContext, requireNotNull(chat.tenantApi))
-        Workspace(registry, scope, chat.workDrafts, chat::expire)
+        // The demo leaves nothing behind.
+        val choices = if (chat.isDemo) WorkChoiceStore() else WorkChoiceStore.of(activity.applicationContext, chat.login.selected.id)
+        Workspace(registry, scope, chat.workDrafts, choices, chat::expire)
     }
     val directory = work.directory
     val credential = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -595,17 +597,24 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
     val context = LocalContext.current
     val draft = mac.drafts[NEW_DRAFT].orEmpty()
     val chosen = mac.draftFolder
-    var agent by remember { mutableStateOf(WorkAgent.Pi) }
+    val host = mac.active?.id
+    var agent by remember { mutableStateOf(work.choices.agent) }
     var picked by remember { mutableStateOf<MacModel?>(null) }
     var loading by remember { mutableStateOf(false) }
     // Counts up to ask the computer for its models again.
     var tries by remember { mutableIntStateOf(0) }
-    var mode by remember { mutableStateOf(MacMode.AiReview) }
+    var mode by remember { mutableStateOf(work.choices.mode(host)) }
     var choosing by remember { mutableStateOf(false) }
     var warning by remember { mutableStateOf(false) }
     var outdated by remember { mutableStateOf(false) }
-    // The one used last, and a worktree only without another, until another is chosen.
+    fun keep(target: MacMode) {
+        mode = target
+        if (host != null) work.choices = work.choices.choose(host, target)
+    }
+    // The one chosen last. Without it the one used last, and a worktree only without another.
+    val kept = work.choices.folder(host)
     val folder = mac.folders.firstOrNull { it.optString("path") == chosen }
+        ?: mac.folders.firstOrNull { it.optString("path") == kept }
         ?: (mac.sessions.firstOrNull { !it.optBoolean("worktree") } ?: mac.sessions.firstOrNull())?.let { last ->
             mac.folders.firstOrNull { it.optString("path") == last.optString("folder") }
         } ?: mac.folders.firstOrNull()
@@ -616,7 +625,9 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         value = path?.let { mac.folderModels(it) }
         loading = false
     }
-    val model = picked ?: known?.usual(agent)
+    // Chosen for this session, or for one before it.
+    val wanted = picked ?: if (mac.supportsModelChoice) work.choices.model(agent, known) else null
+    val model = wanted ?: known?.usual(agent)
     val preferences = remember { context.getSharedPreferences("workspace-new", Context.MODE_PRIVATE) }
     // Kept for the next session, as people tend to work one way.
     var prefersWorktree by remember { mutableStateOf(preferences.getBoolean("worktree", false)) }
@@ -667,6 +678,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                 if (mac.supportsModelChoice || agent != WorkAgent.Pi) AgentPicker(agent, WorkAgent.entries, !mac.busy) {
                     if (it != agent) picked = null
                     agent = it
+                    work.choices = work.choices.copy(agent = it)
                 }
                 PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy)
                 if (wide) project()
@@ -682,9 +694,11 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                 (agent == WorkAgent.Pi || model != null),
             action = {
                 focus.clearFocus()
+                // A session may also start from a project in the list, without choosing one here.
+                if (host != null) work.choices = work.choices.choose(host, requireNotNull(path))
                 val start = { verified: Boolean ->
                     // The computer has its own default for pi-rs.
-                    mac.create(requireNotNull(path), draft, if (agent == WorkAgent.Pi) picked else model, mode, verified, worktree)
+                    mac.create(requireNotNull(path), draft, if (agent == WorkAgent.Pi) wanted else model, mode, verified, worktree)
                 }
                 if (mode == MacMode.Auto) access.verify { start(true) } else start(false)
             },
@@ -702,14 +716,14 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                 when {
                     !mac.supportsModeChoice -> outdated = true
                     target == MacMode.Auto -> warning = true
-                    // Every session starts with AI review unless something else is chosen.
-                    else -> mode = target
+                    // The first session starts with AI review, the next ones with what was chosen on this computer.
+                    else -> keep(target)
                 }
             }
         }
     }
     if (warning) ModeWarning(MacMode.Auto, { warning = false }) {
-        access.verify(fresh = true) { mode = MacMode.Auto }
+        access.verify(fresh = true) { keep(MacMode.Auto) }
     }
     mac.models?.let { models ->
         val offered = models.filter { WorkAgent.offers(agent, MacModel.from(it)) }
@@ -717,7 +731,10 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
             .takeIf { agent == WorkAgent.Pi && offered.none { row -> WorkAgent.of(MacModel.from(row)) == WorkAgent.Antigravity } }
         ModelDialog(offered, model, { mac.models = null }, note) {
             // A model of another agent brings its agent.
-            picked = MacModel.from(it).also { model -> agent = WorkAgent.of(model) }
+            picked = MacModel.from(it).also { model ->
+                agent = WorkAgent.of(model)
+                work.choices = work.choices.choose(model)
+            }
             mac.models = null
         }
     }
@@ -734,7 +751,8 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                                 // Each folder has its own models and default.
                                 if (own != path) picked = null
                                 mac.draftFolder = own
-                                                    choosing = false
+                                if (host != null) work.choices = work.choices.choose(host, own)
+                                choosing = false
                             }
                         }
                     }

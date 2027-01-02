@@ -292,7 +292,7 @@ struct PiRemoteAllowed: Decodable, Equatable, Identifiable, Sendable {
     let command: String
 }
 
-enum PiRemoteMode: String, CaseIterable, Sendable {
+enum PiRemoteMode: String, CaseIterable, Codable, Sendable {
     case confirm, ai, auto
 
     /// Older phones see AI review as confirmation.

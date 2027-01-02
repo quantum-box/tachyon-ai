@@ -222,6 +222,13 @@ final class PiRemoteLibrary {
     /// Whether opening Workspace asks for the owner. Answers to a computer ask in any case.
     private(set) var asksOwner = true
     let modelShelf: PiRemoteModelShelf
+    /// Kept on this device for the account, because it names computers and repositories.
+    var choices = WorkChoices() {
+        didSet {
+            guard choices != oldValue, let choicesKey, let data = try? JSONEncoder().encode(choices) else { return }
+            defaults.set(data, forKey: choicesKey)
+        }
+    }
     private(set) var lockProblem: String?
     var path: [Route] = []
 
@@ -294,6 +301,7 @@ final class PiRemoteLibrary {
         api = makeAPI()
         if wasSignedIn, !signedIn { defaults.removeObject(forKey: Self.openKey) }
         asksOwner = !defaults.bool(forKey: Self.openKey)
+        choices = choicesKey.flatMap { defaults.data(forKey: $0) }.flatMap { try? JSONDecoder().decode(WorkChoices.self, from: $0) } ?? WorkChoices()
         load()
         wantsNotices = noticesKey.map(defaults.bool) ?? false
         followNotices()
@@ -576,6 +584,8 @@ final class PiRemoteLibrary {
     }
 
     private var entryKey: String? { api.map { "piRemoteEntry.\($0.scope)" } }
+
+    private var choicesKey: String? { api.map { "workspace.choices.\($0.scope)" } }
 
     private var entered: Bool {
         guard let entryKey, let data = defaults.data(forKey: entryKey),

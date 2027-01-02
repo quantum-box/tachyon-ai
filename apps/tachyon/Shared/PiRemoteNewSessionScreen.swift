@@ -49,7 +49,11 @@ struct PiRemoteNewSessionScreen: View {
         return connection?.online == true && connection?.supportsAIReview == true && folder != nil
             && (draft.agent == .pi || model != nil)
     }
-    private var model: PiRemoteModel? { draft.model ?? models?.usual(draft.agent) }
+    /// Chosen for this session, or for one before it.
+    private var chosenModel: PiRemoteModel? {
+        draft.model ?? (connection?.supportsModelChoice == true ? library.choices.model(draft.agent, in: models) : nil)
+    }
+    private var model: PiRemoteModel? { chosenModel ?? models?.usual(draft.agent) }
     private var modelName: String {
         let selection = model
         return selection?.name?.mobileModelName ?? selection?.id ?? "モデル"
@@ -88,6 +92,7 @@ struct PiRemoteNewSessionScreen: View {
                     PiRemoteFolderPicker(folders: connection.folders, selected: folder) { picked in
                         if picked != folder { draft.model = nil }
                         draft.folder = picked.path
+                        library.choices.choose(draft.computer, folder: picked.path)
                     }
                 }
             case .models:
@@ -98,13 +103,17 @@ struct PiRemoteNewSessionScreen: View {
                     }, note: { models in
                         guard draft.agent == .pi, models.of(.antigravity).isEmpty else { return nil }
                         return "Antigravity のモデルを取得できませんでした。エージェントで Antigravity を選ぶと、もう一度確認できます。"
-                    }, choose: { draft.choose($0) })
+                    }, choose: {
+                        draft.choose($0)
+                        library.choices.choose($0)
+                    })
                 }
             case .repositories:
                 if let api = cloud.api {
                     RepositoryPicker(api: api, canClonePrivate: cloud.permissions?.canClonePrivateRepositories == true) { repository in
                         draft.folder = repository.id
                         draft.branch = repository.defaultBranch
+                        library.choices.choose(.cloud, folder: repository.id, branch: repository.defaultBranch)
                     }
                 }
             }
@@ -129,6 +138,7 @@ struct PiRemoteNewSessionScreen: View {
             Button("完了") {}
         }
         .onChange(of: cloud.permissions) { chooseDefault() }
+        .onChange(of: cloud.loading) { chooseDefault() }
         .onChange(of: library.macs) { chooseDefault() }
         .onChange(of: connection?.folders, initial: true) { selectFolder() }
         .onChange(of: connection?.sessions != nil) { selectFolder() }
@@ -149,7 +159,16 @@ struct PiRemoteNewSessionScreen: View {
     /// Keep the displayed directory stable even when the Mac reports a
     /// newer session or reorders the available folders during editing.
     private func selectFolder() {
-        guard let connection, draft.folder == nil, let sessions = connection.sessions else { return }
+        guard draft.folder == nil else { return }
+        let kept = library.choices[draft.computer]
+        if isCloud {
+            draft.folder = kept.folder
+            draft.branch = kept.branch ?? ""
+            return
+        }
+        guard let connection else { return }
+        if let folder = kept.folder, connection.folders.contains(where: { $0.path == folder }) { return draft.folder = folder }
+        guard let sessions = connection.sessions else { return }
         // The one used last, and a worktree only without another.
         let last = (sessions.filter { $0.worktree != true }.max { $0.updatedAt < $1.updatedAt }
             ?? sessions.max { $0.updatedAt < $1.updatedAt })?.folder
@@ -159,10 +178,35 @@ struct PiRemoteNewSessionScreen: View {
 
     private func chooseDefault() {
         guard draft.computer == nil else { return }
+        switch library.choices.computer {
+        case .mac(let host) where library.macs.contains(where: { $0.id == host && library.registered($0) }) && reachable(host):
+            return select(.mac(host))
+        case .cloud where cloud.permissions?.canStart == true:
+            return select(.cloud)
+        // Whether it can start work is still being asked.
+        case .cloud where cloud.loading:
+            return
+        default: break
+        }
         if let preferred = library.macs.first(where: { library.connections[$0.id]?.online == true })
             ?? library.macs.first(where: library.registered) {
-            draft.select(.mac(preferred.id))
-        } else if cloud.permissions?.canStart == true { draft.select(.cloud) }
+            select(.mac(preferred.id))
+        } else if cloud.permissions?.canStart == true { select(.cloud) }
+    }
+
+    /// One that is off gives way to one that can start now.
+    private func reachable(_ host: String) -> Bool {
+        switch library.connections[host]?.status {
+        case .online, .connecting: true
+        default: !library.connections.values.contains { $0.online }
+        }
+    }
+
+    private func select(_ computer: WorkComputer) { draft.select(computer, choices: library.choices) }
+
+    private func pick(_ computer: WorkComputer) {
+        select(computer)
+        library.choices.choose(computer)
     }
 
     @ViewBuilder private var content: some View {
@@ -244,7 +288,10 @@ struct PiRemoteNewSessionScreen: View {
     @ViewBuilder private var who: some View {
         if isCloud || connection?.supportsModelChoice == true || draft.agent != .pi {
             Menu {
-                Picker("エージェント", selection: Binding(get: { draft.agent }, set: { draft.select($0) })) {
+                Picker("エージェント", selection: Binding(get: { draft.agent }, set: {
+                    draft.select($0)
+                    library.choices.choose($0)
+                })) {
                     ForEach(isCloud ? WorkAgent.cloud : WorkAgent.allCases, id: \.self) { agent in
                         Label(agent.name, image: agent.icon).tag(agent)
                     }
@@ -255,12 +302,12 @@ struct PiRemoteNewSessionScreen: View {
         }
         Menu {
             ForEach(library.macs) { mac in
-                Button { draft.select(.mac(mac.id)) } label: {
+                Button { pick(.mac(mac.id)) } label: {
                     Label(mac.label, systemImage: draft.computer == .mac(mac.id) ? "checkmark" : "laptopcomputer")
                 }.disabled(!library.registered(mac))
             }
             if cloud.api != nil {
-                Button { draft.select(.cloud) } label: {
+                Button { pick(.cloud) } label: {
                     Label("クラウド", systemImage: isCloud ? "checkmark" : "cloud")
                 }.disabled(cloud.permissions?.canStart != true)
             }
@@ -367,12 +414,16 @@ struct PiRemoteNewSessionScreen: View {
     private func select(_ mode: PiRemoteMode) {
         guard draft.mode != mode else { return }
         draft.notice = nil
-        guard mode == .auto else { return draft.mode = mode }
         let computer = draft.computer
+        guard mode == .auto else {
+            draft.mode = mode
+            return library.choices.choose(mode, on: computer)
+        }
         Task {
             guard await verify(fresh: true) != nil, computer == draft.computer, !draft.submitting,
                   library.unlocked, library.path.last == .new, workspace.request === draft else { return }
             draft.mode = .auto
+            library.choices.choose(.auto, on: computer)
         }
     }
 
@@ -395,7 +446,10 @@ struct PiRemoteNewSessionScreen: View {
         let path = folder?.path
         let worktree = worktree
         // The computer has its own default for pi-rs.
-        let model = draft.agent == .pi ? draft.model : self.model
+        let model = draft.agent == .pi ? chosenModel : self.model
+        // A session may also start from a project in the list, without choosing one here.
+        library.choices.choose(draft.computer, folder: draft.folder,
+                               branch: isCloud ? draft.branch.trimmingCharacters(in: .whitespacesAndNewlines) : nil)
         draft.notice = nil
         draft.submitting = true
         focused = false

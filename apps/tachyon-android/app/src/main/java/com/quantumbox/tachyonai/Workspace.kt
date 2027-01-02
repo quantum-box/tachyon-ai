@@ -23,6 +23,7 @@ internal class Workspace(
     private val registry: Macs,
     private val scope: CoroutineScope,
     private val drafts: WorkDrafts,
+    private val store: WorkChoiceStore = WorkChoiceStore(),
     private val expire: () -> Unit,
 ) {
     val directory = MacController(registry, scope, expire = expire)
@@ -42,7 +43,10 @@ internal class Workspace(
     class Deletion(val title: String, val run: () -> Unit)
 
     /** Chosen for the next cloud session. */
-    var cloudRepo by mutableStateOf<CloudRepo?>(null)
+    var cloudRepo by mutableStateOf(store.choices.repo)
+
+    /** What the next session starts with. */
+    var choices by store::choices
 
     /** Opens the chat before its first message. Text typed for another computer comes along. */
     fun begin(place: Place, folder: String? = null, repo: CloudRepo? = null) {

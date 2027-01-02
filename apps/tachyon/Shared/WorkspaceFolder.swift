@@ -1,7 +1,7 @@
 import Foundation
 
 /// The program that does the work of a session.
-enum WorkAgent: String, CaseIterable {
+enum WorkAgent: String, CaseIterable, Codable {
     case pi = "pi-rs", claudeCode = "Claude Code", codex = "Codex", antigravity = "Antigravity"
 
     var name: String { rawValue }
