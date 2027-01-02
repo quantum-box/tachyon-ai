@@ -798,11 +798,20 @@ final class PiRemoteConnection {
         await answer(approval, .deny, seenAll: false, verifier: verifier)
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, openID == id,
               let outcome = transcript?.outcomes[approval.id] else { return }
-        let draft = drafts[id] ?? ""
-        drafts[id] = text
-        if outcome == .init(decision: .denied, by: .phone) { await send() }
-        guard !draft.isEmpty else { return }
-        drafts[id] = [draft, drafts[id]].compactMap { $0 }.joined(separator: "\n\n")
+        let before = drafts[id]
+        let kept = [before, text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        drafts[id] = kept
+        guard outcome == .init(decision: .denied, by: .phone) else { return }
+        do {
+            let _: Nothing = try await call(.prompt, [
+                "session": id, "text": text.trimmingCharacters(in: .whitespacesAndNewlines), "aiReview": true,
+            ])
+            if drafts[id] == kept { drafts[id] = before }
+        } catch PiRemoteFailure.ended {
+            return
+        } catch {
+            if openID == id { notice = PiRemoteFailure.text(error) }
+        }
     }
 
     /// Keeps what the Mac said, which knows better who answered.
