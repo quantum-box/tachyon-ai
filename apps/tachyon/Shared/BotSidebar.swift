@@ -61,6 +61,8 @@ struct BotSidebar: View {
 /// Also reachable with the sidebar hidden and from a compact iPhone detail.
 struct BotMenu: View {
     let library: BotLibrary
+    /// A Bot was picked, perhaps the one that is open already.
+    var picked: () -> Void = {}
 
     var body: some View {
         Menu {
@@ -70,6 +72,7 @@ struct BotMenu: View {
                 ForEach(library.items) { bot in
                     Button {
                         library.open(bot.id)
+                        picked()
                     } label: {
                         let unread = library.unread.contains(bot.id)
                         Label(bot.name + (unread ? "（未読）" : ""),

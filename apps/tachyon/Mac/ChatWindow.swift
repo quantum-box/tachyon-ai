@@ -235,12 +235,12 @@ private struct ChatView: View {
         .environment(\.zoom, model.zoom)
         // Set here: a window that AppKit opened reports no phase of its own.
         .environment(\.scenePhase, workspace.phase)
-        .onChange(of: model.bots.chat == nil) { if model.bots.chat != nil { workspace.shown = false } }
+        .onChange(of: model.bots.chat?.bot.id) { if model.bots.chat != nil { workspace.shown = false } }
         .environment(\.openURL, OpenURLAction(handler: openLink))
         .background { WindowBackdrop().ignoresSafeArea() }
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                BotMenu(library: model.bots)
+                BotMenu(library: model.bots) { workspace.shown = false }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button(action: startNewChat) {
