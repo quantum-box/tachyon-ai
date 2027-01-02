@@ -57,6 +57,8 @@ struct PiRemoteSessionScreen: View {
         content
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .safeAreaBar(edge: .top, spacing: 0) { place.homeTitleBackdrop() }
+            // What scrolled out of the box in the card counts as the bar, and would blur the conversation.
+            .scrollEdgeEffectHidden(connection.transcript?.approvals.isEmpty == false, for: .bottom)
             .safeAreaBar(edge: .bottom, spacing: 0) { bottom }
             .onChange(of: session?.id) { changes = nil }
             .onChange(of: session?.id, initial: true) {
@@ -708,7 +710,6 @@ private struct PiRemoteApprovalCard: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        // Inside the bar, its effect would blur the conversation above the card.
         .scrollEdgeEffectHidden(true, for: .all)
         .frame(height: min(height ?? limit, limit))
         .background(HomeStyle.fill, in: .rect(cornerRadius: 10))
