@@ -477,7 +477,10 @@ struct PiRemoteFolderPicker: View {
         #if os(iOS)
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "フォルダを探す")
         #else
-        .searchable(text: $search, prompt: "フォルダを探す")
+        // The field of a sheet's toolbar pushes the title out of line.
+        .safeAreaBar(edge: .top, spacing: 0) {
+            HomeSearch(placeholder: "フォルダを探す", query: $search).padding(.horizontal, 16).padding(.vertical, 8)
+        }
         #endif
         .literalInput()
         .navigationTitle("フォルダ")

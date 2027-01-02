@@ -256,6 +256,17 @@ struct HomeSearch: View {
     }
 }
 
+private extension View {
+    @ViewBuilder func homeActionSurface(_ color: Color) -> some View {
+        #if os(iOS)
+        glassEffect(color == HomeStyle.fill ? .regular.interactive() : .regular.tint(color).interactive(), in: .capsule)
+        #else
+        // Glass loses its tint in a window behind others, and the white title with it.
+        background(color, in: .capsule)
+        #endif
+    }
+}
+
 struct HomeAction: View {
     let title: String
     var symbol: String?
@@ -284,8 +295,7 @@ struct HomeAction: View {
                 }
                 .foregroundStyle(foreground)
                 .contentShape(Capsule())
-                .glassEffect(color == HomeStyle.fill ? .regular.interactive() : .regular.tint(color).interactive(),
-                             in: .capsule)
+                .homeActionSurface(color)
         }
         .buttonStyle(.plain)
         .disabled(busy)

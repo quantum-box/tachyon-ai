@@ -151,6 +151,7 @@ struct PiRemoteModelList: View {
             NavigationLink { PiRemoteModelsPane(shelf: shelf) } label: {
                 Text("表示するモデルを選ぶ").font(.subheadline.weight(.medium)).frame(minHeight: ChatLayout.target).contentShape(Rectangle())
             }
+            .rowButton()
         }
         .padding(.top, 20)
     }
