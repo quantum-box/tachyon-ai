@@ -167,7 +167,7 @@ private class DemoMac : Macs {
             when (method) {
                 "hello" -> {
                     result.put("protocol", 1).put("aiReview", true).put("model_selection", true).put("mode_selection", true).put("session_archive", true).put("folders", JSONArray(listOf(PROJECT, PI).map {
-                        obj("path" to it, "name" to it.substringAfterLast('/'))
+                        obj("path" to it, "name" to it.substringAfterLast('/'), "new_worktree" to true)
                     }))
                     update(obj("type" to "power", "power" to obj("percent" to 78, "plugged" to false)))
                 }
@@ -175,7 +175,7 @@ private class DemoMac : Macs {
                     .filter { it.archived == params.optBoolean("archived") }.map { it.summary() }))
                 "session.create", "session.createWithModel" -> {
                     val text = params.getString("text")
-                    val session = DemoSession((sessions.size + 1).toString(), params.getString("folder"), text.take(32))
+                    val session = DemoSession((sessions.size + 1).toString(), if (params.optBoolean("worktree")) WORKTREE else params.getString("folder"), text.take(32))
                     session.mode = params.optString("mode", "ai")
                     if (method == "session.createWithModel") session.model = params.getString("id")
                     sessions.add(0, session)

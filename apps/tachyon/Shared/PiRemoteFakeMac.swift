@@ -345,8 +345,12 @@ final class PiRemoteFakeMac {
                request.params["verified"] as? Bool != true { throw Refusal(code: "invalid") }
             if let createFailure { throw Refusal(code: "failed", message: createFailure) }
             let new = "s\(sessions.count + 1)"
-            let folder = request.params["folder"] as? String ?? ""
-            sessions.insert(Self.session(new, request.params["text"] as? String ?? "", folder: folder), at: 0)
+            var folder = request.params["folder"] as? String ?? ""
+            let apart = request.params["worktree"] as? Bool == true
+            if apart { folder += "/.claude/worktrees/task-1a2b3c4d" }
+            var session = Self.session(new, request.params["text"] as? String ?? "", folder: folder)
+            if apart { session["worktree"] = true }
+            sessions.insert(session, at: 0)
             if request.method == "session.createWithModel" {
                 guard supportsModelChoice, let model = models.first(where: {
                     $0["provider"] as? String == request.params["provider"] as? String && $0["id"] as? String == request.params["id"] as? String

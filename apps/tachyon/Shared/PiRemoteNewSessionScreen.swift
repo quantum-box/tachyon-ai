@@ -16,6 +16,10 @@ struct PiRemoteNewSessionScreen: View {
     @State private var namingBranch = false
     /// Opened to speak. Recording starts later, after the permission.
     @State private var spoken = false
+    /// Kept for the next session, as people tend to work one way.
+    @AppStorage("workspace.newWorktree") private var prefersWorktree = false
+    /// Counts up to show what can be chosen for a folder that was just picked.
+    @State private var picks = 0
     @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -39,6 +43,7 @@ struct PiRemoteNewSessionScreen: View {
         guard let path = draft.folder else { return nil }
         return connection?.folders.first { $0.path == path }
     }
+    private var worktree: Bool { prefersWorktree && folder?.newWorktree == true }
     private var canSend: Bool {
         guard !draft.submitting, library.unlocked, library.presented,
               (dictation?.phase ?? .idle) == .idle, !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
@@ -85,6 +90,7 @@ struct PiRemoteNewSessionScreen: View {
                     PiRemoteFolderPicker(folders: connection.folders, selected: folder) { picked in
                         if picked != folder { draft.model = nil }
                         draft.folder = picked.path
+                        picks += 1
                     }
                 }
             case .models:
@@ -164,7 +170,7 @@ struct PiRemoteNewSessionScreen: View {
             ScrollView {
                 VStack(alignment: .trailing, spacing: 4) {
                     HomeBubble(text: draft.text).opacity(0.6)
-                    Text("開始しています…").font(.caption).foregroundStyle(.secondary)
+                    Text(!isCloud && worktree ? "worktree を作って開始しています…" : "開始しています…").font(.caption).foregroundStyle(.secondary)
                 }
                 .homeColumn().padding(.vertical, 16)
             }
@@ -221,6 +227,7 @@ struct PiRemoteNewSessionScreen: View {
 
     /// Who does the work, and where it happens.
     private var place: some View {
+        ScrollViewReader { scroll in
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 if isCloud || connection?.supportsModelChoice == true || draft.agent != .pi {
@@ -258,6 +265,20 @@ struct PiRemoteNewSessionScreen: View {
                 .disabled(isCloud ? cloud.permissions?.canStart != true : connection?.folders.isEmpty != false)
                 .accessibilityLabel("プロジェクト: \(projectName ?? "未選択")")
                 .accessibilityHint(folder.map { PiRemoteText.line($0.shortPath) } ?? "")
+                if !isCloud, folder?.newWorktree == true {
+                    Menu {
+                        Picker("作業する場所", selection: $prefersWorktree) {
+                            Label("このフォルダで作業", systemImage: "folder").tag(false)
+                            Label("新しい worktree で作業", systemImage: "arrow.triangle.branch").tag(true)
+                        }
+                    } label: {
+                        chip("arrow.triangle.branch", worktree ? "新しい worktree" : "このフォルダ")
+                    }
+                    .plainMenu()
+                    .accessibilityLabel("作業する場所: \(worktree ? "新しい worktree" : "このフォルダ")")
+                    .accessibilityHint("新しい worktree は、既定のブランチの最新から作ります")
+                    .id("worktree")
+                }
                 if isCloud, draft.folder != nil {
                     Button { namingBranch = true } label: {
                         chip("arrow.triangle.branch", draft.branch.isEmpty ? "既定のブランチ" : PiRemoteText.line(draft.branch))
@@ -266,6 +287,8 @@ struct PiRemoteNewSessionScreen: View {
             }
             .buttonStyle(.plain).tint(.primary)
             .padding(.horizontal, 20)
+        }
+        .onChange(of: picks) { withAnimation { scroll.scrollTo("worktree", anchor: .trailing) } }
         }
         .frame(maxWidth: ChatLayout.columnWidth).frame(maxWidth: .infinity)
     }
@@ -357,6 +380,7 @@ struct PiRemoteNewSessionScreen: View {
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let mac = connection
         let path = folder?.path
+        let worktree = worktree
         // The computer has its own default for pi-rs.
         let model = draft.agent == .pi ? draft.model : self.model
         draft.notice = nil
@@ -371,7 +395,8 @@ struct PiRemoteNewSessionScreen: View {
                     guard mode != .auto || verified != nil, library.unlocked, library.presented,
                           library.connections[mac.mac.id] === mac, library.path.last == .new,
                           workspace.request === draft else { return }
-                    let id = try await mac.create(folder: path, text: text, model: model, mode: mode, verifiedUntil: verified)
+                    let id = try await mac.create(folder: path, text: text, model: model, mode: mode,
+                                                  worktree: worktree, verifiedUntil: verified)
                     workspace.finish(draft, path: [.mac(mac.mac.id), .session(id)], in: library)
                 } else if isCloud, let api = cloud.api, let permissions = cloud.permissions, let url = draft.folder,
                           library.unlocked, library.presented, library.path.last == .new, workspace.request === draft {

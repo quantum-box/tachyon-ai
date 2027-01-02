@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.foundation.lazy.*
@@ -601,6 +602,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                                    access: MacAccess, back: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
+    val context = LocalContext.current
     val draft = mac.drafts[NEW_DRAFT].orEmpty()
     val chosen = mac.draftFolder
     var agent by remember { mutableStateOf(WorkAgent.Pi) }
@@ -625,6 +627,15 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         loading = false
     }
     val model = picked ?: known?.usual(agent)
+    val preferences = remember { context.getSharedPreferences("workspace-new", Context.MODE_PRIVATE) }
+    // Kept for the next session, as people tend to work one way.
+    var prefersWorktree by remember { mutableStateOf(preferences.getBoolean("worktree", false)) }
+    val canWorktree = folder?.optBoolean("new_worktree") == true
+    val worktree = prefersWorktree && canWorktree
+    // Shows what can be chosen for a folder that was just picked.
+    val places = rememberScrollState()
+    var picks by remember { mutableIntStateOf(0) }
+    LaunchedEffect(picks) { if (picks > 0) places.animateScrollTo(places.maxValue) }
     val name = folder?.let { row -> visible(row.optString("name").ifBlank { row.optString("path") }) }
 
     MobileHeader("新しいセッション", listOfNotNull(visible(mac.active?.name ?: "コンピュータ"), mac.power?.description).joinToString(" · "),
@@ -635,7 +646,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         val starting = mac.starting
         if (starting != null) {
             MessageText(visible(starting), true)
-            Text("コンピュータで始めています…", Modifier.align(Alignment.End).padding(top = 6.dp),
+            Text(if (mac.startingApart) "worktree を作って始めています…" else "コンピュータで始めています…", Modifier.align(Alignment.End).padding(top = 6.dp),
                 style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         } else {
             Text("何を頼みますか？", fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -653,7 +664,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
             if (!loading) TextButton(onClick = { tries++ }) { Text("もう一度確認") }
         }
     }
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(places), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (mac.supportsModelChoice || agent != WorkAgent.Pi) AgentPicker(agent, WorkAgent.entries, !mac.busy) {
             if (it != agent) picked = null
             agent = it
@@ -661,6 +672,10 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
         PlacePicker(work, Place.Mac(mac.active?.id.orEmpty()), canCloud, !mac.busy)
         Picker(Modifier.widthIn(max = 220.dp), R.drawable.ic_folder, name ?: "作業フォルダがありません", "作業フォルダ",
             !mac.busy && mac.folders.size > 1, true) { choosing = true }
+        if (canWorktree) WorktreePicker(worktree, !mac.busy) {
+            prefersWorktree = it
+            preferences.edit().putBoolean("worktree", it).apply()
+        }
     }
     val request = rememberOpeningFocus()
     Box(Modifier.padding(top = 4.dp, bottom = 10.dp)) {
@@ -672,7 +687,7 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                 focus.clearFocus()
                 val start = { verified: Boolean ->
                     // The computer has its own default for pi-rs.
-                    mac.create(requireNotNull(path), draft, if (agent == WorkAgent.Pi) picked else model, mode, verified)
+                    mac.create(requireNotNull(path), draft, if (agent == WorkAgent.Pi) picked else model, mode, verified, worktree)
                 }
                 if (mode == MacMode.Auto) access.verify { start(true) } else start(false)
             },
@@ -718,12 +733,29 @@ private fun ColumnScope.NewMacChat(chat: Chat, work: Workspace, mac: MacControll
                                 // Each folder has its own models and default.
                                 if (own != path) picked = null
                                 mac.draftFolder = own
+                                picks++
                                 choosing = false
                             }
                         }
                     }
                 }
             }, confirmButton = { TextButton(onClick = { choosing = false }) { Text("閉じる") } })
+    }
+}
+
+/** Whether a new session works in the folder itself or in a new worktree of its repository. */
+@Composable
+private fun WorktreePicker(worktree: Boolean, enabled: Boolean, choose: (Boolean) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Picker(Modifier.widthIn(max = 220.dp), R.drawable.ic_branch, if (worktree) "新しい worktree" else "このフォルダ",
+            "作業する場所", enabled, true) { open = true }
+        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(18.dp), containerColor = MaterialTheme.colorScheme.surface) {
+            for (apart in listOf(false, true)) DropdownMenuItem(
+                { Text(if (apart) "新しい worktree で作業" else "このフォルダで作業") }, { open = false; choose(apart) },
+                leadingIcon = { Glyph(if (apart) R.drawable.ic_branch else R.drawable.ic_folder, size = 18.dp) },
+                trailingIcon = { if (apart == worktree) Icon(Icons.Default.Check, "選択中") })
+        }
     }
 }
 

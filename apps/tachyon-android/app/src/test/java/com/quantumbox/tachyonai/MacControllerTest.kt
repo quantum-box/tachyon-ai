@@ -591,6 +591,24 @@ class MacControllerTest {
         mac.close()
     }
 
+    @Test fun aNewSessionStartsInANewWorktreeWhereTheMacOffersIt() = runTest {
+        val host = Host().apply { aiReview = true }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        mac.create("project", "作業", worktree = true)
+        runCurrent()
+        assertTrue("it would start in the folder itself", host.creates.isEmpty())
+        mac.folders = listOf(JSONObject().put("path", "project").put("new_worktree", true))
+        mac.create("project", "作業")
+        runCurrent()
+        assertFalse(host.creates.single().has("worktree"))
+        mac.create("project", "作業", worktree = true)
+        runCurrent()
+        assertTrue(host.creates.last().getBoolean("worktree"))
+        mac.close()
+    }
+
     @Test fun eachAgentStartsWithItsOwnModel() {
         val rows = listOf("openai-chatgpt" to "gpt-6", "claude-code" to "default", "codex" to "gpt-6", "codex" to "gpt-6-luna")
             .map { (provider, id) -> JSONObject().put("provider", provider).put("id", id) }
