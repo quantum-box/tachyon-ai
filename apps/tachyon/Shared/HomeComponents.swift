@@ -539,8 +539,10 @@ struct Shine: ViewModifier {
     private static let band = 0.7
 
     func body(content: Content) -> some View {
-        content.foregroundStyle(.secondary).overlay {
-            if active && !reduceMotion {
+        let moves = active && !reduceMotion
+        // Darker than it stands, so that the light is easy to see.
+        content.foregroundStyle(.secondary).opacity(moves ? 0.7 : 1).overlay {
+            if moves {
                 // The clock moves it, and not an animation that repeats: that one would also
                 // take along the row whenever the list lays it out again.
                 TimelineView(.animation(minimumInterval: 1 / 30)) { time in

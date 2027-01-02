@@ -72,15 +72,17 @@ private const val SHINE_BAND = .7f
 internal fun Modifier.shine(active: Boolean): Modifier {
     if (!active) return this
     val ink = MaterialTheme.colorScheme.onSurface
-    // Stands still, out of sight, where the device has animations turned off.
+    // Darker than it stands, so that the light is easy to see.
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .55f)
+    // Stands still where the device has animations turned off.
     val phase by rememberInfiniteTransition(label = "作業中").animateFloat(0f, 1f,
         infiniteRepeatable(tween(2_000, easing = LinearEasing)), label = "光")
     return graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
         drawContent()
         val start = (phase * (1 + SHINE_BAND) - SHINE_BAND) * size.width
         // Only over what is drawn already.
-        drawRect(Brush.horizontalGradient(listOf(ink.copy(alpha = 0f), ink, ink.copy(alpha = 0f)),
-            start, start + SHINE_BAND * size.width), blendMode = BlendMode.SrcAtop)
+        drawRect(Brush.horizontalGradient(listOf(dim, ink, dim),
+            start, start + SHINE_BAND * size.width), blendMode = BlendMode.SrcIn)
     }
 }
 
