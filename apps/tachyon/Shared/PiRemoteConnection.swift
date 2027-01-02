@@ -159,6 +159,8 @@ final class PiRemoteConnection {
 
     /// The session on screen.
     private(set) var openID: String?
+    /// The computer goes on in a copy of the first session, as another program has that one open.
+    @ObservationIgnored var moved: ((String, String) -> Void)?
     private(set) var transcript: PiRemoteTranscript?
     private(set) var openError: String?
     /// Something the person has to know or check.
@@ -614,10 +616,13 @@ final class PiRemoteConnection {
         notice = nil
         defer { sending[id] = nil }
         if let job = workJob { return await continueWork(job, draft, in: id) }
+        struct Sent: Decodable, Sendable { let session: String? }
         do {
-            let _: Nothing = try await call(.prompt, [
+            let sent: Sent = try await call(.prompt, [
                 "session": id, "text": draft.trimmingCharacters(in: .whitespacesAndNewlines), "aiReview": true,
+                "fork": true,
             ])
+            if let copy = sent.session, copy != id, openID == id { moved?(id, copy) }
         } catch PiRemoteFailure.ended {
             return
         } catch {

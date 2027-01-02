@@ -47,6 +47,8 @@ final class PiRemoteFakeMac {
     var known = true
     /// Why no new session starts, or nil to start them.
     var createFailure: String?
+    /// What another program on the Mac has open: a prompt goes on in a copy.
+    var openElsewhere: Set<String> = []
     /// Why the relay refuses the next connections, or nil to accept them.
     var refusal: PiRemoteClosed?
     var silent = false
@@ -356,7 +358,13 @@ final class PiRemoteFakeMac {
             if supportsModeChoice { modes?[new] = request.params["mode"] as? String }
             items[new] = [["id": "u1", "kind": "user", "text": request.params["text"] as? String ?? ""]]
             return ["session": new]
-        case "session.prompt": return ["queued": false]
+        case "session.prompt":
+            guard let id = request.params["session"] as? String, openElsewhere.contains(id) else { return ["queued": false] }
+            guard request.params["fork"] as? Bool == true else { throw Refusal(code: "failed") }
+            let copy = id + "-copy"
+            sessions.insert(Self.session(copy, "続き", folder: "/Users/me/git/pi-rs"), at: 0)
+            items[copy] = (items[id] ?? []) + [["id": "copied", "kind": "user", "text": request.params["text"] as? String ?? ""]]
+            return ["session": copy, "queued": false]
         case "session.abort", "session.close", "session.model": return [:]
         case "session.mode":
             let mode = request.params["mode"] as? String ?? ""

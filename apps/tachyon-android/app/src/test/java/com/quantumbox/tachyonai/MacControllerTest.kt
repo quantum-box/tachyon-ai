@@ -52,6 +52,10 @@ class MacControllerTest {
             worked += Triple(job, text, request)
             workFailure?.let { throw it }
         }
+        /** Another program on the Mac has "s" open: a prompt goes on in a copy. */
+        var openElsewhere = false
+        val opened = mutableListOf<String>()
+
         override suspend fun connect(host: String): MacPeer {
             connections += host
             if (failConnect) throw ApiError("Unavailable")
@@ -114,6 +118,7 @@ class MacControllerTest {
                     JSONObject()
                 }
                 "session.open" -> {
+                    opened += message.getJSONObject("params").getString("session")
                     val first = calls.count { it == method } == 1
                     if (first) append(1, "です")
                     JSONObject("""
@@ -142,12 +147,35 @@ class MacControllerTest {
                 }
                 "session.prompt" -> {
                     if (failOnPrompt) return close()
-                    JSONObject()
+                    val params = message.getJSONObject("params")
+                    JSONObject().apply {
+                        if (openElsewhere && params.getString("session") == "s" && params.optBoolean("fork")) put("session", "copy")
+                    }
                 }
                 else -> JSONObject()
             }
             inbox.send(JSONObject().put("id", message.getString("id")).put("result", result))
         }
+    }
+
+    @Test fun aConversationOpenAtTheComputerGoesOnInACopy() = runTest {
+        val host = Host().apply { aiReview = true }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        mac.open("s")
+        runCurrent()
+        mac.drafts["s"] = "続けて"
+        mac.prompt()
+        runCurrent()
+        assertEquals(listOf("s"), host.opened)
+        host.openElsewhere = true
+        mac.drafts["s"] = "続けて"
+        mac.prompt()
+        runCurrent()
+        assertEquals("copy", mac.session!!.id)
+        assertEquals(listOf("s", "copy"), host.opened)
+        assertNull(mac.drafts["s"])
     }
 
     @Test fun aPairedPhoneLetsThisOneIn() = runTest {

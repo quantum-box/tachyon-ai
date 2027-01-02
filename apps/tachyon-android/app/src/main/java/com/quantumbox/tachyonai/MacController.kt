@@ -451,8 +451,13 @@ internal class MacController(
         val id = session?.id ?: return
         val draft = drafts[id] ?: return
         if (draft.isBlank()) return
-        act("session.prompt", turn(draft)) {
+        val current = session
+        perform {
+            val sent = call("session.prompt", turn(draft).put("session", id).put("fork", true))
             if (drafts[id] == draft) drafts.remove(id)
+            // The computer goes on in a copy, as another program has this one open.
+            val copy = sent.optString("session")
+            if (copy.isNotEmpty() && copy != id && session === current) load(copy)
         }
     }
 
