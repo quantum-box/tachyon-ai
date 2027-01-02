@@ -21,19 +21,3 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: ios, path: apps/tachyon/shots, retention-days: 2 }
-  mac:
-    runs-on: macos-26
-    timeout-minutes: 30
-    defaults: { run: { shell: bash, working-directory: apps/tachyon } }
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          xcodebuild -project TachyonAI.xcodeproj -scheme TachyonAIMac -configuration Debug -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build | grep -E "error|BUILD" || true
-          mkdir -p shots; app="$(ls -d build/dd/Build/Products/Debug/*.app | head -1)"
-          binary="$app/Contents/MacOS/$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)"
-          plutil -insert TachyonChatOnly -bool YES "$app/Contents/Info.plist"
-          "$binary" --chat --pi-remote-demo busy > shots/log 2>&1 &
-          sleep 9; for i in 1 2 3 4; do screencapture -x shots/$i.png; done; kill %1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: mac, path: apps/tachyon/shots, retention-days: 2 }

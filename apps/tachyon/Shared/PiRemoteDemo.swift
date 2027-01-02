@@ -13,7 +13,7 @@ final class PiRemoteDemo {
         return PiRemoteDemo(arguments.dropFirst(index + 1).first ?? "")
     }()
 
-    #if os(macOS)
+    #if true
     private final class Memory: PiRemoteVault {
         private var values: [String: Data] = [:]
         func read(_ scope: String) -> Data? { values[scope] }
@@ -27,7 +27,7 @@ final class PiRemoteDemo {
 
     private init(_ scene: String) {
         self.scene = scene
-        #if os(iOS)
+        #if false
         let vault = PiRemoteKeychain()
         #else
         // A build without a team may not use that Keychain on a Mac.
