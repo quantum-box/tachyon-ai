@@ -641,7 +641,7 @@ private struct PiRemoteApprovalCard: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private static let radius: CGFloat = 16
-    private var limit: CGFloat { small ? 76 : 176 }
+    private var limit: CGFloat { small ? 76 : 240 }
     private var others: Int { (connection.transcript?.approvals.count ?? 1) - 1 }
 
     var body: some View {

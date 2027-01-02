@@ -760,9 +760,9 @@ private fun Choice(title: String, detail: String, selected: Boolean, choose: () 
 }
 
 @Composable
-internal fun Code(value: String) {
+internal fun Code(value: String, size: TextUnit = 14.sp) {
     SelectionContainer {
-        Text(visible(value), fontFamily = FontFamily.Monospace, fontSize = 14.sp, lineHeight = 21.sp,
+        Text(visible(value), fontFamily = FontFamily.Monospace, fontSize = size, lineHeight = size * 1.5f,
             style = MaterialTheme.typography.bodyMedium.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr))
     }
 }
@@ -814,13 +814,13 @@ private fun ApprovalCard(mac: MacController, session: MacSession, approval: Appr
             }
             if (approval.fitsCard) Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
                 color = colors.surface, contentColor = colors.onSurface) {
-                Column(Modifier.heightIn(max = if (typing) 76.dp else 176.dp).verticalScroll(scroll).padding(10.dp),
+                Column(Modifier.heightIn(max = if (typing) 76.dp else 260.dp).verticalScroll(scroll).padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     approval.reason?.let {
                         Text("${session.agent} の説明: ${visible(it)}", style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant)
                     }
-                    Code(listOfNotNull(approval.detail, approval.diff).joinToString("\n\n"))
+                    Code(listOfNotNull(approval.detail, approval.diff).joinToString("\n\n"), 13.sp)
                     Text(visible("${approval.tool} · ${approval.folder}"), style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant)
                 }

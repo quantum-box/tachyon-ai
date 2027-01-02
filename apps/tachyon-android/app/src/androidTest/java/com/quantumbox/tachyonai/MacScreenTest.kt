@@ -275,6 +275,7 @@ class MacScreenTest {
 
     @Test fun theCardAnswersWithoutOpeningTheReview() {
         openSession()
+        ui.onNodeWithText("edit · ", substring = true).performScrollTo()
         ui.waitUntil(5_000) { ui.onAllNodes(hasText("今回だけ許可") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
         ui.onNodeWithText("README.md にインストール手順を追加", substring = true).assertIsDisplayed()
         ui.onNodeWithText("このセッションでは許可").assertDoesNotExist()
