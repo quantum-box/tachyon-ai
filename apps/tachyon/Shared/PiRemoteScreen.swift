@@ -550,11 +550,20 @@ struct PiRemoteFolderPicker: View {
         Task {
             defer { adding = false }
             do {
-                _ = try await connection.addFolder(url.path)
+                let folders = try await connection.addFolder(url.path)
+                if let picked = folders.first(where: { Self.sameFolder($0.path, url) }) {
+                    choose(picked)
+                    dismiss()
+                }
             } catch {
                 addError = PiRemoteFailure.text(error)
             }
         }
+    }
+
+    private static func sameFolder(_ path: String, _ url: URL) -> Bool {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+            == url.resolvingSymlinksInPath().standardizedFileURL.path
     }
     #endif
 
