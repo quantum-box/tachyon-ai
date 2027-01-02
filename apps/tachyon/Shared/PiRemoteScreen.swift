@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 /// What every form of Workspace does while it is open: it follows the computers, pairs, and leaves with the app.
 private struct WorkspaceLife: ViewModifier {
@@ -479,15 +482,28 @@ private struct PiRemoteFolderLabel: View {
 }
 
 struct PiRemoteFolderPicker: View {
-    let folders: [PiRemoteFolder]
+    @Bindable var connection: PiRemoteConnection
     let selected: PiRemoteFolder?
     let choose: (PiRemoteFolder) -> Void
+    /// The app runs on this Mac, so it can pick a folder here and add it.
+    var canAdd = false
     @State private var search = ""
+    @State private var adding = false
+    @State private var addError: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack { list }.piRemotePrivate()
+        NavigationStack { list }
+            .piRemotePrivate()
+            .alert("フォルダを追加できません", isPresented: Binding(
+                get: { addError != nil }, set: { if !$0 { addError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(addError ?? "")
+            }
     }
+
+    private var folders: [PiRemoteFolder] { connection.folders }
 
     private var list: some View {
         let found = folders.filter { $0.matches(search) }
@@ -509,8 +525,38 @@ struct PiRemoteFolderPicker: View {
         .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("キャンセル") { dismiss() } }
+            #if os(macOS)
+            if canAdd {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("フォルダを追加…", action: addFolder).disabled(adding)
+                }
+            }
+            #endif
         }
     }
+
+    #if os(macOS)
+    private func addFolder() {
+        guard canAdd, !adding else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.prompt = "このフォルダを使う"
+        panel.message = "エージェントが作業するフォルダを選んでください。"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        adding = true
+        Task {
+            defer { adding = false }
+            do {
+                _ = try await connection.addFolder(url.path)
+            } catch {
+                addError = PiRemoteFailure.text(error)
+            }
+        }
+    }
+    #endif
 
     @ViewBuilder private func section(_ title: String, _ folders: [PiRemoteFolder]) -> some View {
         if !folders.isEmpty {

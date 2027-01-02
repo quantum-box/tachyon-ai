@@ -335,6 +335,11 @@ final class PiRemoteLibrary {
     func host(_ mac: PiRemoteMac) -> PiRemoteHost? { host(mac.id) }
     private func host(_ id: String) -> PiRemoteHost? { hosts?.first { $0.id == id } }
 
+    /// Whether this Mac is the computer the app itself runs on.
+    func isLocal(_ mac: PiRemoteMac) -> Bool {
+        offer?()?.link.host == mac.id
+    }
+
     /// Whether the server still knows this phone. True until it says otherwise.
     func registered(_ mac: PiRemoteMac) -> Bool {
         hosts == nil || host(mac)?.clients.contains { $0.publicKey == mac.publicKey } == true

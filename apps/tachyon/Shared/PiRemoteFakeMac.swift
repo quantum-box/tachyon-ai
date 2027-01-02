@@ -107,6 +107,7 @@ final class PiRemoteFakeMac {
     var supportsModeChoice = true
     var supportsArchive = true
     var supportsAllowAlways = true
+    var supportsFolderAdd = true
     var rules: [[String: Any]] = []
     var archived: Set<String> = []
     /// Where the phones take notices, by key.
@@ -321,6 +322,7 @@ final class PiRemoteFakeMac {
             if supportsModeChoice { hello["mode_selection"] = true }
             if supportsArchive { hello["session_archive"] = true }
             if supportsAllowAlways { hello["allow_always"] = true }
+            if supportsFolderAdd { hello["folder_add"] = true }
             return hello
         case "sessions.list":
             let wanted = request.params["archived"] as? Bool == true
@@ -390,6 +392,14 @@ final class PiRemoteFakeMac {
             modes?[id] = mode
             emit(["type": "mode", "mode": mode == "ai" ? "confirm" : mode, "aiReview": mode == "ai"], in: id)
             return [:]
+        case "folders.add":
+            guard supportsFolderAdd, let path = request.params["folder"] as? String,
+                  path.hasPrefix("/"), path != "/" else { throw Refusal(code: "invalid") }
+            let name = (path as NSString).lastPathComponent
+            if !folders.contains(where: { $0["path"] as? String == path }) {
+                folders.insert(["path": path, "name": name], at: 0)
+            }
+            return ["folders": folders]
         case "models.list": return ["models": models, "current": Self.usual]
         case "models.forFolder":
             guard supportsModelChoice else { throw Refusal(code: "invalid") }

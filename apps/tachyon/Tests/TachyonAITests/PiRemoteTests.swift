@@ -1834,6 +1834,31 @@ final class PiRemoteConnectionTests: XCTestCase {
         _ = try await connection.create(folder: folder, text: "はじめ")
         XCTAssertNil(mac.requests.last { $0.method == "session.create" }?.params["mode"])
     }
+
+    func testAddingAFolderOffersItForANewSession() async throws {
+        let connection = try await open()
+        XCTAssertEqual(connection.folders.map(\.name), ["pi-rs"])
+        let folder = "/Users/me/git/tachyon-ai"
+        let folders = try await connection.addFolder(folder)
+        XCTAssertEqual(folders.first?.path, folder)
+        XCTAssertEqual(connection.folders.first?.path, folder)
+        XCTAssertEqual(mac.requests.last { $0.method == "folders.add" }?.params["folder"] as? String, folder)
+        // The same folder twice stays once.
+        let again = try await connection.addFolder(folder)
+        XCTAssertEqual(again.filter { $0.path == folder }.count, 1)
+    }
+
+    func testAnOlderMacIsNotAskedToAddAFolder() async throws {
+        mac.supportsFolderAdd = false
+        let connection = try await open()
+        do {
+            _ = try await connection.addFolder("/Users/me/git/tachyon-ai")
+            XCTFail("an older Mac")
+        } catch {
+            XCTAssertEqual(error as? PiRemoteFailure, .version)
+        }
+        XCTAssertEqual(count("folders.add"), 0)
+    }
 }
 
 /// The real socket against a small server on this machine: the ticket's place,

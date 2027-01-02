@@ -89,11 +89,11 @@ struct PiRemoteNewSessionScreen: View {
             switch sheet {
             case .folders:
                 if let connection {
-                    PiRemoteFolderPicker(folders: connection.folders, selected: folder) { picked in
+                    PiRemoteFolderPicker(connection: connection, selected: folder, choose: { picked in
                         if picked != folder { draft.model = nil }
                         draft.folder = picked.path
                         library.choices.choose(draft.computer, folder: picked.path)
-                    }
+                    }, canAdd: library.isLocal(connection.mac) && connection.supportsFolderAdd)
                 }
             case .models:
                 if let folder, let connection {
