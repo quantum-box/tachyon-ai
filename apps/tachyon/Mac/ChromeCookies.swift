@@ -54,9 +54,7 @@ enum ChromeCookies {
     /// Chrome's data folder in the real home folder (the app's sandbox has its own).
     /// The entitlements let the sandboxed app read it.
     static var defaultRoot: URL {
-        let home = getpwuid(getuid()).flatMap { String(validatingCString: $0.pointee.pw_dir) }
-            ?? NSHomeDirectory()
-        return URL(fileURLWithPath: home)
+        URL.ownHome
             .appendingPathComponent("Library/Application Support/Google/Chrome", isDirectory: true)
     }
 

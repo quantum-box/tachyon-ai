@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// Workspace in the chat window. It uses the screens and the connection of the iPhone app:
-/// this Mac is added with a link of `pi-remote pair`, like any other computer.
+/// this Mac adds itself, and another computer is added with a link of `pi-remote pair`.
 @MainActor @Observable
 final class MacWorkspace {
     let library: PiRemoteLibrary
@@ -44,7 +44,7 @@ final class MacWorkspace {
         }
         #endif
         scripted = false
-        library = PiRemoteLibrary(api: api.piRemoteAPI)
+        library = PiRemoteLibrary(offer: PiRemoteOffer.ofThisMac, api: api.piRemoteAPI)
         state = WorkspaceState(api: api.workspaceCloudAPI())
     }
 

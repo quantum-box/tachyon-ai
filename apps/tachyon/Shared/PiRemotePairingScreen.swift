@@ -59,10 +59,12 @@ struct PiRemotePairingScreen: View {
     private var reading: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Text("この Mac や、自分のほかのコンピュータで動く会話を、ここから見て操作できるようにします。")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("この Mac").font(.headline)
+                here
+                Divider()
+                Text("ほかのコンピュータ").font(.headline)
                 step(1, "つなぐコンピュータのターミナルで、次のコマンドを実行します。") { command }
-                step(2, "表示された tachyon-ai:// で始まるリンクをコピーして、ここに貼り付けます。") {
+                step(2, "QR コードの下に表示される、tachyon-ai:// で始まるリンクをコピーして、ここに貼り付けます。") {
                     HStack {
                         TextField("tachyon-ai:// で始まるリンク", text: $pasted).literalInput()
                             .textFieldStyle(.roundedBorder).onSubmit { use(pasted) }
@@ -79,12 +81,42 @@ struct PiRemotePairingScreen: View {
                         .buttonStyle(.borderedProminent)
                         .disabled(pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
-                Text("自分のコンピュータのターミナルに表示されたリンクだけを使ってください。リンクは5分で使えなくなります。")
+                Text("自分のコンピュータのターミナルに表示されたリンクだけを使ってください。リンクは5分で使えなくなります。リンクが表示されないときは、pi-remote を 0.9.7 以降に更新してください。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .homeColumn().padding(.vertical, 20)
         }
+        // pi-remote may start while this is open.
+        .task {
+            while !Task.isCancelled {
+                await library.joinHere()
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
     }
+
+    @ViewBuilder private var here: some View {
+        switch library.here {
+        case .joined:
+            Label("つながっています。会話は一覧に出ます。", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .joining:
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("つないでいます…").foregroundStyle(.secondary)
+            }
+        case .left:
+            Button("この Mac をつなぐ") { joinAgain() }.buttonStyle(.borderedProminent)
+        case .failed(let reason):
+            Label(reason, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("もう一度つなぐ") { joinAgain() }
+        case .absent:
+            Text("pi-remote 0.9.7 以降が動いていると、自動でつながります。見つからないときは、ターミナルで pi-remote pair を実行してください。")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func joinAgain() { Task { await library.joinHere(again: true) } }
 
     private func step(_ number: Int, _ text: String, @ViewBuilder _ content: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {

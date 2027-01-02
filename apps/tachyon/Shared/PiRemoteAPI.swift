@@ -128,6 +128,29 @@ struct PiRemoteLink: Equatable {
     }
 }
 
+/// What a computer leaves for the app that runs on it. The proof stands in for the
+/// owner's answer to the digits, and works once.
+struct PiRemoteOffer: Equatable {
+    let link: PiRemoteLink
+    let proof: String
+
+    init(link: PiRemoteLink, proof: String) {
+        self.link = link
+        self.proof = proof
+    }
+
+    init?(_ data: Data) {
+        struct File: Decodable {
+            let v: Int
+            let link: String
+            let proof: String
+        }
+        guard data.count <= 4096, let file = try? JSONDecoder().decode(File.self, from: data), file.v == 1,
+              let link = try? PiRemoteLink(file.link), !file.proof.isEmpty else { return nil }
+        self.init(link: link, proof: file.proof)
+    }
+}
+
 extension Curve25519.KeyAgreement.PublicKey {
     /// The form in which the server and the QR code carry a key.
     var hex: String { rawRepresentation.map { String(format: "%02x", $0) }.joined() }
