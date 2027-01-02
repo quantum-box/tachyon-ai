@@ -188,6 +188,37 @@ class MacScreenTest {
         ui.onNodeWithContentDescription("コンピュータに送信").assertIsNotEnabled()
     }
 
+    @Test fun providersAndModelsAreHiddenAndPinnedFromTheList() {
+        val preferences = ui.activity.getSharedPreferences("model-shelf", android.content.Context.MODE_PRIVATE)
+        preferences.edit().clear().commit()
+        openSession()
+        ui.onNodeWithContentDescription("戻る").performClick()
+        ui.onNodeWithContentDescription("pi-rs で新しいセッション").performClick()
+        val picker = hasContentDescription("モデルを選択、GPT-6")
+        ui.waitUntil(5_000) { ui.onAllNodes(hasContentDescription("エージェント、pi-rs")).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(hasSetTextAction()).performTextInput("依頼")
+        ui.waitUntil(5_000) { ui.onAllNodes(picker).fetchSemanticsNodes().isNotEmpty() }
+        ui.onNode(picker).performClick()
+        ui.onNodeWithText("Nova Lite").assertIsDisplayed()
+        // The strip jumps to a provider further down.
+        ui.onAllNodesWithText("openai").onFirst().performClick()
+        ui.onNode(hasText("GPT-6") and isSelected()).assertIsDisplayed()
+        ui.onAllNodesWithText("amazon-bedrock").onFirst().performTouchInput { longClick() }
+        ui.onNodeWithText("すべて非表示").performClick()
+        ui.onNodeWithText("amazon-bedrock").assertDoesNotExist()
+        ui.onNodeWithText("Claude Sonnet 5").performTouchInput { longClick() }
+        ui.onNodeWithText("ピン留め").performClick()
+        ui.onAllNodesWithText("ピン留め").onFirst().assertIsDisplayed()
+        ui.onNodeWithText("6件のモデルを非表示にしています。").assertIsDisplayed()
+        ui.onNodeWithText("表示するモデルを選ぶ").performClick()
+        ui.onNodeWithText("6件中0件を表示").assertIsDisplayed()
+        ui.onNode(hasText("amazon-bedrock") and isToggleable()).assertIsOff().performClick()
+        ui.onNodeWithText("6件中6件を表示").assertIsDisplayed()
+        ui.onNodeWithText("完了").performClick()
+        ui.onAllNodesWithText("amazon-bedrock").onFirst().assertIsDisplayed()
+        preferences.edit().clear().commit()
+    }
+
     @Test fun demoMacReviewAndFollowUp() {
         openSession()
         ui.onNodeWithText("操作を確認する", substring = true).performClick()

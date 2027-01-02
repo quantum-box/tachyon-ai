@@ -77,7 +77,10 @@ final class PiRemoteDemo {
             ["provider": "claude-code", "id": "default", "name": "Default (recommended)"],
             ["provider": "codex", "id": "gpt-6-astra", "name": "GPT-6 Astra"],
             ["provider": "codex", "id": "gpt-6-luna", "name": "GPT-6 Luna"],
-        ]
+            ["provider": "google", "id": "gemini-3-pro", "name": "Gemini 3 Pro"],
+        ] + ["Nova 2 Lite", "Nova Lite", "Nova Micro", "Nova Pro", "Claude Haiku 5.5", "Claude Opus 5.5", "Claude Sonnet 5.5"].map {
+            ["provider": "amazon-bedrock", "id": $0.lowercased().replacingOccurrences(of: " ", with: "-"), "name": $0]
+        }
         let change = """
         --- a/crates/remote/src/retry.rs
         +++ b/crates/remote/src/retry.rs
