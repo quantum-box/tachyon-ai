@@ -90,14 +90,14 @@ struct ConversationHistory<ProjectHeader: View>: View {
                         draftRow(chat)
                     }
                 } header: {
-                    Text("下書き（起動中のみ）").foregroundStyle(Color.primary.opacity(0.66))
+                    Text("下書き（起動中のみ）").sidebarHeader()
                 }
             }
             if !sections.pinned.isEmpty {
                 Section {
                     rows(sections.pinned, pinned: true)
                 } header: {
-                    Text("ピン留め").foregroundStyle(Color.primary.opacity(0.66))
+                    Text("ピン留め").sidebarHeader()
                 }
             }
             ForEach(sections.projects) { project in
@@ -111,7 +111,7 @@ struct ConversationHistory<ProjectHeader: View>: View {
                 Section {
                     rows(sections.recent)
                 } header: {
-                    Text("最近のチャット").foregroundStyle(Color.primary.opacity(0.66))
+                    Text("最近のチャット").sidebarHeader()
                 }
             }
             let archived = model.archivedSessions.filter { query.isEmpty || $0.displayTitle.localizedStandardContains(query) }
@@ -160,7 +160,8 @@ struct ConversationHistory<ProjectHeader: View>: View {
         }
         .scrollContentBackground(.hidden)
         #if os(macOS)
-        .searchable(text: $search, placement: .sidebar, prompt: "チャット名・Bot 名を検索")
+        .listStyle(.sidebar)
+        .sidebarSearch($search, prompt: "チャット名・Bot 名を検索")
         .navigationSplitViewColumnWidth(min: 206, ideal: ChatLayout.sidebarWidth, max: 360)
         #else
         .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "チャット名・Bot 名を検索")
@@ -346,5 +347,16 @@ struct ConversationHistory<ProjectHeader: View>: View {
         Button(role: .destructive) { deleting = session } label: {
             Label("削除", systemImage: "trash")
         }
+    }
+}
+
+private extension View {
+    /// A Mac draws the headers of a sidebar itself.
+    @ViewBuilder func sidebarHeader() -> some View {
+        #if os(macOS)
+        self
+        #else
+        foregroundStyle(Color.primary.opacity(0.66))
+        #endif
     }
 }

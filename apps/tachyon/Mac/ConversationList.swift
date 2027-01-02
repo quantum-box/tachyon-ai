@@ -16,7 +16,7 @@ struct ConversationList: View {
         ConversationHistory(model: model, projects: model.projects, open: model.select, resume: resume) { project in
             projectHeader(project)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .safeAreaBar(edge: .bottom, spacing: 0) {
             HStack(spacing: 12) {
                 Button {
                     editingProject = Project(name: "")
@@ -34,12 +34,9 @@ struct ConversationList: View {
                 }
                 .help("設定 (⌘,)")
             }
-            .buttonStyle(.plain)
-            .font(.body)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(.bar)
-            .overlay(alignment: .top) { Divider() }
+            .buttonStyle(.borderless)
+            .padding(.leading, 14).padding(.trailing, 10)
+            .padding(.vertical, 6)
         }
         .sheet(item: $editingProject) { project in
             ProjectEditor(project: project) { saved in

@@ -77,7 +77,7 @@ extension View {
         #else
         frame(minWidth: 480, idealWidth: 640, minHeight: 440, idealHeight: 620)
             .padding(.top, 12)
-            .background(HomeStyle.paper)
+            .environment(\.homeSheet, true)
         #endif
     }
 }
@@ -88,7 +88,7 @@ extension View {
         #if os(iOS)
         self
         #else
-        menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        modifier(PlainMenu())
         #endif
     }
 
@@ -112,6 +112,16 @@ extension View {
 }
 
 #if os(macOS)
+private struct PlainMenu: ViewModifier {
+    @Environment(\.homePlace) private var place
+
+    func body(content: Content) -> some View {
+        // A toolbar draws its own buttons.
+        if place == .toolbar { content.menuIndicator(.hidden) }
+        else { content.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden) }
+    }
+}
+
 extension Color {
     /// A color for each appearance.
     init(light: NSColor, dark: NSColor) {

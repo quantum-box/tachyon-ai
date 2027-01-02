@@ -28,11 +28,20 @@ struct ComposerPanel: ViewModifier {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    #if os(macOS)
+    private let panel = RoundedRectangle(cornerRadius: 18)
+    private static let margin: CGFloat = 8
+    #else
     private let panel = RoundedRectangle(cornerRadius: 24)
+    private static let margin: CGFloat = 12
+    #endif
 
     func body(content: Content) -> some View {
         content
-            .padding(12)
+            .padding(Self.margin)
+            #if os(macOS)
+            .glassEffect(.regular, in: panel)
+            #else
             .background {
                 if reduceTransparency {
                     panel.fill(.background)
@@ -47,11 +56,12 @@ struct ComposerPanel: ViewModifier {
                     .allowsHitTesting(false)
             }
             .shadow(color: .black.opacity(0.06), radius: 14, y: 4)
+            #endif
             .frame(maxWidth: ChatLayout.columnWidth)
             .padding(.horizontal, ChatLayout.inset)
             .padding(.top, 6)
             #if os(macOS)
-            .padding(.bottom, 18)
+            .padding(.bottom, 14)
             #else
             .padding(.bottom, 8)
             #endif
@@ -80,7 +90,7 @@ struct SendButton: View {
             }
         } label: {
             Image(systemName: model.isRunning ? "stop.fill" : "arrow.up")
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(size: ChatLayout.send, weight: .bold))
                 .foregroundStyle(enabled ? Color.white : .primary.opacity(0.68))
                 .frame(width: ChatLayout.target, height: ChatLayout.target)
                 .background(enabled ? (model.isRunning ? Color.red : ChatLayout.blue) : Color.primary.opacity(0.1),

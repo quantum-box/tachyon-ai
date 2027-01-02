@@ -44,14 +44,17 @@ struct BotChatView: View {
                                   friends: { showingFriends = true }, mac: { showingMac = true })
             }
             #else
-            header
             BotDevelopmentView(developments: chat.developments)
-            transcript.safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            transcript.safeAreaBar(edge: .bottom, spacing: 0) { composer }
             #endif
         }
         .environment(chat.apps)
         .environment(\.newestMcpApp, chat.log.lines.last { !$0.message.apps.isEmpty }?.message.apps.last?.id)
         .navigationTitle(chat.bot.name)
+        #if os(macOS)
+        .navigationSubtitle(!chat.loaded && !chat.log.lines.isEmpty ? "最新の会話を確認中…" : chat.triggers?.summary ?? "")
+        .toolbar { ToolbarItemGroup(placement: .primaryAction) { tools } }
+        #endif
         #if os(iOS)
         .fullScreenCover(isPresented: $showingSchedule) { MobileBotSchedule(chat: chat) { showingSchedule = false } }
         .fullScreenCover(isPresented: $showingMemories) { MobileBotMemories(chat: chat) { showingMemories = false } }
@@ -122,70 +125,36 @@ struct BotChatView: View {
         #endif
     }
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            Button { showingSchedule = true } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: chat.triggers?.paused == true ? "pause.circle" : "calendar.badge.clock")
-                        .foregroundStyle(.tint)
-                    ViewThatFits(in: .horizontal) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(chat.triggers?.summary ?? "予定と自動実行")
-                                .zoomedFont(.callout, weight: .medium)
-                            if let check = chat.triggers?.lastCheckedAt {
-                                Text("前回の確認 \(BotClock.display(check))")
-                                    .zoomedFont(.caption).foregroundStyle(.secondary)
-                            } else if chat.triggerError != nil {
-                                Text("設定を読み直す").zoomedFont(.caption).foregroundStyle(.secondary)
-                            }
-                        }.fixedSize()
-                        Text(chat.triggers?.paused == true ? "停止中" : "予定")
-                            .zoomedFont(.callout, weight: .medium).fixedSize()
-                        Color.clear.frame(width: 0, height: 0)
-                    }
-                    .lineLimit(1)
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("予定と自動実行")
-            .accessibilityValue(chat.triggers?.summary ?? "")
-            .help("予定、Gmail、外部接続と Marketplace、一時停止を管理")
-            Spacer(minLength: 0)
-            if !chat.loaded && !chat.log.lines.isEmpty {
-                ProgressView().controlSize(.small).accessibilityLabel("最新の会話を確認中")
-            }
-            if chat.bot.isPrivateOwner {
-                Button { showingMac = true } label: {
-                    Label("Mac に実装を依頼", systemImage: "laptopcomputer")
-                        .foregroundStyle(hasProposal ? Color.accentColor : .primary)
-                }
-                .help(hasProposal ? "Mac で差分を確認できます" : "Mac に実装を依頼")
-                .accessibilityValue(hasProposal ? "変更案あり" : "")
-            }
-            if chat.bot.canHaveFriends {
-                Button { showingFriends = true } label: {
-                    Label("Bot の友達", systemImage: chat.friends.waiting > 0 ? "person.2.badge.plus" : "person.2")
-                        .foregroundStyle(chat.friends.waiting > 0 ? Color.accentColor : .primary)
-                }
-                .accessibilityValue("未対応 \(chat.friends.waiting)件")
-                .help(chat.friends.waiting > 0 ? "Bot の友達・未対応 \(chat.friends.waiting)件" : "Bot の友達")
-            }
-            Button { showingMemories = true } label: {
-                Label("覚えていること", systemImage: "book.closed")
-            }
-            .help("覚えていること")
-            Button { library.sheet = .edit(chat.bot) } label: {
-                Label("Bot の設定", systemImage: "slider.horizontal.3")
-            }
-            .help("Bot の設定")
+    #if os(macOS)
+    @ViewBuilder private var tools: some View {
+        Button { showingSchedule = true } label: {
+            Label("予定と自動実行", systemImage: chat.triggers?.paused == true ? "pause.circle" : "calendar.badge.clock")
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.glass)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .accessibilityValue(chat.triggers?.summary ?? "")
+        .help([chat.triggers?.summary ?? "予定、Gmail、外部接続と Marketplace、一時停止を管理",
+               chat.triggers?.lastCheckedAt.map { "前回の確認 \(BotClock.display($0))" }].compactMap { $0 }.joined(separator: "\n"))
+        if chat.bot.isPrivateOwner {
+            Button { showingMac = true } label: {
+                Label("Mac に実装を依頼", systemImage: "laptopcomputer")
+                    .foregroundStyle(hasProposal ? Color.accentColor : .primary)
+            }
+            .help(hasProposal ? "Mac で差分を確認できます" : "Mac に実装を依頼")
+            .accessibilityValue(hasProposal ? "変更案あり" : "")
+        }
+        if chat.bot.canHaveFriends {
+            Button { showingFriends = true } label: {
+                Label("Bot の友達", systemImage: chat.friends.waiting > 0 ? "person.2.badge.plus" : "person.2")
+                    .foregroundStyle(chat.friends.waiting > 0 ? Color.accentColor : .primary)
+            }
+            .accessibilityValue("未対応 \(chat.friends.waiting)件")
+            .help(chat.friends.waiting > 0 ? "Bot の友達・未対応 \(chat.friends.waiting)件" : "Bot の友達")
+        }
+        Button { showingMemories = true } label: { Label("覚えていること", systemImage: "book.closed") }
+            .help("覚えていること")
+        Button { library.sheet = .edit(chat.bot) } label: { Label("Bot の設定", systemImage: "slider.horizontal.3") }
+            .help("Bot の設定")
     }
+    #endif
 
     // A fast scroll can remove the last lazy row before it reports becoming
     // invisible. Use the viewport for both read receipts and the return button.
@@ -442,7 +411,7 @@ struct BotChatView: View {
                     .padding(.vertical, 8)
                 Button { chat.send() } label: {
                     Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(.white).frame(width: 34, height: 34)
+                        .foregroundStyle(.white).frame(width: ChatLayout.target, height: ChatLayout.target)
                         .background(Circle().fill(chat.canSend ? Color.accentColor : Color.secondary.opacity(0.5)))
                 }
                 .buttonStyle(.plain)
@@ -452,8 +421,8 @@ struct BotChatView: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }
-        .padding(11)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 25))
+        .padding(.horizontal, 8).padding(.vertical, 5)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
         .frame(maxWidth: 800)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -491,11 +460,15 @@ private struct BotReplyBubble: View {
             .padding(.horizontal, 15)
             .padding(.vertical, 11)
             .background(notice ? ChatLayout.blue.opacity(scheme == .dark ? 0.23 : 0.07) : .clear, in: bubble)
+            #if os(macOS)
+            .background(HomeStyle.fill, in: bubble)
+            #else
             .background(.white.opacity(scheme == .dark ? 0.09 : 0.94), in: bubble)
             .overlay {
                 bubble.strokeBorder(notice ? Color.accentColor.opacity(0.40) : Color.primary.opacity(0.10))
                     .allowsHitTesting(false)
             }
+            #endif
             .contextMenu {
                 if !text.isEmpty {
                     Button { CopyTextButton.copy(text) } label: {

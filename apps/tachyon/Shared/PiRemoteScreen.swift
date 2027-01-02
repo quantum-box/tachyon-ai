@@ -206,6 +206,11 @@ private struct PiRemotePrivate: ViewModifier {
 // MARK: - Macs
 
 private struct PiRemoteMacList: View {
+    #if os(macOS)
+    private static let top: CGFloat = 20, badge: CGFloat = 32, inset: CGFloat = 14, radius: CGFloat = 12
+    #else
+    private static let top: CGFloat = 30, badge: CGFloat = 48, inset: CGFloat = 20, radius: CGFloat = 22
+    #endif
     @Bindable var library: PiRemoteLibrary
     let workspace: WorkspaceState
     @State private var removing: PiRemoteMac?
@@ -227,7 +232,7 @@ private struct PiRemoteMacList: View {
                     if let error = failure ?? library.error {
                         Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
                     }
-                    Text("登録済みのコンピュータ").font(.subheadline.bold()).padding(.top, 30)
+                    Text("登録済みのコンピュータ").font(.subheadline.bold()).padding(.top, Self.top)
                     ForEach(library.macs) { mac in
                         row(mac).contextMenu { removeButton(mac) }
                     }
@@ -246,7 +251,7 @@ private struct PiRemoteMacList: View {
                         } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: "cloud").font(.title3).foregroundStyle(.blue)
-                                    .frame(width: 48, height: 48).background(.blue.opacity(0.10), in: Circle())
+                                    .frame(width: Self.badge, height: Self.badge).background(.blue.opacity(0.10), in: Circle())
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text("Workspace").font(.headline)
                                     Text(workspace.cloud.problem ?? "\(workspace.cloud.sessions.count) 件のセッション")
@@ -266,10 +271,13 @@ private struct PiRemoteMacList: View {
                 .homeColumn().padding(.bottom, 24)
             }
             .refreshable { await library.refresh(); await workspace.cloud.refresh() }
+            // The toolbar of a window has it.
+            #if os(iOS)
             HomeAction(title: "新しいセッション", symbol: "square.and.pencil") {
                 workspace.prepare(library)
             }
             .homeColumn().padding(.vertical, 12)
+            #endif
         }
         .disabled(busy)
         .confirmationDialog("「\(removing?.label ?? "")」を削除しますか？", isPresented: Binding(
@@ -314,7 +322,7 @@ private struct PiRemoteMacList: View {
                     HStack(spacing: 14) {
                         if !typeSize.isAccessibilitySize {
                             Image(systemName: "laptopcomputer").font(.title3)
-                                .frame(width: 48, height: 48).background(HomeStyle.paper, in: Circle())
+                                .frame(width: Self.badge, height: Self.badge).background(HomeStyle.paper, in: Circle())
                         }
                         VStack(alignment: .leading, spacing: 6) {
                             Text(mac.label).font(.headline)
@@ -352,8 +360,8 @@ private struct PiRemoteMacList: View {
             }
         }
         .font(.subheadline)
-        .padding(20)
-        .background(HomeStyle.panel, in: .rect(cornerRadius: 22))
+        .padding(Self.inset)
+        .background(HomeStyle.panel, in: .rect(cornerRadius: Self.radius))
     }
 
     private func removeButton(_ mac: PiRemoteMac) -> some View {
