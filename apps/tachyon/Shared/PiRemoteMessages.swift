@@ -30,6 +30,8 @@ enum PiRemoteToken: Codable, Equatable, Sendable {
 struct PiRemoteFolder: Decodable, Hashable, Sendable {
     let path: String
     let name: String
+    /// A session can start in a new worktree of its repository. Nil without one, or from an older computer.
+    var newWorktree: Bool?
 
     /// The path as people write it: `~` for the home folder.
     var shortPath: String {

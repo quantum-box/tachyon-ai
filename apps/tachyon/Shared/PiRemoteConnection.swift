@@ -133,7 +133,11 @@ final class PiRemoteConnection {
         /// An answer that says "verified" must not reach the Mac after this.
         let verifiedUntil: ContinuousClock.Instant?
         var sentAt: ContinuousClock.Instant?
+        /// How long the Mac may take to answer.
+        let patience: Duration
         let done: CheckedContinuation<Data, Error>
+
+        func late(_ now: ContinuousClock.Instant) -> Bool { sentAt.map { $0.advanced(by: patience) < now } == true }
     }
 
     let mac: PiRemoteMac
@@ -373,9 +377,9 @@ final class PiRemoteConnection {
     private func watch() async throws {
         while true {
             try await Task.sleep(for: timing.answer / 4)
-            let limit = ContinuousClock.now.advanced(by: .zero - timing.answer)
-            fail(.uncertain) { $0.method.policy == .act && $0.sentAt.map { $0 < limit } == true }
-            fail(.silent) { $0.sentAt.map { $0 < limit } == true }
+            let now = ContinuousClock.now
+            fail(.uncertain) { $0.method.policy == .act && $0.late(now) }
+            fail(.silent) { $0.late(now) }
         }
     }
 
@@ -384,7 +388,8 @@ final class PiRemoteConnection {
     private struct Nothing: Decodable, Sendable {}
 
     private func call<T: Decodable & Sendable>(
-        _ method: Method, _ params: [String: Any] = [:], verifiedUntil: ContinuousClock.Instant? = nil
+        _ method: Method, _ params: [String: Any] = [:], verifiedUntil: ContinuousClock.Instant? = nil,
+        patience: Duration? = nil
     ) async throws -> T {
         guard let wire, online || method == .hello else { throw PiRemoteFailure.disconnected }
         let id = UUID().uuidString.lowercased()
@@ -392,7 +397,8 @@ final class PiRemoteConnection {
         guard body.count <= PiRemoteFraming.maxMessage else { throw PiRemoteFailure.tooLarge }
         let data: Data = try await withCheckedThrowingContinuation { done in
             waiting.append(Waiting(id: id, method: method, body: body, instance: instance,
-                                   verifiedUntil: verifiedUntil, sentAt: .now, done: done))
+                                   verifiedUntil: verifiedUntil, sentAt: .now,
+                                   patience: patience ?? timing.answer, done: done))
             wire.send(body)
         }
         return try await Self.result(data)
@@ -680,7 +686,7 @@ final class PiRemoteConnection {
 
     /// The Mac may name the new session by its id or describe it.
     func create(folder: String, text: String, model: PiRemoteModel? = nil, mode: PiRemoteMode = .ai,
-                verifiedUntil: ContinuousClock.Instant? = nil) async throws -> String {
+                worktree: Bool = false, verifiedUntil: ContinuousClock.Instant? = nil) async throws -> String {
         struct Created: Decodable, Sendable {
             let session: String
             private enum Key: String, CodingKey { case session, id }
@@ -703,7 +709,12 @@ final class PiRemoteConnection {
             params["provider"] = model.provider
             params["id"] = model.id
         }
-        let created: Created = try await call(model == nil ? .create : .createWithModel, params, verifiedUntil: verifiedUntil)
+        if worktree {
+            guard folders.first(where: { $0.path == folder })?.newWorktree == true else { throw PiRemoteFailure.version }
+            params["worktree"] = true
+        }
+        let created: Created = try await call(model == nil ? .create : .createWithModel, params, verifiedUntil: verifiedUntil,
+                                              patience: worktree ? timing.worktree : nil)
         return created.session
     }
 

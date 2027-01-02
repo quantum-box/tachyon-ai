@@ -111,6 +111,8 @@ struct PiRemoteTiming: Sendable {
     var handshake: Duration = .seconds(20)
     /// How long a connected Mac may take to answer a request.
     var answer: Duration = .seconds(60)
+    /// The same where it first fetches and writes out a repository.
+    var worktree: Duration = .seconds(180)
     /// The first delay after a failure. It doubles up to `slowest`.
     var retry: Duration = .seconds(1)
     var slowest: Duration = .seconds(30)
