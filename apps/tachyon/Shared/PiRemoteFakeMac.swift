@@ -108,6 +108,9 @@ final class PiRemoteFakeMac {
     var supportsArchive = true
     var supportsAllowAlways = true
     var supportsFolderAdd = true
+    var supportsImages = true
+    /// Agents of these sessions take no photos. "new" is for sessions that start.
+    var textOnly: Set<String> = []
     var rules: [[String: Any]] = []
     var archived: Set<String> = []
     /// Where the phones take notices, by key.
@@ -323,6 +326,7 @@ final class PiRemoteFakeMac {
             if supportsArchive { hello["session_archive"] = true }
             if supportsAllowAlways { hello["allow_always"] = true }
             if supportsFolderAdd { hello["folder_add"] = true }
+            if supportsImages { hello["images"] = true }
             return hello
         case "sessions.list":
             let wanted = request.params["archived"] as? Bool == true
@@ -357,6 +361,7 @@ final class PiRemoteFakeMac {
             if supportsModeChoice, request.params["mode"] as? String == "auto",
                request.params["verified"] as? Bool != true { throw Refusal(code: "invalid") }
             if let createFailure { throw Refusal(code: "failed", message: createFailure) }
+            let photos = try images(request, in: "new")
             let new = "s\(sessions.count + 1)"
             var folder = request.params["folder"] as? String ?? ""
             let apart = request.params["worktree"] as? Bool == true
@@ -374,14 +379,15 @@ final class PiRemoteFakeMac {
                 chosen[new] = model
             }
             if supportsModeChoice { modes?[new] = request.params["mode"] as? String }
-            items[new] = [["id": "u1", "kind": "user", "text": request.params["text"] as? String ?? ""]]
+            items[new] = [["id": "u1", "kind": "user", "text": request.params["text"] as? String ?? "", "images": photos]]
             return ["session": new]
         case "session.prompt":
+            let photos = try images(request, in: id)
             guard let id = request.params["session"] as? String, openElsewhere.contains(id) else { return ["queued": false] }
             guard request.params["fork"] as? Bool == true else { throw Refusal(code: "failed") }
             let copy = id + "-copy"
             sessions.insert(Self.session(copy, "続き", folder: "/Users/me/git/pi-rs"), at: 0)
-            items[copy] = (items[id] ?? []) + [["id": "copied", "kind": "user", "text": request.params["text"] as? String ?? ""]]
+            items[copy] = (items[id] ?? []) + [["id": "copied", "kind": "user", "text": request.params["text"] as? String ?? "", "images": photos]]
             return ["session": copy, "queued": false]
         case "session.abort", "session.close", "session.model": return [:]
         case "session.mode":
@@ -448,6 +454,19 @@ final class PiRemoteFakeMac {
         case "session.diff": return ["diff": diff, "truncated": false]
         default: throw Refusal(code: "invalid")
         }
+    }
+
+    /// What pi-remote checks of the photos of a message.
+    private func images(_ request: Request, in session: String) throws -> [[String: Any]] {
+        guard let photos = request.params["images"] else {
+            guard !(request.params["text"] as? String ?? "").isEmpty else { throw Refusal(code: "invalid") }
+            return []
+        }
+        guard supportsImages, let photos = photos as? [[String: Any]], !photos.isEmpty, photos.count <= 4,
+              photos.allSatisfy({ ["image/jpeg", "image/png", "image/gif", "image/webp"].contains($0["mimeType"] as? String ?? "")
+                  && Data(base64Encoded: $0["data"] as? String ?? "") != nil }) else { throw Refusal(code: "invalid") }
+        if textOnly.contains(session) { throw Refusal(code: "unsupported", message: "this agent takes no images") }
+        return photos
     }
 
     static func session(_ id: String, _ title: String, folder: String = "/Users/me/git/pi-rs", state: String = "idle",

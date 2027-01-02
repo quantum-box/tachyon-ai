@@ -143,8 +143,10 @@ struct PiRemoteSessionScreen: View {
                     }
                     if let text = connection.sending[id] {
                         VStack(alignment: .trailing, spacing: 4) {
-                            HomeBubble(text: text)
-                                .opacity(0.6)
+                            if let images = connection.sendingImages[id] {
+                                PiRemoteImageRow(images: images.map(\.data)).opacity(0.6)
+                            }
+                            if !text.isEmpty { HomeBubble(text: text).opacity(0.6) }
                             Text("送信中…").font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -246,12 +248,16 @@ struct PiRemoteSessionScreen: View {
 
     private var composer: some View {
         let text = Binding(get: { connection.drafts[id] ?? "" }, set: { connection.drafts[id] = $0 })
+        let images = Binding(get: { connection.images[id] ?? [] }, set: { connection.images[id] = $0.isEmpty ? nil : $0 })
+        // The work of a Bot takes only text.
+        let photos = bot == nil ? WorkPhotos(connection: connection) : .none
         let idle = (dictation?.phase ?? .idle) == .idle
         // A running turn of the worker takes no text, and no stop from here.
         let running = running && bot == nil
         let showAction = focused || HomeStyle.controlsStay || running || connection.canSend(id) || dictation == nil
         return VStack(alignment: .leading, spacing: 0) {
             if let dictation { HomeDictationStatus(dictation: dictation) }
+            WorkImageStrip(images: images, photos: photos)
             HomeComposerRows(focused: focused, twoActions: showAction && dictation != nil) {
                 TextField(bot == nil ? "追加の指示を入力" : "続きの指示を入力", text: text, axis: .vertical)
                     .textFieldStyle(.plain)
@@ -259,7 +265,7 @@ struct PiRemoteSessionScreen: View {
                     .focused($focused)
                     .sendsOnReturn { if connection.canSend(id), idle { Task { await connection.send() } } }
             } controls: {
-                WorkTextImport(text: text)
+                WorkAttachMenu(text: text, images: images, photos: photos)
                 if focused || HomeStyle.controlsStay, bot == nil {
                     Button { sheet = .models } label: {
                         let model = connection.transcript?.model
@@ -304,7 +310,10 @@ private struct PiRemoteItemRow: View, Equatable {
     var body: some View {
         switch item.content {
         case .user(let text):
-            HomeBubble(text: text)
+            if !item.images.isEmpty || item.imageCount > 0 {
+                PiRemoteImageRow(images: item.images, count: item.imageCount)
+            }
+            if !text.isEmpty || (item.images.isEmpty && item.imageCount == 0) { HomeBubble(text: text) }
         case .assistant(let text, _):
             if !text.isEmpty {
                 MarkdownView(text).equatable().lineSpacing(5)

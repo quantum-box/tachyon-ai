@@ -189,6 +189,8 @@ final class PiRemoteLibrary {
     private(set) var connections: [String: PiRemoteConnection] = [:]
     private(set) var connection: PiRemoteConnection?
     @ObservationIgnored private var drafts: [String: [String: String]] = [:]
+    /// Photos of the drafts, by computer and session.
+    @ObservationIgnored private var imageDrafts: [String: [String: [PiRemoteImage]]] = [:]
     @ObservationIgnored private var attempts = PiRemoteWorkAttempts()
     @ObservationIgnored private var inBackground = false
     var signedIn: Bool { api != nil }
@@ -278,6 +280,7 @@ final class PiRemoteLibrary {
         if let entryKey { defaults.removeObject(forKey: entryKey) }
         closeAll()
         drafts = [:]
+        imageDrafts = [:]
         attempts = PiRemoteWorkAttempts()
         cancelPairing()
         joining?.cancel()
@@ -321,7 +324,10 @@ final class PiRemoteLibrary {
             hosts = list.hosts
             serverNotifies = list.notices == true
             follow()
-            for mac in macs where !registered(mac) { drafts[mac.id] = nil }
+            for mac in macs where !registered(mac) {
+                drafts[mac.id] = nil
+                imageDrafts[mac.id] = nil
+            }
             error = nil
             failedOffer = nil
             Task { await joinHere() }
@@ -393,6 +399,7 @@ final class PiRemoteLibrary {
             macs = try store.load()
             disconnect(mac.id)
             drafts[mac.id] = nil
+            imageDrafts[mac.id] = nil
             subscribed.remove(mac.id)
             leave(mac.id, false)
             // A Mac holds only a few phones, so the key this one replaced must not stay.
@@ -463,6 +470,7 @@ final class PiRemoteLibrary {
         leave(mac.id, true)
         disconnect(mac.id)
         drafts[mac.id] = nil
+        imageDrafts[mac.id] = nil
         subscribed.remove(mac.id)
         try store.remove(mac.id)
         macs = try store.load()
@@ -633,11 +641,13 @@ final class PiRemoteLibrary {
         for (id, current) in connections where !visible.contains(current.mac) {
             disconnect(id)
             drafts[id] = nil
+            imageDrafts[id] = nil
         }
         for mac in visible {
             if connections[mac.id] == nil {
                 let next = PiRemoteConnection(mac: mac, api: api, timing: timing, attempts: attempts, connect: connect)
                 next.drafts = drafts.removeValue(forKey: mac.id) ?? [:]
+                next.images = imageDrafts.removeValue(forKey: mac.id) ?? [:]
                 next.moved = { [weak self, weak next] from, to in
                     guard let self, let next, connection === next, path.last == .session(from) else { return }
                     path[path.count - 1] = .session(to)
@@ -661,6 +671,8 @@ final class PiRemoteLibrary {
         if connection === current { connection = nil }
         let unsent = current.unsent
         if !unsent.isEmpty { drafts[id] = unsent }
+        let photos = current.images.filter { !$0.value.isEmpty }
+        if !photos.isEmpty { imageDrafts[id] = photos }
         current.end()
     }
 

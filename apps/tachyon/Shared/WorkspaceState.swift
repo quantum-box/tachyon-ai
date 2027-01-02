@@ -14,6 +14,8 @@ final class WorkRequest: Identifiable {
     }
     let id: ID
     var text: String
+    /// Photos for the computer. Cloud takes none.
+    var images: [PiRemoteImage] = []
     var computer: WorkComputer?
     var folder: String?
     var branch = ""
@@ -97,7 +99,7 @@ final class WorkspaceState {
     }
 
     func show(_ draft: WorkRequest, in library: PiRemoteLibrary) {
-        drafts.removeAll { $0 === draft || (!$0.submitting && $0.text.isEmpty) }
+        drafts.removeAll { $0 === draft || (!$0.submitting && $0.text.isEmpty && $0.images.isEmpty) }
         drafts.insert(draft, at: 0)
         request = draft
         microphone = false

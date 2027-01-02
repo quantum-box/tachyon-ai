@@ -67,6 +67,8 @@ struct PiRemoteHello: Decodable, Sendable {
     let allowAlways: Bool?
     /// A folder of the Mac can be added from the app.
     let folderAdd: Bool?
+    /// Photos can go with a message.
+    let images: Bool?
 }
 
 struct PiRemotePower: Decodable, Equatable, Sendable {
@@ -186,11 +188,16 @@ struct PiRemoteItem: Decodable, Equatable, Identifiable, Sendable {
 
     let id: String
     var content: Content
+    /// Photos sent with a message of the person, when the computer tells them.
+    var images: [Data] = []
+    /// How many photos the message had, when the computer tells only the number.
+    var imageCount: Int = 0
 
     private struct App: Decodable { let server: String }
+    private struct Photo: Decodable { let data: String? }
 
     private enum Key: String, CodingKey {
-        case id, kind, text, done, name, title, status, output, diff, level, app
+        case id, kind, text, done, name, title, status, output, diff, level, app, images
     }
 
     init(id: String, content: Content) {
@@ -203,7 +210,17 @@ struct PiRemoteItem: Decodable, Equatable, Identifiable, Sendable {
         func text(_ key: Key) -> String { (try? c.decodeIfPresent(String.self, forKey: key)) ?? "" }
         id = try c.decode(String.self, forKey: .id)
         switch text(.kind) {
-        case "user": content = .user(text(.text))
+        case "user":
+            content = .user(text(.text))
+            if let count = try? c.decode(Int.self, forKey: .images) {
+                imageCount = max(count, 0)
+            } else if let photos = try? c.decode([Photo].self, forKey: .images) {
+                // Whatever the computer tells of them. One that cannot be read still shows that it was there.
+                images = photos.prefix(PiRemoteImage.limit).map {
+                    $0.data.flatMap { Data(base64Encoded: $0) } ?? Data()
+                }
+                imageCount = images.count
+            }
         case "assistant":
             content = .assistant(text(.text), done: (try? c.decodeIfPresent(Bool.self, forKey: .done)) ?? true)
         case "tool":

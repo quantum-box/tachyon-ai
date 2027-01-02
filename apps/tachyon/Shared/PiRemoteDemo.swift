@@ -164,13 +164,14 @@ final class PiRemoteDemo {
         }
         mac.after = { [weak self] request in
             guard request.method == "session.prompt", let id = request.params["session"] as? String else { return }
-            Task { await self?.reply(to: request.params["text"] as? String ?? "", in: id) }
+            let images = request.params["images"] as? [[String: Any]] ?? []
+            Task { await self?.reply(to: request.params["text"] as? String ?? "", images: images, in: id) }
         }
     }
 
-    private func reply(to text: String, in id: String) async {
+    private func reply(to text: String, images: [[String: Any]], in id: String) async {
         let key = UUID().uuidString
-        mac.emit(["type": "item", "item": ["id": key + "u", "kind": "user", "text": text]], in: id)
+        mac.emit(["type": "item", "item": ["id": key + "u", "kind": "user", "text": text, "images": images]], in: id)
         mac.emit(["type": "state", "state": "running"], in: id)
         mac.emit(["type": "item", "item": ["id": key, "kind": "assistant", "text": "", "done": false]], in: id)
         for word in ["わかりました。", "まず", "テストを", "実行して、", "結果を", "お知らせします。"] {

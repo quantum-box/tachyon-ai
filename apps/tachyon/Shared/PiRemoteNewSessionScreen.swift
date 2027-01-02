@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The conversation before its first message. The computer, the project, the
 /// model and the mode are chosen around the composer. Nothing starts until it is sent.
@@ -42,6 +43,7 @@ struct PiRemoteNewSessionScreen: View {
         return connection?.folders.first { $0.path == path }
     }
     private var worktree: Bool { prefersWorktree && folder?.newWorktree == true }
+    private var photos: WorkPhotos { isCloud ? .none : WorkPhotos(connection: connection) }
     /// This Mac can add one of its folders even before it has any session.
     private var canAddFolder: Bool {
         guard !isCloud, let connection else { return false }
@@ -52,8 +54,10 @@ struct PiRemoteNewSessionScreen: View {
         return !connection.folders.isEmpty || canAddFolder
     }
     private var canSend: Bool {
-        guard !draft.submitting, library.unlocked, library.presented,
-              (dictation?.phase ?? .idle) == .idle, !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        // Photos may go without text, to a computer that takes them.
+        guard !draft.submitting, library.unlocked, library.presented, (dictation?.phase ?? .idle) == .idle,
+              !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draft.images.isEmpty,
+              draft.images.isEmpty || photos == .available else { return false }
         if isCloud { return cloud.permissions?.canStart == true && CloudRepository.valid(draft.folder ?? "") }
         return connection?.online == true && connection?.supportsAIReview == true && folder != nil
             && (draft.agent == .pi || model != nil)
@@ -222,7 +226,8 @@ struct PiRemoteNewSessionScreen: View {
         if draft.submitting {
             ScrollView {
                 VStack(alignment: .trailing, spacing: 4) {
-                    HomeBubble(text: draft.text).opacity(0.6)
+                    if !draft.images.isEmpty { PiRemoteImageRow(images: draft.images.map(\.data)).opacity(0.6) }
+                    if !draft.text.isEmpty { HomeBubble(text: draft.text).opacity(0.6) }
                     Text(!isCloud && worktree ? "worktree を作って開始しています…" : "開始しています…").font(.caption).foregroundStyle(.secondary)
                 }
                 .homeColumn().padding(.vertical, 16)
@@ -386,13 +391,14 @@ struct PiRemoteNewSessionScreen: View {
         let text = draft.submitting ? .constant("") : $draft.text
         return VStack(alignment: .leading, spacing: 0) {
             if let dictation { HomeDictationStatus(dictation: dictation) }
+            if !draft.submitting { WorkImageStrip(images: $draft.images, photos: photos) }
             HomeComposerRows(focused: true, twoActions: dictation != nil) {
                 TextField("作業を依頼する", text: text, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...(typeSize.isAccessibilitySize ? 3 : 8)).focused($focused)
                     .sendsOnReturn(start)
             } controls: {
-                WorkTextImport(text: $draft.text)
+                WorkAttachMenu(text: $draft.text, images: $draft.images, photos: photos)
                 if !isCloud, let connection {
                     Button { sheet = .models } label: { HomeChoice(title: modelName) }
                         .buttonStyle(.plain)
@@ -454,6 +460,7 @@ struct PiRemoteNewSessionScreen: View {
     private func send() {
         guard canSend else { return }
         let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let images = draft.images
         let mac = connection
         let path = folder?.path
         let worktree = worktree
@@ -474,7 +481,7 @@ struct PiRemoteNewSessionScreen: View {
                     guard mode != .auto || verified != nil, library.unlocked, library.presented,
                           library.connections[mac.mac.id] === mac, library.path.last == .new,
                           workspace.request === draft else { return }
-                    let id = try await mac.create(folder: path, text: text, model: model, mode: mode,
+                    let id = try await mac.create(folder: path, text: text, images: images, model: model, mode: mode,
                                                   worktree: worktree, verifiedUntil: verified)
                     workspace.finish(draft, path: [.mac(mac.mac.id), .session(id)], in: library)
                 } else if isCloud, let api = cloud.api, let permissions = cloud.permissions, let url = draft.folder,
@@ -504,21 +511,25 @@ struct WorkTextImport: View {
     @State private var importing = false
     @State private var problem: String?
 
+    static let types: [UTType] = [.text, .sourceCode, .json]
+
     var body: some View {
         HomeButton(title: "テキストファイルを挿入", symbol: "plus", surrounded: false) { importing = true }
-            .fileImporter(isPresented: $importing, allowedContentTypes: [.text, .sourceCode, .json]) { result in
-                do {
-                    let file = try AttachmentLoader.load(url: result.get())
-                    guard !file.isImage, let contents = String(data: file.data, encoding: .utf8) else {
-                        throw AttachmentError.unsupported(file.filename)
-                    }
-                    guard file.data.count <= AttachmentLoader.maximumTotalBytes else { throw AttachmentError.tooLarge }
-                    text += (text.isEmpty ? "" : "\n\n") + file.filename + "\n" + contents
-                } catch { problem = error.localizedDescription }
+            .fileImporter(isPresented: $importing, allowedContentTypes: Self.types) { result in
+                do { try Self.insert(result.get(), into: &text) } catch { problem = error.localizedDescription }
             }
             .alert("ファイルを追加できません", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                 Button("閉じる", role: .cancel) {}
             } message: { Text(problem ?? "") }
+    }
+
+    static func insert(_ url: URL, into text: inout String) throws {
+        let file = try AttachmentLoader.load(url: url)
+        guard !file.isImage, let contents = String(data: file.data, encoding: .utf8) else {
+            throw AttachmentError.unsupported(file.filename)
+        }
+        guard file.data.count <= AttachmentLoader.maximumTotalBytes else { throw AttachmentError.tooLarge }
+        text += (text.isEmpty ? "" : "\n\n") + file.filename + "\n" + contents
     }
 }
 
