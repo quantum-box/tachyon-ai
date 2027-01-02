@@ -60,6 +60,10 @@ private class DemoMac : Macs {
         obj("provider" to "claude-code", "id" to "default", "name" to "Default (recommended)"),
         obj("provider" to "codex", "id" to "gpt-6-astra", "name" to "GPT-6 Astra"),
         obj("provider" to "codex", "id" to "gpt-6-luna", "name" to "GPT-6 Luna"),
+    ) + listOf("Nova 2 Lite", "Nova Lite", "Nova Micro", "Nova Pro", "Claude Haiku 5.5", "Claude Opus 5.5").map {
+        obj("provider" to "amazon-bedrock", "id" to it.lowercase().replace(' ', '-'), "name" to it)
+    } + listOf(
+        obj("provider" to "google", "id" to "gemini-3-pro", "name" to "Gemini 3 Pro"),
     )
     private val sessions = mutableListOf(
         DemoSession("1", PROJECT, "README に起動手順を追加", agent = "claude-code").apply {

@@ -290,6 +290,8 @@ internal fun OwnerQuestion(asks: Boolean, change: (Boolean) -> Unit) {
 private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, connect: (MacHost) -> Unit, scan: () -> Unit) {
     var manual by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<MacHost?>(null) }
+    var models by remember { mutableStateOf(false) }
+    if (models) ModelSettings(rememberModelShelf()) { models = false }
     val digits = mac.digits
     if (digits != null) {
         Text("コンピュータと同じ番号であることを確認し、コンピュータ側で登録を許可してください。")
@@ -345,6 +347,13 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, c
                 TextButton(enabled = !mac.busy, onClick = { manual = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text("登録用リンクを入力")
                 }
+            }
+        }
+        item {
+            TextButton(onClick = { models = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                contentPadding = PaddingValues(0.dp)) {
+                Text("表示するモデル", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                Glyph(R.drawable.ic_next, size = 14.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (!demo) item { OwnerQuestion(access.asks, access::ask) }
@@ -707,14 +716,14 @@ private fun ModeWarning(target: MacMode, close: () -> Unit, accept: () -> Unit) 
 
 @Composable
 private fun ModelDialog(models: List<JSONObject>, current: MacModel?, close: () -> Unit, select: (JSONObject) -> Unit) {
+    val shelf = rememberModelShelf()
+    val known = remember(models) { models.map(MacModel::from) }
+    var settings by remember { mutableStateOf(false) }
+    LaunchedEffect(known) { shelf.choices = shelf.choices.see(known) }
+    if (settings) return ModelSettings(shelf) { settings = false }
     AlertDialog(onDismissRequest = close, title = { Text("モデルを選択") },
         text = {
-            LazyColumn {
-                items(models) { row ->
-                    val model = MacModel.from(row)
-                    Choice(model.name, WorkAgent.of(model.provider)?.label ?: model.provider, current?.matches(model) == true) { select(row) }
-                }
-            }
+            ModelList(known, current, shelf, { settings = true }) { model -> select(models[known.indexOf(model)]) }
         }, confirmButton = { TextButton(onClick = close) { Text("閉じる") } })
 }
 

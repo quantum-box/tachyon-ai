@@ -88,7 +88,7 @@ struct PiRemoteNewSessionScreen: View {
                 }
             case .models:
                 if let folder, let connection {
-                    PiRemoteModelPicker(current: model, agent: draft.agent, load: {
+                    PiRemoteModelPicker(current: model, shelf: library.modelShelf, agent: draft.agent, load: {
                         if let models, models.otherUnavailable != true, !models.of(draft.agent).isEmpty { return models }
                         return try await connection.models(folder: folder.path)
                     }, choose: { draft.model = $0 })

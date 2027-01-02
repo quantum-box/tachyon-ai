@@ -145,6 +145,7 @@ final class PiRemoteLibrary {
     private(set) var unlocked = false
     /// Whether opening Workspace asks for the owner. Answers to a computer ask in any case.
     private(set) var asksOwner = true
+    let modelShelf: PiRemoteModelShelf
     private(set) var lockProblem: String?
     var path: [Route] = []
 
@@ -172,6 +173,7 @@ final class PiRemoteLibrary {
         self.verifier = verifier ?? PiRemoteVerifier()
         self.timing = timing
         self.defaults = defaults
+        modelShelf = PiRemoteModelShelf(defaults: defaults)
         self.moment = moment
         self.connect = connect
         makeAPI = api
