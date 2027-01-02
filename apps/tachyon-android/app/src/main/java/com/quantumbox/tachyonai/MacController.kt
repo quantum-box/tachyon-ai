@@ -468,12 +468,27 @@ internal class MacController(
         act("session.mode", JSONObject().put("mode", target.value).put("verified", verified))
     }
 
-    fun answer(expected: MacSession, approval: Approval, decision: Decision, seen: Boolean, verified: Boolean) {
+    fun answer(expected: MacSession, approval: Approval, decision: Decision, seen: Boolean, verified: Boolean,
+               instruction: String = "") {
         val current = online && !busy && session === expected && approval in expected.approvals
         if (decision == Decision.Session && !expected.canAllowSession(approval)) return
         if (!approval.allows(decision, current, seen, verified, System.currentTimeMillis())) return
         val params = JSONObject().put("approval", approval.id).put("decision", decision.value)
             .put("verified", decision != Decision.Deny && verified)
-        act("approval.answer", params) { expected.approvals.remove(approval) }
+        if (decision != Decision.Deny || instruction.isBlank()) {
+            return act("approval.answer", params) { expected.approvals.remove(approval) }
+        }
+        // What does not arrive stays in the composer.
+        val id = expected.id
+        val before = drafts[id].orEmpty()
+        val kept = listOf(before, instruction).filter { it.isNotBlank() }.joinToString("\n\n")
+        drafts[id] = kept
+        perform {
+            call("approval.answer", params.put("session", id))
+            if (session !== expected) return@perform
+            expected.approvals.remove(approval)
+            call("session.prompt", turn(instruction).put("session", id))
+            if (drafts[id] == kept) if (before.isEmpty()) drafts.remove(id) else drafts[id] = before
+        }
     }
 }

@@ -24,6 +24,15 @@ class ApprovalTest {
         }
     }
 
+    @Test fun aReasonIsOnlyShownWhenThereIsOne() {
+        assertNull(Approval(row()).reason)
+        assertNull(Approval(row().put("reason", JSONObject.NULL)).reason)
+        assertNull(Approval(row().put("reason", " ")).reason)
+        assertEquals("実行しますか？", Approval(row().put("reason", "実行しますか？")).reason)
+        assertTrue(Approval(row()).changesFile)
+        assertFalse(Approval(row().put("tool", "bash")).changesFile)
+    }
+
     @Test fun incompleteRequestsCannotBeApproved() {
         for (invalid in listOf(row().put("diff", 7), row().put("complete", "true"), row().put("detail", JSONObject.NULL))) {
             assertFalse(Approval(invalid).allows(Decision.Once, true, true, true, 99))

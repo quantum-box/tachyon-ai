@@ -42,6 +42,10 @@ internal class Approval(row: JSONObject) {
     val complete = row.opt("complete") == true && !tool.isNullOrBlank() && folder != null &&
         detail != null && (row.isNull("diff") || diff != null)
     val session = row.opt("can_allow_session") == true
+    /** Why the agent wants it, in its own words. Nobody checked them. */
+    val reason = (row.opt("reason") as? String)?.takeIf { it.isNotBlank() }
+    /** A permission for the session covers changes to files, or only this very command. */
+    val changesFile = tool == "edit" || tool == "write"
 
     fun allows(decision: Decision, current: Boolean, seen: Boolean, verified: Boolean, now: Long): Boolean =
         current && (decision == Decision.Deny ||
@@ -102,6 +106,7 @@ internal class MacSession(val id: String, data: JSONObject) {
     val title = details.optString("title").ifBlank { details.optString("folder_name") }
     val folder: String = details.optString("folder")
     val bot = MacBotWork.from(details)
+    val agent: String = WorkAgent.of(details)?.label ?: details.optString("agent")
     var state by mutableStateOf(details.getString("state"))
     var mode by mutableStateOf(MacMode.read(data))
         private set

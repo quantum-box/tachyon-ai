@@ -196,7 +196,7 @@ struct PiRemoteSessionScreen: View {
             HStack(spacing: 12) {
                 Image(systemName: "hand.raised.fill").font(.title3).foregroundStyle(.orange).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("pi が確認を待っています" + (others > 0 ? "（ほか \(others) 件）" : ""))
+                    Text("\(connection.agentName) が確認を待っています" + (others > 0 ? "（ほか \(others) 件）" : ""))
                         .font(.callout.weight(.semibold))
                     Text(PiRemoteText.line(approval.title)).font(.footnote.monospaced()).foregroundStyle(.secondary).lineLimit(2)
                 }
@@ -626,8 +626,12 @@ struct PiRemoteApprovalScreen: View {
     var returnToList: (() -> Void)?
     @State private var content: (detail: [PiRemoteLine], diff: WorkspaceDiff)?
     @State private var seenAll = false
+    @State private var instruction = ""
     @Environment(\.dismiss) private var dismiss
 
+    private var instructs: Bool {
+        !instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     private var outcome: PiRemoteOutcome? { connection.transcript?.outcomes[approval.id] }
     /// The Mac replaced it, or took it back while this phone was away.
     private var current: Bool { connection.transcript?.approvals.contains(approval) == true }
@@ -678,6 +682,13 @@ struct PiRemoteApprovalScreen: View {
             if !approval.title.isEmpty {
                 Text(PiRemoteText.visible(approval.title)).lineSpacing(5).textSelection(.enabled)
             }
+            if let reason = approval.reason {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(connection.agentName) の説明").font(.caption).foregroundStyle(.secondary)
+                    Text(PiRemoteText.visible(reason)).lineSpacing(5).textSelection(.enabled)
+                }
+                .accessibilityElement(children: .combine)
+            }
             HStack {
                 Label(connection.mac.label, systemImage: "laptopcomputer")
                 Spacer()
@@ -725,8 +736,16 @@ struct PiRemoteApprovalScreen: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 button("今回だけ許可", .allowOnce, rules.allowOnce)
-                button("このセッションでは許可", .allowSession, rules.allowSession)
-                button("拒否", .deny, rules.deny)
+                button(approval.changesFile ? "このセッションでは許可" : "同じコマンドはこのセッション中許可",
+                       .allowSession, rules.allowSession)
+                // The Bot gives its own work the next instruction.
+                if connection.transcript?.session.bot == nil {
+                    TextField("\(connection.agentName) への指示（任意）", text: $instruction, axis: .vertical)
+                        .lineLimit(1...4)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(HomeStyle.fill, in: .rect(cornerRadius: 14))
+                }
+                button(instructs ? "拒否して指示を送る" : "拒否", .deny, rules.deny)
             }
         }
         .frame(maxWidth: 480)
@@ -750,7 +769,13 @@ struct PiRemoteApprovalScreen: View {
             let ink: Color = decision == .deny ? .red : decision == .allowOnce ? .white : HomeStyle.ink
             HomeAction(title: title, color: background, foreground: ink) {
                 Task {
-                    await connection.answer(approval, decision, seenAll: seenAll, verifier: verifier)
+                    if decision == .deny {
+                        await connection.refuse(approval, saying: instruction, verifier: verifier)
+                        // It arrived, or the composer has it.
+                        instruction = ""
+                    } else {
+                        await connection.answer(approval, decision, seenAll: seenAll, verifier: verifier)
+                    }
                     if outcome?.by == .phone { returnToList?() }
                 }
             }

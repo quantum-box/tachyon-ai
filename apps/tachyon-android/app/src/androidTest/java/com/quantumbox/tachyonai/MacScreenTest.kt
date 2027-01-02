@@ -41,7 +41,7 @@ class MacScreenTest {
         openSession()
         ui.onNodeWithText("MacBook Pro（デモ）").assertDoesNotExist()
         ui.onNodeWithText("確認待ち").assertDoesNotExist()
-        ui.onNodeWithText("操作を確認する", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("が確認を待っています", substring = true).assertIsDisplayed()
         ui.onNodeWithText("GPT-6").assertDoesNotExist()
         ui.onNodeWithText("AI確認").assertDoesNotExist()
         ui.onNodeWithText("コンピュータに依頼").performTextInput("残す下書き")
@@ -238,9 +238,10 @@ class MacScreenTest {
 
     @Test fun demoMacReviewAndFollowUp() {
         openSession()
-        ui.onNodeWithText("操作を確認する", substring = true).performClick()
+        ui.onNodeWithText("が確認を待っています", substring = true).performClick()
         ui.onNodeWithText("Run ./gradlew", substring = true).performScrollTo()
-        ui.onNodeWithText("セッション中は許可").assertDoesNotExist()
+        ui.onNodeWithText("このセッションでは許可").assertDoesNotExist()
+        ui.onNodeWithText("Claude Code への指示（任意）").assertExists()
         ui.onNodeWithText("今回だけ許可").assertIsEnabled().performClick()
         ui.onNodeWithText("デモの README を更新しました。").assertIsDisplayed()
         ui.onNodeWithText("差分").performClick()
