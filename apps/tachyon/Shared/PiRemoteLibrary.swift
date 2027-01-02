@@ -282,7 +282,8 @@ final class PiRemoteLibrary {
         }
     }
 
-    func host(_ mac: PiRemoteMac) -> PiRemoteHost? { hosts?.first { $0.id == mac.id } }
+    func host(_ mac: PiRemoteMac) -> PiRemoteHost? { host(mac.id) }
+    private func host(_ id: String) -> PiRemoteHost? { hosts?.first { $0.id == id } }
 
     /// Whether the server still knows this phone. True until it says otherwise.
     func registered(_ mac: PiRemoteMac) -> Bool {
@@ -322,15 +323,24 @@ final class PiRemoteLibrary {
     /// Connects to the computer that the app runs on, which needs no answer there.
     /// Not after the person removed it, unless they ask for it `again`.
     func joinHere(again: Bool = false) async {
-        guard let offer, presented, unlocked, !inBackground, joining == nil, pairing == nil, let hosts else { return }
+        guard let offer, let api, presented, unlocked, !inBackground, joining == nil, pairing == nil else { return }
         guard let found = offer() else { return here = .absent }
         if again { failedOffer = nil }
         if macs.contains(where: { $0.id == found.link.host && $0.macKey == found.link.key && registered($0) }) {
             return here = .joined
         }
         guard again || !left.contains(found.link.host) else { return here = .left }
-        guard found != failedOffer, enabled else { return }
-        guard hosts.contains(where: { $0.id == found.link.host }) else {
+        guard found != failedOffer else { return }
+        if host(found.link.host) == nil {
+            // It may have registered after the list was read.
+            let current = revision
+            guard let list = try? await api.hosts(), current == revision, presented, unlocked, !inBackground,
+                  joining == nil, pairing == nil else { return }
+            enabled = list.enabled
+            hosts = list.hosts
+        }
+        guard enabled else { return }
+        guard host(found.link.host) != nil else {
             failedOffer = found
             return here = .failed("このコンピュータの pi-remote は、別のアカウントかテナントで登録されています。アプリと同じものか確かめてください。")
         }

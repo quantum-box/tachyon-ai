@@ -43,6 +43,8 @@ final class PiRemoteFakeMac {
     let secret = Data((0..<32).map { UInt8($0 &* 7 &+ 1) })
     var instance = "one"
     var enabled = true
+    /// Whether the server knows this Mac already.
+    var known = true
     /// Why no new session starts, or nil to start them.
     var createFailure: String?
     /// Why the relay refuses the next connections, or nil to accept them.
@@ -135,7 +137,7 @@ final class PiRemoteFakeMac {
     }
 
     private func serve(_ body: [String: Any]?) throws -> [String: Any] {
-        guard let body else { return ["enabled": enabled, "notices": notices, "hosts": [listed]] }
+        guard let body else { return ["enabled": enabled, "notices": notices, "hosts": known ? [listed] : []] }
         let missing = TachyonAPI.APIError.http(status: 404, code: nil, message: "")
         guard body["host_id"] as? String == hostID else { throw missing }
         switch body["action"] as? String {

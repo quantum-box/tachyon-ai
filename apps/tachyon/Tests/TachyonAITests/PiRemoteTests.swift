@@ -583,6 +583,25 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertTrue(mac.phones.isEmpty)
     }
 
+    func testAComputerThatRegistersLaterIsFound() async throws {
+        let suite = "here-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let link = try PiRemoteLink(mac.link)
+        makeLibrary(defaults: defaults) { [mac] in mac.known ? PiRemoteOffer(link: link, proof: "p") : nil }
+        mac.known = false
+        mac.proof = "p"
+        library.presented = true
+        await library.unlock()
+        await library.refresh()
+        await library.joinHere()
+        XCTAssertEqual(library.here, .absent)
+        XCTAssertEqual(library.hosts, [])
+        mac.known = true
+        await library.joinHere()
+        XCTAssertEqual(library.here, .joined)
+    }
+
     func testTheFileOfAComputer() throws {
         let file = { (link: String, v: Int) in Data(#"{"v":\#(v),"link":"\#(link)","proof":"p"}"#.utf8) }
         XCTAssertEqual(PiRemoteOffer(file(mac.link, 1)), PiRemoteOffer(link: try PiRemoteLink(mac.link), proof: "p"))
