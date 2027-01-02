@@ -61,7 +61,7 @@ private struct SystemSearchField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
+        let field = QuietSearchField()
         field.delegate = context.coordinator
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -83,6 +83,20 @@ private struct SystemSearchField: NSViewRepresentable {
             // Text that an input method still composes is not replaced while it is typed,
             // because what comes back equals what the field shows.
             changed(field.stringValue)
+        }
+    }
+}
+
+/// Does not take the keyboard by itself when a window or a tab opens: that belongs to
+/// the message field or the list. A click or Tab reaches it as usual.
+private final class QuietSearchField: NSSearchField {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        refusesFirstResponder = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.refusesFirstResponder = false
         }
     }
 }
