@@ -14,15 +14,22 @@ enum WorkAgent: String, CaseIterable {
         }
     }
 
+    /// What a computer and the cloud call it.
+    var word: String {
+        switch self {
+        case .pi: "pi"
+        case .claudeCode: "claude-code"
+        case .codex: "codex"
+        case .antigravity: "antigravity"
+        }
+    }
+
+    static let cloud: [Self] = [.pi, .codex]
+
     /// Nil for one that this version does not know.
     init?(_ word: String) {
-        switch word {
-        case "pi": self = .pi
-        case "claude-code": self = .claudeCode
-        case "codex": self = .codex
-        case "antigravity": self = .antigravity
-        default: return nil
-        }
+        guard let agent = Self.allCases.first(where: { $0.word == word }) else { return nil }
+        self = agent
     }
 }
 

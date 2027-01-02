@@ -1474,6 +1474,8 @@ final class PiRemoteConnectionTests: XCTestCase {
         mac.sessions.append(PiRemoteFakeMac.session("junk", "Reply with OK"))
         mac.sessions.append(PiRemoteFakeMac.session("busy", "作業中", state: "running"))
         await connection.refreshSessions()
+        // The list of the new connection can still be on its way. Then it is asked for again after that.
+        await eventually("listed") { connection.sessions?.count == 4 }
         let before = connection.sessions?.map(\.id).sorted()
         XCTAssertNil(connection.archived)
         try await connection.setArchived(true, "junk")

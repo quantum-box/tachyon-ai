@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -43,14 +44,15 @@ private val MacMode.icon get() = when (this) {
 
 @Composable
 internal fun MacInputControls(
-    model: MacModel?, mode: MacMode?, enabled: Boolean, aiReview: Boolean, onModel: () -> Unit, onMode: (MacMode) -> Unit
+    model: MacModel?, mode: MacMode?, enabled: Boolean, aiReview: Boolean,
+    modelEnabled: Boolean = enabled, onModel: () -> Unit, onMode: (MacMode) -> Unit
 ) {
     val name = model?.name?.takeIf { it.isNotBlank() }?.let(::visible) ?: "モデル"
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val icons = maxWidth >= 238.dp && LocalDensity.current.fontScale <= 1.2f
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Picker(Modifier.weight(1f, fill = false), R.drawable.ic_layers, name, "モデルを選択",
-                enabled, icons, onModel)
+                modelEnabled, icons, click = onModel)
             mode?.let { current ->
                 var expanded by remember(current) { mutableStateOf(false) }
                 Box {
@@ -92,7 +94,7 @@ internal fun AutoModeStatus(mac: MacController, session: MacSession) {
 @Composable
 internal fun Picker(
     modifier: Modifier, @DrawableRes icon: Int, title: String, label: String,
-    enabled: Boolean, showIcon: Boolean, click: () -> Unit
+    enabled: Boolean, showIcon: Boolean, tint: Color = MaterialTheme.colorScheme.primary, click: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     TextButton(onClick = click, enabled = enabled,
@@ -101,7 +103,7 @@ internal fun Picker(
         colors = ButtonDefaults.textButtonColors(containerColor = colors.surfaceContainer,
             contentColor = colors.onSurface)) {
         if (showIcon) {
-            Glyph(icon, size = 16.dp, tint = colors.primary)
+            Glyph(icon, size = 16.dp, tint = tint)
             Spacer(Modifier.width(5.dp))
         }
         Text(title, Modifier.weight(1f, fill = false), fontWeight = FontWeight.Medium,

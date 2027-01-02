@@ -57,6 +57,9 @@ private class DemoMac : Macs {
     private val models = listOf(
         obj("provider" to "openai", "id" to "gpt-6", "name" to "GPT-6"),
         obj("provider" to "anthropic", "id" to "claude-sonnet-5", "name" to "Claude Sonnet 5"),
+        obj("provider" to "claude-code", "id" to "default", "name" to "Default (recommended)"),
+        obj("provider" to "codex", "id" to "gpt-6-astra", "name" to "GPT-6 Astra"),
+        obj("provider" to "codex", "id" to "gpt-6-luna", "name" to "GPT-6 Luna"),
     )
     private val sessions = mutableListOf(
         DemoSession("1", PROJECT, "README に起動手順を追加", agent = "claude-code").apply {
