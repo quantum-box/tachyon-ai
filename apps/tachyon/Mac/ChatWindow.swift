@@ -171,26 +171,40 @@ private struct ChatView: View {
         }
     }
 
+    // In steps: the compiler gives up on all of it at once.
     private var chat: some View {
-        panes
-            .background {
-                // ⌘B shows and hides the conversation list, as in other Mac apps.
-                Button("サイドバー") {
-                    withAnimation(reduceMotion ? nil : .default) { columns = columns == .detailOnly ? .all : .detailOnly }
+        asking
+            // At the smallest sizes the two minimum column widths no longer fit.
+            // Keep the conversation usable; explicitly reopening the list makes room.
+            .onGeometryChange(for: Bool.self) { proxy in
+                proxy.size.width > 0 && proxy.size.width < expandedMinWidth
+            } action: { compact in
+                if compact && columns != .detailOnly {
+                    collapsedForSize = true
+                    columns = .detailOnly
+                } else if !compact && collapsedForSize {
+                    collapsedForSize = false
+                    columns = .all
                 }
-                .keyboardShortcut("b", modifiers: .command)
-                .opacity(0)
-                .frame(width: 0, height: 0)
-                .accessibilityHidden(true)
             }
-            .zoomedFont(.body)
-            .environment(\.zoom, model.zoom)
-            // Set here: a window that AppKit opened reports no phase of its own.
-            .environment(\.scenePhase, workspace.phase)
-            .onChange(of: model.bots.chat?.bot.id) { if model.bots.chat != nil { showChats() } }
-            .environment(\.openURL, OpenURLAction(handler: openLink))
-            .background { WindowBackdrop().ignoresSafeArea() }
-            .toolbar { tools }
+            .onChange(of: columns) {
+                if columns == .all {
+                    collapsedForSize = false
+                    widenWindow(expandedMinWidth)
+                }
+            }
+            .onChange(of: pane.isShown) {
+                widenWindow(pane.isShown ? Self.widthWithPane : Self.conversationMinWidth)
+            }
+            .onChange(of: model.sessionID) { old, new in
+                // A new chat gets its ID mid-send; its tabs stay with it.
+                pane.show(session: new, adopting: old == nil && model.isRunning)
+            }
+            .onChange(of: model.bots.chat?.bot.id) { showPickedBot() }
+    }
+
+    private var asking: some View {
+        framed
             .onAppear {
                 inputFocused = true
                 pane.show(session: model.sessionID)
@@ -234,35 +248,29 @@ private struct ChatView: View {
             } message: { request in
                 Text("「\(request.title.isEmpty ? request.url.host() ?? "" : request.title)」\n\(request.url.absoluteString)\n\nAI が右のペインのページの文字を読もうとしています。ログイン中のページなら、その内容も送られます。「常に許可」はこのサイトだけに効き、ペインの「…」メニューで解除できます。")
             }
-            // At the smallest sizes the two minimum column widths no longer fit.
-            // Keep the conversation usable; explicitly reopening the list makes room.
-            .onGeometryChange(for: Bool.self) { proxy in
-                proxy.size.width > 0 && proxy.size.width < expandedMinWidth
-            } action: { compact in
-                if compact && columns != .detailOnly {
-                    collapsedForSize = true
-                    columns = .detailOnly
-                } else if !compact && collapsedForSize {
-                    collapsedForSize = false
-                    columns = .all
-                }
-            }
-            .onChange(of: columns) {
-                if columns == .all {
-                    collapsedForSize = false
-                    widenWindow(expandedMinWidth)
-                }
-            }
-            .onChange(of: pane.isShown) {
-                widenWindow(pane.isShown ? Self.widthWithPane : Self.conversationMinWidth)
-            }
-            .onChange(of: model.sessionID) { old, new in
-                // A new chat gets its ID mid-send; its tabs stay with it.
-                pane.show(session: new, adopting: old == nil && model.isRunning)
-            }
     }
 
-    /// Apart from what is attached to it: the compiler gives up on all of it at once.
+    private var framed: some View {
+        panes
+            .background {
+                // ⌘B shows and hides the conversation list, as in other Mac apps.
+                Button("サイドバー") {
+                    withAnimation(reduceMotion ? nil : .default) { columns = columns == .detailOnly ? .all : .detailOnly }
+                }
+                .keyboardShortcut("b", modifiers: .command)
+                .opacity(0)
+                .frame(width: 0, height: 0)
+                .accessibilityHidden(true)
+            }
+            .zoomedFont(.body)
+            .environment(\.zoom, model.zoom)
+            // Set here: a window that AppKit opened reports no phase of its own.
+            .environment(\.scenePhase, workspace.phase)
+            .environment(\.openURL, OpenURLAction(handler: openLink))
+            .background { WindowBackdrop().ignoresSafeArea() }
+            .toolbar { tools }
+    }
+
     private var panes: some View {
         NavigationSplitView(columnVisibility: $columns) {
             VStack(spacing: 0) {
@@ -339,6 +347,10 @@ private struct ChatView: View {
     }
 
     private func showChats() { workspace.shown = false }
+
+    private func showPickedBot() {
+        if model.bots.chat != nil { showChats() }
+    }
 
     /// The open page for the agent, after asking the user unless they always allow it.
     private func readPageForAgent() async -> (text: String, isError: Bool) {
