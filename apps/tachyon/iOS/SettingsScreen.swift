@@ -57,6 +57,10 @@ struct SettingsScreen: View {
                                 HomeRow(symbol: "faceid", title: "開く時の本人確認",
                                         detail: app.remote.asksOwner ? "8時間に1回" : "オフ")
                             }
+                            Divider().padding(.leading, 44)
+                            NavigationLink { PiRemoteModelsPane(shelf: app.remote.modelShelf) } label: {
+                                HomeRow(symbol: "eye", title: "表示するモデル")
+                            }
                         }
                         section("アプリ")
                         NavigationLink { AppUpdateView().navigationBarTitleDisplayMode(.inline) } label: {

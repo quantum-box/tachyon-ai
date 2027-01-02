@@ -82,7 +82,7 @@ struct PiRemoteSessionScreen: View {
                 case .approval(let approval):
                     PiRemoteApprovalScreen(connection: connection, verifier: library.verifier, approval: approval)
                 case .models:
-                    PiRemoteModelPicker(current: connection.transcript?.model, load: { try await connection.models() },
+                    PiRemoteModelPicker(current: connection.transcript?.model, shelf: library.modelShelf, load: { try await connection.models() },
                                         choose: { try await connection.select($0) })
                 case .diff: PiRemoteDiffScreen(connection: connection, changes: $changes)
                 case .text(let title, let lines): PiRemoteTextScreen(title: title, lines: lines)
@@ -584,6 +584,7 @@ struct PiRemoteRoundButton: View {
 
 struct PiRemoteModelPicker: View {
     let current: PiRemoteModel?
+    let shelf: PiRemoteModelShelf
     /// Only the models of this one.
     var agent: WorkAgent?
     let load: @MainActor () async throws -> PiRemoteModels
@@ -595,25 +596,12 @@ struct PiRemoteModelPicker: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if let error { Label(error, systemImage: "exclamationmark.triangle") }
+            VStack(spacing: 0) {
+                if let error { Label(error, systemImage: "exclamationmark.triangle").homeColumn().padding(.vertical, 12) }
                 if let models {
-                    let current = current ?? models.current
-                    ForEach(Dictionary(grouping: agent.map(models.of) ?? models.models, by: \.provider).sorted { $0.key < $1.key }, id: \.key) { provider, items in
-                        Section(WorkAgent(provider)?.name ?? provider) {
-                            ForEach(items, id: \.self) { model in
-                                Button { select(model) } label: {
-                                    HStack {
-                                        Text(model.name ?? model.id).foregroundStyle(Color.primary)
-                                        Spacer(minLength: 0)
-                                        if model.same(as: current) { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                                    }
-                                }
-                                .accessibilityAddTraits(model.same(as: current) ? .isSelected : [])
-                            }
-                        }
-                    }
-                } else if error == nil { ProgressView("モデルを読み込んでいます…") }
+                    PiRemoteModelList(models: agent.map(models.of) ?? models.models, current: current ?? models.current, shelf: shelf, select: select)
+                } else if error == nil { ProgressView("モデルを読み込んでいます…").frame(maxHeight: .infinity) }
+                else { Spacer() }
             }
             .disabled(busy)
             .navigationTitle("モデル")
@@ -622,7 +610,11 @@ struct PiRemoteModelPicker: View {
         }
         .piRemotePrivate()
         .task {
-            do { models = try await load() } catch { self.error = PiRemoteFailure.text(error) }
+            do {
+                let found = try await load()
+                shelf.choices.see(found.models)
+                models = found
+            } catch { self.error = PiRemoteFailure.text(error) }
         }
     }
 

@@ -84,7 +84,7 @@ struct PiRemotePower: Decodable, Equatable, Sendable {
     var spoken: String { "コンピュータの電池 \(percent)パーセント、\(plugged ? "電源に接続中" : "電池で動作中")" }
 }
 
-struct PiRemoteModel: Decodable, Hashable, Sendable {
+struct PiRemoteModel: Codable, Hashable, Sendable {
     let provider: String
     let id: String
     var name: String?
