@@ -37,6 +37,16 @@ class MacControllerTest {
         override suspend fun pair(link: RemoteLink, confirm: (String) -> Unit) {
             devices = devices + MacHost(link.host, "New Mac", true)
         }
+        override suspend fun join(host: String, confirm: (String) -> Unit) {
+            confirm("012345")
+            agreed.receive()
+            devices = devices.map { it.copy(paired = true, joinable = false) }
+        }
+        val agreed = Channel<Unit>(Channel.UNLIMITED)
+        val joins = mutableListOf<JSONObject>()
+        fun ask(join: JSONObject?) {
+            inbox.trySend(JSONObject().put("event", JSONObject().put("type", "join").put("join", join ?: JSONObject.NULL)))
+        }
         override suspend fun remove(host: String) = error("Not requested")
         override suspend fun continueWork(job: String, text: String, request: String) {
             worked += Triple(job, text, request)
@@ -119,6 +129,10 @@ class MacControllerTest {
                         bot?.let { getJSONObject("session").put("bot", it).put("state", "idle") }
                     }
                 }
+                "join.answer" -> {
+                    joins.add(message.getJSONObject("params"))
+                    JSONObject()
+                }
                 "session.app" -> {
                     val params = message.getJSONObject("params")
                     apps.add(params)
@@ -134,6 +148,54 @@ class MacControllerTest {
             }
             inbox.send(JSONObject().put("id", message.getString("id")).put("result", result))
         }
+    }
+
+    @Test fun aPairedPhoneLetsThisOneIn() = runTest {
+        val host = Host().apply { devices = listOf(MacHost("mac", "Mac", paired = false, joinable = true)) }
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.refresh()
+        runCurrent()
+        mac.join("mac")
+        runCurrent()
+        assertTrue(mac.joining)
+        assertEquals("012345", mac.digits)
+        host.agreed.send(Unit)
+        runCurrent()
+        assertFalse(mac.joining)
+        assertNull(mac.digits)
+        assertTrue(mac.hosts!!.single().paired)
+    }
+
+    @Test fun anotherPhoneIsLetInOnlyByTheVerifiedOwner() = runTest {
+        val host = Host()
+        val mac = MacController(host, backgroundScope) { fail() }
+        mac.enter()
+        runCurrent()
+        val request = JSONObject("""{"id":"j","label":"iPhone","code":"012345"}""")
+        host.ask(request)
+        runCurrent()
+        val join = mac.asking!!
+        assertEquals("012 345", join.digits)
+        mac.answer(join, allow = true, verified = false)
+        runCurrent()
+        assertEquals(join, mac.asking)
+        mac.answer(join, allow = true, verified = true)
+        runCurrent()
+        assertNull(mac.asking)
+        val said = host.joins.single()
+        assertEquals("allow", said.getString("decision"))
+        assertEquals("012345", said.getString("code"))
+        assertEquals(true, said.getBoolean("verified"))
+        host.ask(request)
+        runCurrent()
+        mac.answer(mac.asking!!, allow = false, verified = false)
+        runCurrent()
+        assertEquals("deny", host.joins.last().getString("decision"))
+        host.ask(request)
+        host.ask(null)
+        runCurrent()
+        assertNull(mac.asking)
+        mac.close()
     }
 
     @Test fun workOfABotGoesOnThroughTheServer() = runTest {

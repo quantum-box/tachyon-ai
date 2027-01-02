@@ -9,6 +9,11 @@ internal data class MacPower(val percent: Int, val plugged: Boolean) {
     val description get() = "電池 ${percent}%" + if (plugged) "・電源接続中" else ""
 }
 
+/** A new phone that asks this one to let it use the computer. */
+internal data class MacJoin(val id: String, val label: String, val code: String) {
+    val digits get() = code.take(3) + " " + code.drop(3)
+}
+
 internal class MacRefused(val code: String?, message: String) : ApiError(message)
 
 /** What a new session in a folder could use. Not every Mac tells the default. */
@@ -38,6 +43,11 @@ internal class MacController(
         private set
     var hosts by mutableStateOf<List<MacHost>?>(null)
     var digits by mutableStateOf<String?>(null)
+    /** Whether a paired phone has to agree to [digits], and not the computer. */
+    var joining by mutableStateOf(false)
+        private set
+    var asking by mutableStateOf<MacJoin?>(null)
+        private set
     var active by mutableStateOf<MacHost?>(null)
     var online by mutableStateOf(false)
     var supportsAiReview by mutableStateOf(false)
@@ -128,6 +138,37 @@ internal class MacController(
         }
     }
 
+    fun join(host: String) = perform {
+        joining = true
+        try {
+            macs.join(host) { digits = it }
+            reloadHosts()
+        } finally {
+            joining = false
+            digits = null
+        }
+    }
+
+    /** A yes needs that the owner was [verified] for it. */
+    fun answer(join: MacJoin, allow: Boolean, verified: Boolean) {
+        if (asking != join || (allow && !verified)) return
+        asking = null
+        scope.launch {
+            problem = try {
+                call("join.answer", JSONObject().put("join", join.id).put("decision", if (allow) "allow" else "deny")
+                    .put("code", join.code).put("verified", verified))
+                null
+            } catch (e: Exception) {
+                ensureActive()
+                when {
+                    !allow -> null
+                    (e as? MacRefused)?.code == "not_found" -> "新しい端末からの依頼は終わっていました。新しい端末でもう一度お試しください。"
+                    else -> "新しい端末を追加できませんでした。新しい端末でもう一度お試しください。"
+                }
+            }
+        }
+    }
+
     fun remove(id: String) = perform {
         macs.remove(id)
         reloadHosts()
@@ -159,6 +200,7 @@ internal class MacController(
         archived = null
         starting = null
         power = null
+        asking = null
         session = null
         models = null
         diff = null
@@ -224,6 +266,9 @@ internal class MacController(
                                 when (event.getString("type")) {
                                     "power" -> power = event.optJSONObject("power")?.let {
                                         MacPower(it.getInt("percent").coerceIn(0, 100), it.optBoolean("plugged"))
+                                    }
+                                    "join" -> asking = event.optJSONObject("join")?.let {
+                                        MacJoin(it.getString("id"), it.getString("label"), it.getString("code"))
                                     }
                                     "sessions" -> update.trySend(Unit)
                                 }

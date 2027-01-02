@@ -270,7 +270,27 @@ internal fun MacScreen(chat: Chat, back: () -> Unit) {
             }
         }
         RemovalDialogs(work)
+        JoinDialog(work, access)
     }
+}
+
+/** Another phone of this account shows the same digits and waits for a yes here. */
+@Composable
+private fun JoinDialog(work: Workspace, access: MacAccess) {
+    val mac = work.computers.values.firstOrNull { it.asking != null } ?: return
+    val join = mac.asking ?: return
+    AlertDialog(onDismissRequest = {}, title = { Text("新しい端末を追加しますか？") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("「${visible(join.label)}」が「${visible(mac.active?.name.orEmpty())}」を使おうとしています。")
+                Text(join.digits, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.displaySmall)
+                Text("新しい端末に同じ数字が出ているときだけ許可してください。許可すると、その端末からこのコンピュータの会話を読み、作業を頼めます。")
+            }
+        },
+        confirmButton = { TextButton(onClick = {
+            access.verify(fresh = true) { mac.answer(join, allow = true, verified = true) }
+        }) { Text("同じ数字なので許可") } },
+        dismissButton = { TextButton(onClick = { mac.answer(join, allow = false, verified = false) }) { Text("断る") } })
 }
 
 @Composable
@@ -295,7 +315,8 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, c
     if (models) ModelSettings(rememberModelShelf()) { models = false }
     val digits = mac.digits
     if (digits != null) {
-        Text("コンピュータと同じ番号であることを確認し、コンピュータ側で登録を許可してください。")
+        Text(if (mac.joining) "つなぎ済みのスマホや Mac で Tachyon AI の Workspace を開くと、確認が出ます。同じ番号なら許可してください。違うときは断ってください。"
+            else "コンピュータと同じ番号であることを確認し、コンピュータ側で登録を許可してください。")
         Text(digits, Modifier.padding(vertical = 20.dp), fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.displayMedium)
         TextButton(onClick = { mac.close(); mac.refresh() }) { Text("キャンセル") }
@@ -312,10 +333,17 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, c
                         Emblem(R.drawable.ic_mac, size = 52.dp)
                         Column(Modifier.weight(1f)) {
                             Text(visible(host.name), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                            Text(if (host.paired) "この端末は登録済みです" else "この端末は未登録です",
+                            Text(if (host.paired) "この端末は登録済みです"
+                                else if (host.joinable) "つなぎ済みの端末で許可すると、QR コードなしで使えます"
+                                else "この端末は未登録です",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.bodyMedium)
                         }
+                    }
+                    if (host.joinable && mac.enabled && !demo) FilledTonalButton(enabled = !mac.busy,
+                        onClick = { access.verify { mac.join(host.id) } },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(16.dp)) {
+                        Text("許可を求める")
                     }
                     if (host.paired) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (mac.enabled) Button(onClick = { connect(host) }, enabled = !mac.busy,
@@ -380,7 +408,7 @@ private fun Registration(mac: MacController, access: MacAccess, demo: Boolean, c
     removing?.let { host ->
         AlertDialog(onDismissRequest = { removing = null },
             title = { Text("この端末の登録を解除しますか？") },
-            text = { Text("再接続するには ${visible(host.name)} で新しい QR コードが必要です。") },
+            text = { Text("再接続するには、ほかのつなぎ済みの端末での許可か、${visible(host.name)} の新しい QR コードが必要です。") },
             confirmButton = { TextButton(onClick = {
                 removing = null
                 access.verify { mac.remove(host.id) }

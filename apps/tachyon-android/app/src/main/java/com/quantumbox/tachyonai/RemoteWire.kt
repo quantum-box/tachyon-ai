@@ -141,6 +141,7 @@ class RemoteWire private constructor(
     private val noise: RemoteNoise,
 ) {
     val digits = noise.digits
+    internal val hash = noise.hash
     private val writer = Mutex()
     private val reader = Mutex()
     private val ping = CoroutineScope(Dispatchers.IO).launch { relay.heartbeat(socket) }
@@ -201,7 +202,11 @@ class RemoteWire private constructor(
             privateKey: ByteArray,
             macKey: ByteArray,
             pairingSecret: ByteArray? = null,
+            /** Comes without a QR code, and commits to this number. */
+            joining: ByteArray? = null,
         ): RemoteWire {
+            val introduction = JSONObject().put("label", "Android")
+            if (joining != null) introduction.put("commit", RemoteJoin.commitment(joining).toByteString().hex())
             val request = Request.Builder().url(ENDPOINT).header("x-realtime-ticket", ticket).build()
             val relay = Relay()
             val socket = client.newWebSocket(request, relay)
@@ -210,8 +215,14 @@ class RemoteWire private constructor(
                     withContext(Dispatchers.IO) {
                         relay.expectReady()
                         RemoteNoise.handshake(
-                            privateKey, macKey, pairingSecret, { sendFrame(socket, it) }, relay::next,
-                            introduction = """{"label":"Android"}""".encodeToByteArray(),
+                            privateKey, macKey, if (joining == null) pairingSecret else ByteArray(32),
+                            { sendFrame(socket, it) }, relay::next,
+                            introduction = introduction.toString().encodeToByteArray(),
+                            firstPayload = if (joining == null) byteArrayOf() else RemoteJoin.greeting,
+                            greeted = { said ->
+                                // An older pi-remote says nothing here.
+                                require(joining == null || JSONObject(said.decodeToString()).opt("join") == 1)
+                            },
                         )
                     }
                 }

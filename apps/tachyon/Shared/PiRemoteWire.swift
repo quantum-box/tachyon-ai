@@ -123,7 +123,11 @@ struct PiRemoteTiming: Sendable {
 
 /// A connection after its handshake: sealed messages in both directions.
 final class PiRemoteWire: Sendable {
-    enum Failure: Error { case handshake, wrongMac }
+    enum Failure: Error {
+        case handshake, wrongMac
+        /// The computer does not let devices in without a code yet.
+        case outdated
+    }
 
     static let prologue = Data("pi-remote-v1".utf8)
 
@@ -143,7 +147,7 @@ final class PiRemoteWire: Sendable {
     /// compared before the message that tells this phone's key and name.
     static func open(_ socket: PiRemoteSocket, _ pattern: NoiseHandshake.Pattern,
                      own: Curve25519.KeyAgreement.PrivateKey, expecting key: Data,
-                     introduction: Data = Data(), timing: PiRemoteTiming) async throws -> PiRemoteWire {
+                     introduction: Data = Data(), joining: Bool = false, timing: PiRemoteTiming) async throws -> PiRemoteWire {
         let timer = Task {
             try await Task.sleep(for: timing.handshake)
             socket.close()
@@ -155,11 +159,12 @@ final class PiRemoteWire: Sendable {
                       let ready = try? JSONSerialization.jsonObject(with: Data(greeting.utf8)) as? [String: Any],
                       ready["type"] as? String == "ready" else { throw Failure.handshake }
                 var noise = try NoiseHandshake(pattern, initiator: true, own: own, prologue: prologue)
-                try await socket.send(.data(noise.write()))
+                try await socket.send(.data(noise.write(joining ? PiRemoteJoin.greeting : Data())))
                 while !noise.finished {
                     guard case .data(let message) = try await socket.receive() else { continue }
-                    _ = try noise.read(message)
+                    let said = try noise.read(message)
                     guard noise.peer?.rawRepresentation == key else { throw Failure.wrongMac }
+                    guard !joining || PiRemoteJoin.greets(said) else { throw Failure.outdated }
                     if !noise.finished { try await socket.send(.data(noise.write(introduction))) }
                 }
                 let (channel, hash) = try noise.finish()

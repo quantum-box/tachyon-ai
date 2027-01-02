@@ -509,6 +509,7 @@ final class PiRemoteConnectionTests: XCTestCase {
     private let mac = PiRemoteFakeMac()
     private let vault = MemoryVault()
     private var asked = 0
+    private var verifies = true
     private var library: PiRemoteLibrary!
 
     private var timing: PiRemoteTiming {
@@ -521,7 +522,12 @@ final class PiRemoteConnectionTests: XCTestCase {
 
     private func makeLibrary(_ timing: PiRemoteTiming? = nil, defaults: UserDefaults = .standard,
                              offer: (() -> PiRemoteOffer?)? = nil) {
-        library = PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier(authenticate: { await MainActor.run { self.asked += 1 } }),
+        library = PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier(authenticate: {
+            try await MainActor.run {
+                self.asked += 1
+                guard self.verifies else { throw PiRemoteVerifier.Failure.cancelled }
+            }
+        }),
                                   timing: timing ?? self.timing, defaults: defaults, connect: mac.connect, offer: offer,
                                   api: { [mac] in mac.api() })
     }
@@ -1509,6 +1515,80 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertEqual(mac.digits, digits, "nothing about this phone was sent")
         XCTAssertTrue(vault.values.isEmpty)
         XCTAssertTrue(mac.phones.isEmpty)
+    }
+
+    func testTheDigitsOfJoining() {
+        // The example of pi-remote's PROTOCOL.md.
+        let part = { (byte: UInt8) in Data(repeating: byte, count: 32) }
+        XCTAssertEqual(PiRemoteJoin.digits(part(1), device: part(2), computer: part(3)), "895252")
+        XCTAssertNotEqual(PiRemoteJoin.digits(part(1), device: part(3), computer: part(2)), "895252")
+        XCTAssertEqual(PiRemoteJoin.bytes(PiRemoteJoin.hex(part(171))), part(171))
+        XCTAssertNil(PiRemoteJoin.bytes(String(repeating: "A", count: 64)))
+        XCTAssertNotEqual(PiRemoteJoin.number(), PiRemoteJoin.number())
+    }
+
+    func testANewDeviceIsLetInByAPairedOne() async throws {
+        try await pair()
+        await library.refresh()
+        XCTAssertTrue(library.joinable.isEmpty, "this one is paired already")
+
+        // Another device of the same account.
+        vault.values = [:]
+        library = nil
+        makeLibrary()
+        await library.refresh()
+        let host = try XCTUnwrap(library.joinable.first)
+
+        // An older pi-remote.
+        library.join(host, label: "新しい iPhone")
+        await eventually("outdated") {
+            if case .failed(let text) = self.library.pairing?.step { text.contains("0.9.8") } else { false }
+        }
+        mac.letsJoin = true
+        let before = mac.digits
+        library.join(host, label: "新しい iPhone")
+        await eventually("digits") { self.mac.digits != before }
+        await eventually("same digits") { self.library.pairing?.step == .confirm(self.mac.digits!) }
+        XCTAssertTrue(vault.values.isEmpty)
+        mac.decide(true)
+        await eventually("joined") { if case .done = self.library.pairing?.step { true } else { false } }
+        XCTAssertEqual(mac.phones.count, 2)
+        XCTAssertEqual(mac.phones.last?.key, library.macs.first?.publicKey)
+        await eventually("no longer offered") { self.library.joinable.isEmpty }
+    }
+
+    func testAPairedDeviceAnswersForANewOne() async throws {
+        let connection = try await open()
+        let join = ["id": "j1", "label": "Pixel", "code": "012345"]
+        mac.ask(join)
+        await eventually("asked") { self.library.joinRequest?.code == "012345" }
+        let request = try XCTUnwrap(library.joinRequest)
+        XCTAssertEqual(request.spaced, "012 345")
+
+        // Nobody confirmed that it is the owner: the question stays.
+        verifies = false
+        var problem = await connection.answer(request, allow: true, verifier: library.verifier)
+        XCTAssertNil(problem)
+        XCTAssertEqual(library.joinRequest, request)
+        XCTAssertTrue(mac.joinAnswers.isEmpty)
+
+        verifies = true
+        problem = await connection.answer(request, allow: true, verifier: library.verifier)
+        XCTAssertNil(problem)
+        XCTAssertEqual(mac.joinAnswers, ["allow"])
+        XCTAssertNil(library.joinRequest)
+
+        // Refusing asks for nobody, and a request can end elsewhere.
+        mac.ask(join)
+        await eventually("asked again") { self.library.joinRequest != nil }
+        asked = 0
+        library.answer(request, allow: false)
+        await eventually("refused") { self.mac.joinAnswers == ["allow", "deny"] }
+        XCTAssertEqual(asked, 0)
+        mac.ask(join)
+        await eventually("a third time") { self.library.joinRequest != nil }
+        mac.ask(nil)
+        await eventually("over") { self.library.joinRequest == nil }
     }
 
     func testPairingAgainReplacesTheOldKeyAndRemovingUnpairs() async throws {

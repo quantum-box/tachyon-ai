@@ -66,4 +66,29 @@ class RemoteNoiseTest {
         state.receiving.open(frame)
         assertTrue(runCatching { state.receiving.open(frame) }.isFailure)
     }
+
+    @Test fun joiningShowsTheNumberOnlyAfterTheComputersAndOnlyOnce() = runBlocking {
+        fun part(byte: Int) = ByteArray(32) { byte.toByte() }
+        fun says(text: String) = JSONObject(text)
+        val hex = "03".repeat(32)
+        val sent = mutableListOf<JSONObject>()
+        var shown: String? = null
+        suspend fun run(vararg messages: JSONObject) {
+            val left = messages.toMutableList()
+            sent.clear()
+            shown = null
+            answerToJoin(part(1), part(2), { sent += it }, { left.removeAt(0) }) { shown = it }
+        }
+        // The example of pi-remote's PROTOCOL.md.
+        run(says("""{"type":"join","number":"$hex"}"""), says("""{"type":"paired"}"""))
+        assertEquals("895252", shown)
+        assertEquals("02".repeat(32), sent.single().getString("number"))
+
+        assertTrue(runCatching { run(says("""{"type":"refused","reason":"busy"}""")) }.exceptionOrNull() is ApiError)
+        assertTrue(runCatching { run(says("""{"type":"paired"}""")) }.isFailure)
+        assertTrue(sent.isEmpty())
+        val join = says("""{"type":"join","number":"$hex"}""")
+        assertTrue(runCatching { run(join, join) }.isFailure)
+        assertTrue(runCatching { run(join, says("""{"type":"refused"}""")) }.exceptionOrNull() is ApiError)
+    }
 }

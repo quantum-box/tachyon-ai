@@ -54,6 +54,8 @@ final class PiRemoteFakeMac {
     var losing: Set<String> = []
     /// Agrees to a pairing without waiting for `decide`.
     var agrees = false
+    /// What the next device without a code meets: a Mac that lets it ask.
+    var letsJoin = false
     /// Lets the app on the same computer in, once.
     var proof: String?
 
@@ -69,6 +71,9 @@ final class PiRemoteFakeMac {
     private var phase = Phase.closed
     private var roles: [String: String?] = [:]
     private var assembler = PiRemoteFraming()
+
+    /// A device without a code that has not shown its number yet.
+    private var joining: (hash: Data, committed: String, number: Data)?
 
     private enum Phase {
         case closed
@@ -184,7 +189,7 @@ final class PiRemoteFakeMac {
                   let phone = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: bytes) else { return drop(4004) }
             pattern = .paired(peer: phone)
         } else {
-            pattern = .pairing(secret: secret)
+            pattern = .pairing(secret: letsJoin ? Data(count: 32) : secret)
         }
         guard let noise = try? NoiseHandshake(pattern, initiator: false, own: key, prologue: PiRemoteWire.prologue) else { return }
         phase = .handshake(noise, pairing: role == nil)
@@ -218,7 +223,7 @@ final class PiRemoteFakeMac {
         case .closed: break
         case .handshake(var noise, let pairing):
             let introduction = try noise.read(data)
-            if !noise.finished { pipe?.push(.data(try noise.write())) }
+            if !noise.finished { pipe?.push(.data(try noise.write(pairing && letsJoin ? PiRemoteJoin.greeting : Data()))) }
             guard noise.finished else { return phase = .handshake(noise, pairing: pairing) }
             let (channel, hash) = try noise.finish()
             let said = try? JSONSerialization.jsonObject(with: introduction) as? [String: Any]
@@ -228,6 +233,10 @@ final class PiRemoteFakeMac {
                 guard shown == proof else { return drop(4004) }
                 proof = shown + "+"
                 decide(true)
+            } else if pairing, letsJoin {
+                let number = PiRemoteJoin.number()
+                joining = (hash, said?["commit"] as? String ?? "", number)
+                send(["type": "join", "number": PiRemoteJoin.hex(number)])
             } else if pairing {
                 digits = PiRemotePairing.digits(hash)
                 if agrees { decide(true) }
@@ -235,6 +244,15 @@ final class PiRemoteFakeMac {
         case .open(var channel, let key, let label):
             let message = try assembler.join(channel.receiving.open(data))
             phase = .open(channel, key: key, label: label)
+            if let asked = joining, let message {
+                joining = nil
+                let said = try JSONSerialization.jsonObject(with: message) as? [String: Any]
+                guard let shown = (said?["number"] as? String).flatMap(PiRemoteJoin.bytes),
+                      PiRemoteJoin.hex(PiRemoteJoin.commitment(shown)) == asked.committed else { return drop(4004) }
+                digits = PiRemoteJoin.digits(asked.hash, device: shown, computer: asked.number)
+                if agrees { decide(true) }
+                return
+            }
             if let message, let json = try JSONSerialization.jsonObject(with: message) as? [String: Any],
                let id = json["id"] as? String, let method = json["method"] as? String {
                 handle(Request(id: id, method: method, params: json["params"] as? [String: Any] ?? [:]))
@@ -362,6 +380,16 @@ final class PiRemoteFakeMac {
             }
             approvals[id]?.removeAll { $0["id"] as? String == approval }
             return [:]
+        case "join.answer":
+            guard let asking, request.params["join"] as? String == asking["id"] else { throw Refusal(code: "not_found") }
+            if request.params["decision"] as? String == "allow" {
+                guard request.params["verified"] as? Bool == true, request.params["code"] as? String == asking["code"] else {
+                    throw Refusal(code: "invalid")
+                }
+            }
+            joinAnswers.append(request.params["decision"] as? String ?? "")
+            ask(nil)
+            return [:]
         case "session.app":
             guard let page = pages[request.params["item"] as? String ?? ""] else { throw Refusal(code: "not_found") }
             switch request.params["action"] as? String {
@@ -387,6 +415,15 @@ final class PiRemoteFakeMac {
         ["id": id, "tool": diff == nil ? "bash" : "edit", "title": detail, "detail": detail,
          "diff": (diff as Any?) ?? NSNull(), "folder": "/Users/me/git/pi-rs", "complete": complete,
          "can_allow_session": session, "reason": (reason as Any?) ?? NSNull(), "expires_at": (Date().timeIntervalSince1970 + lasts) * 1000]
+    }
+
+    /// The request of a new device that the paired ones are told of.
+    private(set) var asking: [String: String]?
+    private(set) var joinAnswers: [String] = []
+
+    func ask(_ join: [String: String]?) {
+        asking = join
+        send(["event": ["type": "join", "join": (join as Any?) ?? NSNull()]])
     }
 
     func changePower(_ power: [String: Any]?) {

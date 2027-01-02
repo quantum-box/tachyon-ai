@@ -316,12 +316,14 @@ struct PiRemoteEvent: Decodable, Sendable {
         case model(PiRemoteModel)
         case mode(PiRemoteMode)
         case power(PiRemotePower?)
+        /// Nil once the request is over.
+        case join(PiRemoteJoinRequest?)
         /// From a newer Mac.
         case unknown
         /// A known change that could not be read. Skipping it could hide an approval.
         case broken
 
-        private enum Key: String, CodingKey { case type, item, id, text, state, approval, decision, by, mode, aiReview, power }
+        private enum Key: String, CodingKey { case type, item, id, text, state, approval, decision, by, mode, aiReview, power, join }
 
         init(from decoder: Decoder) throws {
             do { self = try Self.read(decoder) } catch { self = .broken }
@@ -342,6 +344,7 @@ struct PiRemoteEvent: Decodable, Sendable {
                     by: .init(rawValue: (try? c.decode(String.self, forKey: .by)) ?? "") ?? .system))
             case "model": return .model(try PiRemoteModel(from: decoder))
             case "power": return .power(try c.decodeIfPresent(PiRemotePower.self, forKey: .power))
+            case "join": return .join(try c.decodeIfPresent(PiRemoteJoinRequest.self, forKey: .join))
             case "mode":
                 let mode = try c.decode(PiRemoteMode.Wire.self, forKey: .mode)
                 return .mode(try mode.resolved(aiReview: c.decodeIfPresent(Bool.self, forKey: .aiReview)))
@@ -451,7 +454,7 @@ struct PiRemoteTranscript: Equatable, Sendable {
         case .approvalDone(let id, let outcome): resolve(id, outcome)
         case .model(let model): self.model = model
         case .mode(let mode): self.mode = mode
-        case .sessions, .power, .unknown: break
+        case .sessions, .power, .join, .unknown: break
         case .broken: return .gap
         }
         seq = number

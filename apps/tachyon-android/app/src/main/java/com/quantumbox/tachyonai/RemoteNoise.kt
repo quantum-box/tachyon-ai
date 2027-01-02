@@ -15,13 +15,38 @@ import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.security.SecureRandom
 
+/**
+ * The digits of a phone that comes without a QR code. See PROTOCOL.md of pi-remote.
+ *
+ * This phone commits to a number, and shows it only after it has the computer's. Whoever
+ * stands between the two then can't make both show the same digits.
+ */
+internal object RemoteJoin {
+    private val tag = "pi-remote-join-v1".encodeToByteArray()
+    val greeting = """{"join":1}""".encodeToByteArray()
+
+    private fun sha256(vararg parts: ByteArray): ByteArray {
+        val sha = MessageDigest.getInstance("SHA-256")
+        sha.update(tag)
+        parts.forEach(sha::update)
+        return sha.digest()
+    }
+
+    fun number() = ByteArray(32).also(SecureRandom()::nextBytes)
+    fun commitment(number: ByteArray) = sha256(number)
+    fun digits(hash: ByteArray, phone: ByteArray, computer: ByteArray) = sixDigits(sha256(hash, phone, computer))
+}
+
+internal fun sixDigits(hash: ByteArray) =
+    (ByteBuffer.wrap(hash).int.toUInt() % 1_000_000u).toString().padStart(6, '0')
+
 internal class RemoteNoise(
     val hash: ByteArray,
     val sending: Cipher,
     val receiving: Cipher,
 ) {
     val digits: String
-        get() = (ByteBuffer.wrap(hash).int.toUInt() % 1_000_000u).toString().padStart(6, '0')
+        get() = sixDigits(hash)
 
     class Cipher(key: ByteArray) {
         private val secret = KeyParameter(key)
@@ -63,6 +88,8 @@ internal class RemoteNoise(
             ephemeral: ByteArray = newPrivateKey(),
             prologue: ByteArray = "pi-remote-v1".encodeToByteArray(),
             firstPayload: ByteArray = byteArrayOf(),
+            /** Sees what a Mac says while pairing, before it learns who this phone is. */
+            greeted: (ByteArray) -> Unit = {},
         ): RemoteNoise {
             require(macKey.size == 32 && (pairingSecret == null || pairingSecret.size == 32))
             val phone = publicKey(privateKey)
@@ -98,7 +125,7 @@ internal class RemoteNoise(
                 val learned = state.open(response.copyOfRange(32, 80))
                 require(MessageDigest.isEqual(learned, macKey)) { "登録しようとしたコンピュータと接続先が異なります。" }
                 state.agree(ephemeral, macKey)
-                state.open(response.copyOfRange(80, response.size))
+                greeted(state.open(response.copyOfRange(80, response.size)))
 
                 val identity = state.seal(phone)
                 state.agree(privateKey, peerEphemeral)

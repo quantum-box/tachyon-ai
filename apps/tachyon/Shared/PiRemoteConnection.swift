@@ -110,6 +110,7 @@ final class PiRemoteConnection {
         case archive = "session.archive", delete = "session.delete"
         case create = "session.create", createWithModel = "session.createWithModel", prompt = "session.prompt", abort = "session.abort"
         case models = "models.list", folderModels = "models.forFolder", model = "session.model", mode = "session.mode", answer = "approval.answer", diff = "session.diff", app = "session.app"
+        case join = "join.answer"
 
         enum Repeat { case fresh, read, act }
 
@@ -119,7 +120,7 @@ final class PiRemoteConnection {
             switch self {
             case .hello, .list, .open, .close: .fresh
             case .models, .folderModels, .diff: .read
-            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete, .app: .act
+            case .create, .createWithModel, .prompt, .abort, .model, .mode, .answer, .archive, .delete, .app, .join: .act
             }
         }
     }
@@ -147,6 +148,10 @@ final class PiRemoteConnection {
     /// As of now, so only while connected. Nil for an older Mac, or one without a battery.
     var power: PiRemotePower? { online ? lastPower : nil }
     private var lastPower: PiRemotePower?
+    /// A new device that waits for a yes on this one.
+    private(set) var joinRequest: PiRemoteJoinRequest?
+    /// The one that the computer still waits for.
+    @ObservationIgnored private var lastJoin: String?
     private(set) var sessions: [PiRemoteSession]?
     private(set) var sessionsError: String?
     /// What the person put away. Nil until it was asked for.
@@ -266,6 +271,8 @@ final class PiRemoteConnection {
         wire?.close()
         wire = nil
         lastPower = nil
+        joinRequest = nil
+        lastJoin = nil
         arrivals = nil
         for index in waiting.indices { waiting[index].sentAt = nil }
         fail(.disconnected) { $0.method.policy == .fresh }
@@ -544,6 +551,11 @@ final class PiRemoteConnection {
             lastPower = power
             return
         }
+        if case .join(let request) = event.event {
+            joinRequest = request
+            lastJoin = request?.id
+            return
+        }
         guard let openID, event.session == openID else { return }
         if arrivals != nil {
             if arrivals!.count < 4096 { arrivals!.append(event) }
@@ -798,6 +810,37 @@ final class PiRemoteConnection {
             return
         } catch {
             if openID == id { notice = PiRemoteFailure.text(error) }
+        }
+    }
+
+    /// Lets a new device use this computer, or refuses it. Returns what went wrong.
+    func answer(_ request: PiRemoteJoinRequest, allow: Bool, verifier: PiRemoteVerifier) async -> String? {
+        guard joinRequest == request else { return nil }
+        // Hides the question while it is answered.
+        joinRequest = nil
+        let mine = generation
+        var verifiedUntil: ContinuousClock.Instant?
+        if allow {
+            do {
+                verifiedUntil = try await verifier.verify(fresh: true)
+            } catch {
+                // Asked again, unless the computer said meanwhile that it is over.
+                if mine == generation, online, lastJoin == request.id { joinRequest = request }
+                if case PiRemoteVerifier.Failure.noPasscode = error { return PiRemoteVerifier.needsPasscode }
+                return nil
+            }
+        }
+        do {
+            let _: Nothing = try await call(.join, [
+                "join": request.id, "decision": allow ? "allow" : "deny", "code": request.code, "verified": verifiedUntil != nil,
+            ], verifiedUntil: verifiedUntil)
+            return nil
+        } catch PiRemoteFailure.refused("not_found", _) {
+            return allow ? "新しい端末からの依頼は終わっていました。新しい端末でもう一度お試しください。" : nil
+        } catch PiRemoteFailure.ended {
+            return nil
+        } catch {
+            return PiRemoteFailure.text(error)
         }
     }
 

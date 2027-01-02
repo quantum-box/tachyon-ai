@@ -17,26 +17,34 @@ final class PiRemotePairing {
     private struct Verdict: Decodable, Error {
         let type: String
         let label: String?
+        let number: String?
+        let reason: String?
     }
 
     private(set) var step = Step.connecting
+    /// A paired device answers, not the computer.
+    let joins: Bool
     @ObservationIgnored private var task: Task<Void, Never>?
 
     /// With a proof, the computer lets this app in without an answer of the owner.
     init(_ link: PiRemoteLink, proof: String? = nil, label: String, api: PiRemoteAPI, timing: PiRemoteTiming, connect: @escaping PiRemoteConnect,
          save: @escaping (PiRemoteMac) async throws -> Void) {
+        joins = link.joins
         task = Task { [weak self] in
             do {
+                let number = PiRemoteJoin.number()
                 let own = Curve25519.KeyAgreement.PrivateKey()
                 let ticket = try await api.ticket(host: link.host, publicKey: nil)
                 try Task.checkCancellation()
                 var introduction = ["label": Self.label(label, fallback: ThisDevice.word)]
                 if let proof { introduction["proof"] = proof }
+                if link.joins { introduction["commit"] = PiRemoteJoin.hex(PiRemoteJoin.commitment(number)) }
                 let wire = try await PiRemoteWire.open(
                     connect(ticket), .pairing(secret: link.secret), own: own, expecting: link.key,
-                    introduction: JSONEncoder().encode(introduction), timing: timing)
-                if proof == nil { self?.step = .confirm(Self.digits(wire.hash)) }
-                let name = try await Self.verdict(wire, timing, within: proof == nil ? timing.pairing : timing.joining)
+                    introduction: JSONEncoder().encode(introduction), joining: link.joins, timing: timing)
+                if proof == nil, !link.joins { self?.step = .confirm(Self.digits(wire.hash)) }
+                let name = try await Self.verdict(wire, timing, within: proof == nil ? timing.pairing : timing.joining,
+                                                  number: link.joins ? number : nil) { self?.step = .confirm($0) }
                 try Task.checkCancellation()
                 let mac = PiRemoteMac(id: link.host, label: Self.label(name, fallback: "コンピュータ"),
                                       macKey: link.key, privateKey: own.rawRepresentation)
@@ -44,7 +52,7 @@ final class PiRemotePairing {
                 self?.step = .done(mac)
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.step = .failed(proof == nil ? Self.text(error) : Self.textHere(error))
+                self?.step = .failed(link.joins ? Self.textJoining(error) : proof == nil ? Self.text(error) : Self.textHere(error))
             }
         }
     }
@@ -57,7 +65,7 @@ final class PiRemotePairing {
         return step
     }
 
-    static func digits(_ hash: Data) -> String {
+    nonisolated static func digits(_ hash: Data) -> String {
         let number = hash.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         return String(format: "%06u", number % 1_000_000)
     }
@@ -71,25 +79,58 @@ final class PiRemotePairing {
         return BotMacBrief.validLabel(short) ? short : fallback
     }
 
-    private struct Refused: Error {}
+    private struct Refused: Error { var busy = false }
 
-    private static func verdict(_ wire: PiRemoteWire, _ timing: PiRemoteTiming, within limit: Duration) async throws -> String {
+    private final class Shown: @unchecked Sendable { var once = false }
+
+    /// With a `number`, the computer first tells its own, and both make the digits.
+    private static func verdict(_ wire: PiRemoteWire, _ timing: PiRemoteTiming, within limit: Duration, number: Data?,
+                                show: @escaping @MainActor @Sendable (String) -> Void) async throws -> String {
         let timer = Task {
             try await Task.sleep(for: limit)
             wire.close()
         }
         defer { timer.cancel() }
+        // Only `run` uses it, one message after the other.
+        let shown = Shown()
         do {
             try await wire.run(timing) { data in
                 let verdict = try JSONDecoder().decode(Verdict.self, from: data)
+                if verdict.type == "join", let number {
+                    // A second number would let it try for other digits.
+                    guard !shown.once, let other = verdict.number.flatMap(PiRemoteJoin.bytes) else { throw PiRemoteWire.Failure.handshake }
+                    shown.once = true
+                    wire.send(try JSONEncoder().encode(["number": PiRemoteJoin.hex(number)]))
+                    await show(PiRemoteJoin.digits(wire.hash, device: number, computer: other))
+                    return
+                }
+                if number != nil, verdict.type == "paired", !shown.once { throw PiRemoteWire.Failure.handshake }
                 if ["paired", "refused"].contains(verdict.type) { throw verdict }
             }
         } catch let verdict as Verdict {
-            guard verdict.type == "paired" else { throw Refused() }
+            guard verdict.type == "paired" else { throw Refused(busy: verdict.reason == "busy") }
             return verdict.label ?? ""
         }
         throw PiRemoteClosed()
     }
+
+    private static func textJoining(_ error: Error) -> String {
+        switch error {
+        case let refused as Refused:
+            refused.busy ? "ほかの端末からの依頼を待っているか、失敗が続いたため休んでいます。10分ほど待つか、QR コードで登録してください。"
+                : "つなぎ済みの端末で断られたか、3分のうちに許可されませんでした。"
+        case let closed as PiRemoteClosed where closed.status == 409 || closed.code == 4001:
+            "コンピュータにつながりません。電源が入っていて、pi-remote が動いているか確かめてください。"
+        case let closed as PiRemoteClosed where closed.code == 4004: outdated
+        case PiRemoteWire.Failure.outdated, PiRemoteWire.Failure.handshake: outdated
+        case is PiRemoteClosed: closedEarly
+        case PiRemoteWire.Failure.wrongMac: "一覧とは別のコンピュータにつながったため、中止しました。"
+        default: text(error)
+        }
+    }
+
+    private static let closedEarly = "登録が終わる前に接続が切れました。もう一度お試しください。"
+    private static let outdated = "このコンピュータは、QR コードなしの登録にまだ対応していません。pi-remote を 0.9.8 以降に更新するか、QR コードで登録してください。"
 
     private static func textHere(_ error: Error) -> String {
         switch error {
@@ -295,6 +336,32 @@ final class PiRemoteLibrary {
     func pair(_ link: PiRemoteLink, label: String) {
         cancelPairing()
         pairing = start(link, label: label)
+    }
+
+    /// Computers of this account that another device is paired with and this one is not.
+    var joinable: [PiRemoteHost] {
+        guard enabled, let hosts else { return [] }
+        return hosts.filter { host in
+            !host.clients.isEmpty && PiRemoteLink(joining: host) != nil
+                && !macs.contains { $0.id == host.id && registered($0) }
+        }
+    }
+
+    /// Asks the devices that are paired with the computer to let this one in.
+    func join(_ host: PiRemoteHost, label: String) {
+        guard let link = PiRemoteLink(joining: host) else { return }
+        pair(link, label: label)
+    }
+
+    /// A new device that asks one of the computers, and that this device may let in.
+    var joinRequest: PiRemoteJoinRequest? { asked?.joinRequest }
+    var joinComputer: String { asked?.mac.label ?? "" }
+    private var asked: PiRemoteConnection? { macs.lazy.compactMap { self.connections[$0.id] }.first { $0.joinRequest != nil } }
+    var joinProblem: String?
+
+    func answer(_ request: PiRemoteJoinRequest, allow: Bool) {
+        guard let connection = connections.values.first(where: { $0.joinRequest == request }) else { return }
+        Task { joinProblem = await connection.answer(request, allow: allow, verifier: verifier) }
     }
 
     private func start(_ link: PiRemoteLink, proof: String? = nil, label: String) -> PiRemotePairing? {
