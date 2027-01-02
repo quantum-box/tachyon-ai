@@ -161,8 +161,8 @@ struct TranscriptScrollView<Content: View>: View {
 
         init(_ geometry: ScrollGeometry) {
             bottom = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
-            away = bottom - geometry.contentOffset.y > 40
-            far = ChatLayout.far(bottom - geometry.contentOffset.y, in: geometry)
+            away = ChatLayout.distance(geometry) > 40
+            far = ChatLayout.isFar(geometry)
         }
     }
 

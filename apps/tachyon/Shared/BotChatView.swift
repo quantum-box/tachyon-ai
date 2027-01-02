@@ -160,18 +160,7 @@ struct BotChatView: View {
     // A fast scroll can remove the last lazy row before it reports becoming
     // invisible. Use the viewport for both read receipts and the return button.
     static func isAtBottom(_ geometry: ScrollGeometry) -> Bool {
-        distance(geometry) <= 32 // bottom padding, spacer and marker
-    }
-
-    static func isFar(_ geometry: ScrollGeometry) -> Bool {
-        ChatLayout.far(distance(geometry), in: geometry)
-    }
-
-    private static func distance(_ geometry: ScrollGeometry) -> CGFloat {
-        // On Mac, containerSize already excludes the composer. visibleRect
-        // also includes the area behind it, so subtract its inset exactly once.
-        let visibleEnd = geometry.visibleRect.maxY - geometry.contentInsets.bottom
-        return geometry.contentSize.height - visibleEnd
+        ChatLayout.distance(geometry) <= 32 // bottom padding, spacer and marker
     }
 
     private var transcript: some View {
@@ -271,7 +260,7 @@ struct BotChatView: View {
             .scrollEdgeEffectStyle(.soft, for: .all)
             #endif
             .onScrollGeometryChange(for: Bool.self, of: Self.isAtBottom) { _, shown in atBottom = shown }
-            .onScrollGeometryChange(for: Bool.self, of: Self.isFar) { _, far in farFromBottom = far }
+            .onScrollGeometryChange(for: Bool.self, of: ChatLayout.isFar) { _, far in farFromBottom = far }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: chat.sending) {
                 if chat.sending { goToEnd(proxy) }
