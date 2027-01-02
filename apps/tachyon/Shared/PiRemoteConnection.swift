@@ -12,12 +12,15 @@ enum PiRemoteFailure: Error, Equatable {
     case refused(code: String, message: String)
 
     static func text(_ error: Error) -> String {
+        if let problem = error as? PiRemoteImage.Problem { return problem.errorDescription ?? "" }
         switch error as? PiRemoteFailure {
         case .disconnected, .ended: return "コンピュータとつながっていません。つながってからもう一度お試しください。"
         case .uncertain:
             return "コンピュータに届いたか確認できませんでした。会話の内容を確かめてから、必要ならもう一度送ってください。"
         case .silent: return "コンピュータから返事がありません。もう一度お試しください。"
-        case .tooLarge: return "文章が長すぎて送れません。"
+        case .tooLarge: return "文章や写真が大きすぎて送れません。"
+        case .refused("unsupported", _):
+            return "このエージェントは写真を受け取れません。写真を外すか、写真に対応したモデルを選んでください。"
         case .version: return "この \(ThisDevice.word) とコンピュータの pi の版が合いません。両方を最新にしてください。"
         case .refused("chatgpt_login", _):
             return "コンピュータで ChatGPT のログインを確かめられませんでした。コンピュータでログインし直すか、別のモデルを選んでください。"
@@ -152,6 +155,8 @@ final class PiRemoteConnection {
     private(set) var supportsArchive = false
     private(set) var supportsAllowAlways = false
     private(set) var supportsFolderAdd = false
+    /// Photos can go with a message.
+    private(set) var supportsImages = false
     /// What runs without asking. Nil until it was asked for.
     private(set) var allowed: [PiRemoteAllowed]?
     var modes: [PiRemoteMode] { supportsAIReview ? PiRemoteMode.allCases : [.confirm, .auto] }
@@ -176,12 +181,16 @@ final class PiRemoteConnection {
     /// Something the person has to know or check.
     var notice: String?
     var drafts: [String: String] = [:]
+    /// Photos that go with the draft, by session.
+    var images: [String: [PiRemoteImage]] = [:]
     /// What a refusal says to the agent, until it arrived.
     private var refusing: [String: (approval: String, text: String)] = [:]
     /// The key of the draft for a session that has not started. No session has it.
     static let newDraft = "new"
     /// Text that the Mac has not confirmed yet, by session.
     private(set) var sending: [String: String] = [:]
+    /// The photos that go with it.
+    private(set) var sendingImages: [String: [PiRemoteImage]] = [:]
     /// Text that the server took for the work of a Bot, until the Mac starts on it.
     private(set) var accepted: [String: String] = [:]
     private(set) var answering: String?
@@ -268,7 +277,9 @@ final class PiRemoteConnection {
         allowed = nil
         folders = []
         drafts = [:]
+        images = [:]
         sending = [:]
+        sendingImages = [:]
         working = [:]
         refusing = [:]
         accepted = [:]
@@ -369,6 +380,7 @@ final class PiRemoteConnection {
         supportsArchive = hello.sessionArchive == true
         supportsAllowAlways = hello.allowAlways == true
         supportsFolderAdd = hello.folderAdd == true
+        supportsImages = hello.images == true
         gaps = 0
         misses = 0
         status = .online
@@ -478,6 +490,7 @@ final class PiRemoteConnection {
         sessions?.removeAll { $0.id == id }
         archived?.removeAll { $0.id == id }
         drafts[id] = nil
+        images[id] = nil
     }
 
     func refreshAllowed() async throws {
@@ -659,29 +672,43 @@ final class PiRemoteConnection {
     func canSend(_ id: String) -> Bool {
         if transcript?.session.bot != nil,
            workJob == nil || transcript?.session.state != .idle || accepted[id] != nil { return false }
+        let photos = images[id] ?? []
+        // The work of a Bot takes only text.
+        if !photos.isEmpty, !supportsImages || workJob != nil { return false }
         return online && transcript != nil && sending[id] == nil && refusing[id] == nil
-            && !(drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (!(drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !photos.isEmpty)
     }
 
-    /// While the agent works, the text steers it.
+    /// While the agent works, the text steers it. Photos may go without text.
     func send() async {
-        guard let id = openID, canSend(id), let draft = drafts[id] else { return }
+        guard let id = openID, canSend(id) else { return }
+        let draft = drafts[id] ?? ""
+        let photos = images[id] ?? []
         drafts[id] = nil
+        images[id] = nil
         sending[id] = draft
+        if !photos.isEmpty { sendingImages[id] = photos }
         notice = nil
-        defer { sending[id] = nil }
+        defer {
+            sending[id] = nil
+            sendingImages[id] = nil
+        }
         if let job = workJob { return await continueWork(job, draft, in: id) }
         struct Sent: Decodable, Sendable { let session: String? }
         do {
-            let sent: Sent = try await call(.prompt, [
+            try PiRemoteImage.check(photos)
+            var params: [String: Any] = [
                 "session": id, "text": draft.trimmingCharacters(in: .whitespacesAndNewlines), "aiReview": true,
                 "fork": true,
-            ])
+            ]
+            if !photos.isEmpty { params["images"] = photos.map(\.json) }
+            let sent: Sent = try await call(.prompt, params)
             if let copy = sent.session, copy != id, openID == id { moved?(id, copy) }
         } catch PiRemoteFailure.ended {
             return
         } catch {
-            if (drafts[id] ?? "").isEmpty { drafts[id] = draft }
+            if (drafts[id] ?? "").isEmpty, !draft.isEmpty { drafts[id] = draft }
+            if (images[id] ?? []).isEmpty, !photos.isEmpty { images[id] = photos }
             if openID == id { notice = PiRemoteFailure.text(error) }
         }
     }
@@ -734,8 +761,9 @@ final class PiRemoteConnection {
     }
 
     /// The Mac may name the new session by its id or describe it.
-    func create(folder: String, text: String, model: PiRemoteModel? = nil, mode: PiRemoteMode = .ai,
-                worktree: Bool = false, verifiedUntil: ContinuousClock.Instant? = nil) async throws -> String {
+    func create(folder: String, text: String, images: [PiRemoteImage] = [], model: PiRemoteModel? = nil,
+                mode: PiRemoteMode = .ai, worktree: Bool = false,
+                verifiedUntil: ContinuousClock.Instant? = nil) async throws -> String {
         struct Created: Decodable, Sendable {
             let session: String
             private enum Key: String, CodingKey { case session, id }
@@ -761,6 +789,11 @@ final class PiRemoteConnection {
         if worktree {
             guard folders.first(where: { $0.path == folder })?.newWorktree == true else { throw PiRemoteFailure.version }
             params["worktree"] = true
+        }
+        if !images.isEmpty {
+            guard supportsImages else { throw PiRemoteFailure.version }
+            try PiRemoteImage.check(images)
+            params["images"] = images.map(\.json)
         }
         let created: Created = try await call(model == nil ? .create : .createWithModel, params, verifiedUntil: verifiedUntil,
                                               patience: worktree ? timing.worktree : nil)

@@ -1,4 +1,5 @@
 import CryptoKit
+import ImageIO
 import Network
 import Security
 import XCTest
@@ -709,21 +710,27 @@ final class PiRemoteConnectionTests: XCTestCase {
     func testWorkspaceTabPreservesSessionDraftUntilAccountChange() async throws {
         let first = try await open()
         first.drafts["s1"] = "未送信の追記"
+        let photo = PiRemoteImage(data: Data([1]), mimeType: "image/png")
+        first.images["s1"] = [photo]
         library.presented = false
         library.follow()
         XCTAssertFalse(library.unlocked)
         XCTAssertTrue(library.connections.isEmpty)
         XCTAssertTrue(first.drafts.isEmpty)
+        XCTAssertTrue(first.images.isEmpty)
         XCTAssertNil(first.transcript)
 
         let second = try await open()
         XCTAssertFalse(first === second)
         XCTAssertEqual(second.drafts["s1"], "未送信の追記")
+        XCTAssertEqual(second.images["s1"], [photo])
         library.switchAccount()
         XCTAssertTrue(second.drafts.isEmpty)
+        XCTAssertTrue(second.images.isEmpty)
         XCTAssertFalse(library.presented)
         let third = try await open()
         XCTAssertTrue(third.drafts.isEmpty)
+        XCTAssertTrue(third.images.isEmpty)
     }
 
     func testRemoteRevocationClosesTheVisibleConversation() async throws {
@@ -1872,6 +1879,129 @@ final class PiRemoteConnectionTests: XCTestCase {
             XCTAssertEqual(error as? PiRemoteFailure, .version)
         }
         XCTAssertEqual(count("folders.add"), 0)
+    }
+
+    private func photo(width: Int = 40, height: Int = 30) throws -> PiRemoteImage {
+        try PiRemoteImage.make(png(width: width, height: height))
+    }
+
+    private func png(width: Int, height: Int) throws -> Data {
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(red: 0.2, green: 0.5, blue: 0.8, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let image = try XCTUnwrap(context.makeImage())
+        let output = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return output as Data
+    }
+
+    func testPhotosAreMadeSmallOnThisDevice() throws {
+        let small = try photo()
+        XCTAssertEqual(small.mimeType, "image/png", "a small image goes as it is")
+        let large = try photo(width: 3200, height: 2000)
+        XCTAssertEqual(large.mimeType, "image/jpeg")
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(large.data as CFData, nil))
+        let properties = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        XCTAssertEqual(properties[kCGImagePropertyPixelWidth] as? Int, PiRemoteImage.maximumPixels)
+        XCTAssertEqual(properties[kCGImagePropertyPixelHeight] as? Int, 980)
+        XCTAssertThrowsError(try PiRemoteImage.make(Data("not an image".utf8))) {
+            XCTAssertEqual($0 as? PiRemoteImage.Problem, .unreadable)
+        }
+        XCTAssertNoThrow(try PiRemoteImage.check(Array(repeating: small, count: 4)))
+        XCTAssertThrowsError(try PiRemoteImage.check(Array(repeating: small, count: 5))) {
+            XCTAssertEqual($0 as? PiRemoteImage.Problem, .tooMany)
+        }
+        let huge = PiRemoteImage(data: Data(count: 4_600_000), mimeType: "image/jpeg")
+        XCTAssertThrowsError(try PiRemoteImage.check([huge])) { XCTAssertEqual($0 as? PiRemoteImage.Problem, .tooLarge) }
+    }
+
+    func testPhotosGoWithAMessageAlsoWithoutText() async throws {
+        let connection = try await open()
+        XCTAssertTrue(connection.supportsImages)
+        XCTAssertEqual(WorkPhotos(connection: connection), .available)
+        let image = try photo()
+        connection.images["s1"] = [image]
+        XCTAssertTrue(connection.canSend("s1"), "photos may go without text")
+        await connection.send()
+        let prompt = try XCTUnwrap(mac.requests.last { $0.method == "session.prompt" })
+        XCTAssertEqual(prompt.params["text"] as? String, "")
+        let sent = try XCTUnwrap(prompt.params["images"] as? [[String: Any]])
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?["mimeType"] as? String, "image/png")
+        XCTAssertEqual((sent.first?["data"] as? String).flatMap { Data(base64Encoded: $0) }, image.data)
+        XCTAssertNil(connection.images["s1"])
+        XCTAssertNil(connection.notice)
+
+        connection.drafts["s1"] = "この画面のとおりに直して"
+        connection.images["s1"] = [image, image]
+        await connection.send()
+        let next = try XCTUnwrap(mac.requests.last { $0.method == "session.prompt" })
+        XCTAssertEqual(next.params["text"] as? String, "この画面のとおりに直して")
+        XCTAssertEqual((next.params["images"] as? [[String: Any]])?.count, 2)
+
+        connection.drafts["s1"] = "文字だけ"
+        await connection.send()
+        XCTAssertNil(mac.requests.last { $0.method == "session.prompt" }?.params["images"], "nothing for a message without photos")
+    }
+
+    func testANewSessionStartsWithPhotosAndShowsThem() async throws {
+        let connection = try await open()
+        let image = try photo()
+        let id = try await connection.create(folder: "/Users/me/git/pi-rs", text: "", images: [image])
+        let sent = mac.requests.last { $0.method == "session.create" }?.params
+        XCTAssertEqual((sent?["images"] as? [[String: Any]])?.count, 1)
+        library.path = [.mac(mac.hostID), .session(id)]
+        library.follow()
+        await eventually("new") { connection.transcript?.session.id == id }
+        XCTAssertEqual(connection.transcript?.items.first?.images, [image.data])
+    }
+
+    func testTranscriptShowsHowManyPhotosWereSent() throws {
+        let item = try JSONDecoder().decode(PiRemoteItem.self,
+                                            from: Data(#"{"id":"u","kind":"user","text":"","images":2}"#.utf8))
+        XCTAssertEqual(item.content, .user(""))
+        XCTAssertEqual(item.imageCount, 2)
+        XCTAssertTrue(item.images.isEmpty)
+    }
+
+    func testAnAgentWithoutPhotosKeepsTheDraft() async throws {
+        let connection = try await open()
+        mac.textOnly = ["s1", "new"]
+        let image = try photo()
+        connection.drafts["s1"] = "見て"
+        connection.images["s1"] = [image]
+        await connection.send()
+        XCTAssertEqual(count("session.prompt"), 1)
+        XCTAssertEqual(connection.drafts["s1"], "見て")
+        XCTAssertEqual(connection.images["s1"], [image])
+        XCTAssertEqual(connection.notice, PiRemoteFailure.text(PiRemoteFailure.refused(code: "unsupported", message: "")))
+        XCTAssertTrue(connection.notice?.contains("写真を受け取れません") == true)
+        do {
+            _ = try await connection.create(folder: "/Users/me/git/pi-rs", text: "見て", images: [image])
+            XCTFail("the agent takes no photos")
+        } catch { XCTAssertEqual(error as? PiRemoteFailure, .refused(code: "unsupported", message: "this agent takes no images")) }
+    }
+
+    func testAnOlderMacIsNotSentPhotos() async throws {
+        XCTAssertEqual(WorkPhotos(connection: nil), .none)
+        mac.supportsImages = false
+        let connection = try await open()
+        XCTAssertFalse(connection.supportsImages)
+        XCTAssertEqual(WorkPhotos(connection: connection), .needsUpdate)
+        connection.drafts["s1"] = "見て"
+        connection.images["s1"] = [try photo()]
+        XCTAssertFalse(connection.canSend("s1"))
+        await connection.send()
+        XCTAssertEqual(count("session.prompt"), 0)
+        do {
+            _ = try await connection.create(folder: "/Users/me/git/pi-rs", text: "見て", images: [try photo()])
+            XCTFail("an older Mac would drop the photos")
+        } catch { XCTAssertEqual(error as? PiRemoteFailure, .version) }
+        XCTAssertEqual(count("session.create"), 0)
     }
 }
 
