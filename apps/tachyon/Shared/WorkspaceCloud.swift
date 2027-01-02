@@ -250,11 +250,12 @@ final class WorkspaceCloud {
         }
     }
 
-    /// Moves a session between this list and the other one.
-    func move(_ session: CloudSession) async throws {
+    /// Moves a session between this list and the other one. `moved` runs before the list is read again.
+    func move(_ session: CloudSession, moved: @MainActor () -> Void = {}) async throws {
         guard let api, !session.latest.active else { return }
         try await api.setArchived(!archived, session.latest.id)
         sessions.removeAll { $0.id == session.id }
+        moved()
         await refresh()
     }
 

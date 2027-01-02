@@ -23,6 +23,7 @@ struct CloudSessionScreen: View {
     @State private var notice: String?
     @State private var confirmingCancel = false
     @State private var confirmingResume = false
+    @State private var removal = WorkspaceRemoval()
     @FocusState private var focused: Bool
 
     private var session: CloudSession? { cloud.session(containing: jobID) }
@@ -31,10 +32,18 @@ struct CloudSessionScreen: View {
         VStack(spacing: 0) {
             HomeHeader(title: session?.title ?? "セッション",
                        subtitle: session.map { $0.project + " · " + $0.latest.state },
-                       openSubtitle: { library.path.append(.computers) }) {
+                       openSubtitle: { library.path.append(.computers) }, trailingButtons: 2) {
                 HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { library.path = [] }
             } trailing: {
                 HomeButton(title: "更新", symbol: "arrow.clockwise") { Task { await cloud.refresh() } }
+                SessionMenuButton {
+                    if let session {
+                        CloudSessionMenu(session: session, cloud: cloud, removal: removal) {
+                            if library.path.last == .cloud(jobID) { library.path = [] }
+                        }
+                    }
+                }
+                .disabled(session == nil || busy)
             }
             if let session, let api = cloud.api {
                 TranscriptScrollView(sending: busy) {
@@ -70,6 +79,7 @@ struct CloudSessionScreen: View {
                 .homeColumn().frame(maxHeight: .infinity)
             }
         }
+        .workspaceRemoval(removal)
         .task(id: phase == .active ? jobID : nil) {
             guard phase == .active else { return }
             // Creation returns an id before the list necessarily contains it.

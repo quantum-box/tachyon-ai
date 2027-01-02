@@ -125,11 +125,12 @@ struct HomeButton: View {
     }
 }
 
-/// The title stays centered even with only one action.
+/// The title stays centered even without an action, and makes room for a second one.
 struct HomeHeader<Leading: View, Trailing: View>: View {
     let title: String
     var subtitle: String?
     var openSubtitle: (() -> Void)?
+    var trailingButtons = 1
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -159,7 +160,8 @@ struct HomeHeader<Leading: View, Trailing: View>: View {
             .contentShape(Rectangle())
             .onTapGesture { openSubtitle?() }
             .accessibilityAddTraits(openSubtitle == nil ? [] : .isButton)
-            Color.clear.frame(width: 44, height: 44).overlay { trailing() }
+            HStack(spacing: 8) { trailing() }
+                .frame(width: CGFloat(trailingButtons) * 52 - 8, height: 44)
         }
     }
 }

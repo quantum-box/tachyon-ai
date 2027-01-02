@@ -283,7 +283,7 @@ internal class MacController(
         }
     }
 
-    private fun putAway(method: String, params: JSONObject, failed: (String) -> Unit, done: () -> Unit) = perform(failed) {
+    private fun putAway(method: String, params: JSONObject, failed: (String) -> Unit, done: suspend () -> Unit) = perform(failed) {
         if (!supportsArchive) throw ApiError("コンピュータの pi-remote を更新してください。")
         try {
             call(method, params)
@@ -297,8 +297,10 @@ internal class MacController(
     /** Only the list changes. The Mac tells every phone, which brings a restored session back. */
     fun setArchived(id: String, on: Boolean, failed: (String) -> Unit) =
         putAway("session.archive", JSONObject().put("session", id).put("archived", on), failed) {
-            if (on) sessions = sessions.filterNot { it.optString("id") == id }
-            else archived = archived?.filterNot { it.optString("id") == id }
+            if (on) {
+                sessions = sessions.filterNot { it.optString("id") == id }
+                if (closed(id)) try { call("session.close", JSONObject().put("session", id)) } catch (_: ApiError) {}
+            } else archived = archived?.filterNot { it.optString("id") == id }
         }
 
     /** Removes the conversation from the Mac for good. Its folder stays. */
@@ -306,6 +308,16 @@ internal class MacController(
         sessions = sessions.filterNot { it.optString("id") == id }
         archived = archived?.filterNot { it.optString("id") == id }
         drafts.remove(id)
+        closed(id)
+    }
+
+    /** Back to the list, when the conversation that was put away is the open one. */
+    private fun closed(id: String): Boolean {
+        if (session?.id != id) return false
+        session = null
+        models = null
+        diff = null
+        return true
     }
 
     private suspend fun load(id: String) {

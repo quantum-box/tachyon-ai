@@ -28,6 +28,7 @@ struct PiRemoteSessionScreen: View {
 
     @State private var changes: WorkspaceDiff?
     @State private var apps: McpApps?
+    @State private var removal = WorkspaceRemoval()
     private var session: PiRemoteSession? { connection.transcript?.session }
     /// The list hears of a pull request that was made after this opened.
     private var bot: PiRemoteSession.Bot? {
@@ -66,6 +67,7 @@ struct PiRemoteSessionScreen: View {
                 }
             }
             .onDisappear { apps?.clear() }
+            .workspaceRemoval(removal)
             .task(id: [session?.id, session?.state.rawValue, connection.online ? "online" : nil,
                        connection.transcript?.items.last?.id]) {
                 guard let session, connection.online else { return }
@@ -91,11 +93,24 @@ struct PiRemoteSessionScreen: View {
     private var place: some View {
         HomeHeader(title: session.map { PiRemoteText.line($0.title) } ?? "セッション",
                    subtitle: session.map { PiRemoteText.line(connection.mac.label, limit: 15) + " · " + PiRemoteText.line($0.folderName) },
-                   openSubtitle: { library.path.append(.computers) }) {
+                   openSubtitle: { library.path.append(.computers) }, trailingButtons: 2) {
             HomeButton(title: "Workspace に戻る", symbol: "chevron.left") { library.path = [] }
         } trailing: {
             HomeButton(title: "変更を見る", symbol: "plus.forwardslash.minus") { sheet = .diff }
                 .disabled(session == nil || !connection.online)
+            SessionMenuButton {
+                if let session {
+                    // The list hears first of a terminal that opened the session.
+                    let listed = connection.sessions?.first { $0.id == session.id }
+                    MacSessionMenu(session: listed ?? session, connection: connection,
+                                   archived: listed == nil && connection.archived?.contains { $0.id == session.id } == true,
+                                   removal: removal) {
+                        guard library.connection === connection, library.path.last == .session(session.id) else { return }
+                        library.path = []
+                    }
+                }
+            }
+            .disabled(session == nil)
         }
     }
 

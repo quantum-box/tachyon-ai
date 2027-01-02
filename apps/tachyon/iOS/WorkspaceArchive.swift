@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// Archiving and deleting from the lists of Workspace. Deleting asks first.
+/// Archiving and deleting from the lists and the conversations of Workspace. Deleting asks first.
 @MainActor @Observable
 final class WorkspaceRemoval {
     struct Target {
         let session: PiRemoteSession
         let connection: PiRemoteConnection
+        let gone: @MainActor () -> Void
     }
 
     var deleting: Target?
@@ -47,7 +48,10 @@ private struct WorkspaceRemovalAlerts: ViewModifier {
                 get: { removal.deleting != nil }, set: { if !$0 { removal.deleting = nil } }
             ), presenting: removal.deleting) { target in
                 Button("削除", role: .destructive) {
-                    removal.run { try await target.connection.delete(target.session.id) }
+                    removal.run {
+                        try await target.connection.delete(target.session.id)
+                        target.gone()
+                    }
                 }
                 Button("キャンセル", role: .cancel) {}
             } message: { _ in
@@ -66,17 +70,22 @@ struct MacSessionMenu: View {
     let connection: PiRemoteConnection
     let archived: Bool
     let removal: WorkspaceRemoval
+    /// Called once the session was archived or deleted.
+    var gone: @MainActor () -> Void = {}
 
     var body: some View {
         if connection.supportsArchive {
             Button(archived ? "一覧に戻す" : "アーカイブ", systemImage: archived ? "tray.and.arrow.up" : "archivebox") {
-                removal.run { try await connection.setArchived(!archived, session.id) }
+                removal.run {
+                    try await connection.setArchived(!archived, session.id)
+                    if !archived { gone() }
+                }
             }
             .disabled(!connection.online || (!archived && session.state != .idle))
             // The worker on the Mac goes on using the conversation of a Bot.
             if session.bot == nil {
                 Button("削除", systemImage: "trash", role: .destructive) {
-                    removal.deleting = .init(session: session, connection: connection)
+                    removal.deleting = .init(session: session, connection: connection, gone: gone)
                 }
                 .disabled(!connection.online || session.state != .idle || session.inTerminal)
             }
@@ -90,13 +99,25 @@ struct CloudSessionMenu: View {
     let session: CloudSession
     let cloud: WorkspaceCloud
     let removal: WorkspaceRemoval
+    var gone: @MainActor () -> Void = {}
 
     var body: some View {
         Button(cloud.archived ? "一覧に戻す" : "アーカイブ",
                systemImage: cloud.archived ? "tray.and.arrow.up" : "archivebox") {
-            removal.run { try await cloud.move(session) }
+            removal.run { try await cloud.move(session, moved: gone) }
         }
         .disabled(session.latest.active)
+    }
+}
+
+/// The same actions as a long press in the list, in the header of a conversation.
+struct SessionMenuButton<Actions: View>: View {
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        Menu { actions() } label: { HomeIcon(symbol: "ellipsis") }
+            .buttonStyle(.plain)
+            .accessibilityLabel("会話の操作")
     }
 }
 
@@ -158,7 +179,7 @@ struct WorkspaceArchive: View {
                     if loading { ProgressView().frame(maxWidth: .infinity).padding(.top, 24) }
                     else if isEmpty {
                         PiRemoteEmpty(symbol: "archivebox", title: "アーカイブした会話はありません",
-                                      text: "Workspace の一覧で会話を長押しすると、アーカイブや削除ができます。")
+                                      text: "Workspace の一覧で会話を長押しするか、会話の右上の「…」から、アーカイブや削除ができます。")
                             .padding(.top, 24)
                     }
                 }

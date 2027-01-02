@@ -170,10 +170,11 @@ internal class WorkspaceCloud(private val api: TenantApi, val archived: Boolean 
     }
 
     /** Moves a session between this list and the other one. Any of its jobs stands for all of them. */
-    suspend fun move(session: CloudSession) {
+    suspend fun move(session: CloudSession, moved: () -> Unit = {}) {
         require(!session.latest.active)
         api.request("$CLOUD/${checkedID(session.latest.id)}/session", JSONObject().put("archived", !archived), "PATCH")
         sessions = sessions.filterNot { it.latest.key == session.latest.key }
+        moved()
         refresh()
     }
 
