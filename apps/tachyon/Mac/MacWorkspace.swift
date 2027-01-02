@@ -13,6 +13,12 @@ final class MacWorkspace {
     private(set) var phase = ScenePhase.active
     @ObservationIgnored private let api: TachyonAPI
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private weak var window: NSWindow?
+
+    /// Whether the person can see Workspace now: not minimized, covered, or behind another app.
+    var inView: Bool {
+        shown && phase == .active && NSApp.isActive && window?.occlusionState.contains(.visible) == true
+    }
 
     /// Whether the window shows Workspace instead of the chats.
     var shown = false {
@@ -58,6 +64,7 @@ final class MacWorkspace {
 
     /// Nothing stays connected without the window, or while nobody can look at it.
     func watch(_ window: NSWindow) {
+        self.window = window
         func follow(_ center: NotificationCenter, _ name: Notification.Name, _ object: Any?,
                     _ change: @escaping @MainActor (MacWorkspace) -> Void) {
             observers.append(center.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in

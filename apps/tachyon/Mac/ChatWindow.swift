@@ -115,6 +115,7 @@ extension NSWindow {
     func bringToFront() {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        if isMiniaturized { deminiaturize(nil) }
         makeKeyAndOrderFront(nil)
         orderFrontRegardless()
     }

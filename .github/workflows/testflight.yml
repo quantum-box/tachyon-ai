@@ -43,12 +43,11 @@ jobs:
         include:
           - platform: iOS
             scheme: TachyonAI
-            signing: CODE_SIGNING_ALLOWED=NO
+            entitlements: Config/TachyonAI-iOS.entitlements
           - platform: macOS
             scheme: TachyonAIMac
-            # Signed ad hoc so the archive keeps its entitlements (App Sandbox is
-            # required on the Mac App Store); the export re-signs it for distribution.
-            signing: CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO
+            entitlements: Config/TachyonAI-Mac.entitlements
+            hardened: --options runtime
     # Xcode 26 or later is needed for Liquid Glass.
     runs-on: macos-26
     timeout-minutes: 45
@@ -91,16 +90,15 @@ jobs:
             -archivePath "$RUNNER_TEMP/TachyonAI.xcarchive" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
-            ${{ matrix.signing }}
+            CODE_SIGNING_ALLOWED=NO
 
       # Xcode wants a provisioning profile to sign push notifications ad hoc, so
       # the entitlements are added here; the export re-signs for distribution.
       - name: Add the entitlements
-        if: matrix.platform == 'iOS'
         run: |
           app="$RUNNER_TEMP/TachyonAI.xcarchive/Products/Applications/Tachyon AI.app"
-          sed 's/\$(APS_ENVIRONMENT)/production/' Config/TachyonAI-iOS.entitlements > "$RUNNER_TEMP/iOS.entitlements"
-          codesign --force --sign - --entitlements "$RUNNER_TEMP/iOS.entitlements" "$app"
+          sed 's/\$(APS_ENVIRONMENT)/production/' "${{ matrix.entitlements }}" > "$RUNNER_TEMP/app.entitlements"
+          codesign --force ${{ matrix.hardened }} --sign - --entitlements "$RUNNER_TEMP/app.entitlements" "$app"
           codesign --display --entitlements - "$app" 2>&1 | grep -A2 aps-environment
 
       - name: Sign and upload to TestFlight

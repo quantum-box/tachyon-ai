@@ -29,6 +29,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model: chatModel, account: account, workspace: workspace, settings: settingsWindow)
     private lazy var settingsWindow = SettingsWindowController(
         model: chatModel, account: account, remote: workspace.library)
+    private var notices: MacNotices?
     private var loginItem: NSMenuItem?
     private var launchAtLoginItem: NSMenuItem?
     private var cleanupItems: [CleanupMode: NSMenuItem] = [:]
@@ -50,6 +51,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         setUpStatusItem()
         setUpMainMenu()
+        notices = MacNotices(workspace: workspace) { [weak self] in self?.chatWindow.show() }
         NotificationCenter.default.addObserver(
             self, selector: #selector(windowWillClose(_:)), name: NSWindow.willCloseNotification, object: nil)
 
@@ -113,6 +115,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         chatWindow.show()
         return true
+    }
+
+    func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        notices?.received(token)
+    }
+
+    func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        notices?.failed()
     }
 
     // MARK: - Dictation

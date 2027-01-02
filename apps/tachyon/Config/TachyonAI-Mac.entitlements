@@ -21,6 +21,9 @@
     <!-- Reopening a project's folder after a relaunch (security-scoped bookmarks). -->
     <key>com.apple.security.files.bookmarks.app-scope</key>
     <true/>
+    <!-- Notices that a computer waits for permission or is done. -->
+    <key>com.apple.developer.aps-environment</key>
+    <string>$(APS_ENVIRONMENT)</string>
     <!-- Importing Chrome's cookies into the browser pane without asking for the folder. -->
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
     <array>
