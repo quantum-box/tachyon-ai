@@ -22,18 +22,21 @@ final class PiRemotePairing {
     private(set) var step = Step.connecting
     @ObservationIgnored private var task: Task<Void, Never>?
 
-    init(_ link: PiRemoteLink, label: String, api: PiRemoteAPI, timing: PiRemoteTiming, connect: @escaping PiRemoteConnect,
+    /// With a proof, the computer lets this app in without an answer of the owner.
+    init(_ link: PiRemoteLink, proof: String? = nil, label: String, api: PiRemoteAPI, timing: PiRemoteTiming, connect: @escaping PiRemoteConnect,
          save: @escaping (PiRemoteMac) async throws -> Void) {
         task = Task { [weak self] in
             do {
                 let own = Curve25519.KeyAgreement.PrivateKey()
                 let ticket = try await api.ticket(host: link.host, publicKey: nil)
                 try Task.checkCancellation()
+                var introduction = ["label": Self.label(label, fallback: ThisDevice.word)]
+                if let proof { introduction["proof"] = proof }
                 let wire = try await PiRemoteWire.open(
                     connect(ticket), .pairing(secret: link.secret), own: own, expecting: link.key,
-                    introduction: JSONEncoder().encode(["label": Self.label(label, fallback: ThisDevice.word)]), timing: timing)
-                self?.step = .confirm(Self.digits(wire.hash))
-                let name = try await Self.verdict(wire, timing)
+                    introduction: JSONEncoder().encode(introduction), timing: timing)
+                if proof == nil { self?.step = .confirm(Self.digits(wire.hash)) }
+                let name = try await Self.verdict(wire, timing, within: proof == nil ? timing.pairing : timing.joining)
                 try Task.checkCancellation()
                 let mac = PiRemoteMac(id: link.host, label: Self.label(name, fallback: "コンピュータ"),
                                       macKey: link.key, privateKey: own.rawRepresentation)
@@ -41,12 +44,18 @@ final class PiRemotePairing {
                 self?.step = .done(mac)
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.step = .failed(Self.text(error))
+                self?.step = .failed(proof == nil ? Self.text(error) : Self.textHere(error))
             }
         }
     }
 
     func cancel() { task?.cancel() }
+
+    /// Where it ended.
+    func end() async -> Step {
+        await task?.value
+        return step
+    }
 
     static func digits(_ hash: Data) -> String {
         let number = hash.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
@@ -64,9 +73,9 @@ final class PiRemotePairing {
 
     private struct Refused: Error {}
 
-    private static func verdict(_ wire: PiRemoteWire, _ timing: PiRemoteTiming) async throws -> String {
+    private static func verdict(_ wire: PiRemoteWire, _ timing: PiRemoteTiming, within limit: Duration) async throws -> String {
         let timer = Task {
-            try await Task.sleep(for: timing.pairing)
+            try await Task.sleep(for: limit)
             wire.close()
         }
         defer { timer.cancel() }
@@ -80,6 +89,16 @@ final class PiRemotePairing {
             return verdict.label ?? ""
         }
         throw PiRemoteClosed()
+    }
+
+    private static func textHere(_ error: Error) -> String {
+        switch error {
+        case let closed as PiRemoteClosed where closed.status == 429: text(closed)
+        case is PiRemoteKeychain.Failure, TachyonAPI.APIError.http(404, _, _), TachyonAPI.APIError.http(403, _, _): text(error)
+        case is PiRemoteClosed, is Refused, is PiRemoteWire.Failure:
+            "このコンピュータの pi-remote から返事がありません。pi-remote が動いているか確かめて、もう一度お試しください。"
+        default: error.localizedDescription
+        }
     }
 
     private static func text(_ error: Error) -> String {
@@ -133,6 +152,21 @@ final class PiRemoteLibrary {
     var signedIn: Bool { api != nil }
     private(set) var pairing: PiRemotePairing?
 
+    /// The connection to the computer that the app itself runs on.
+    enum Here: Equatable {
+        /// pi-remote does not run here, or is older than this.
+        case absent
+        case joining, joined
+        /// The person removed it in this app. It comes back only when asked for.
+        case left
+        case failed(String)
+    }
+    private(set) var here = Here.absent
+    /// Nil on a device that runs no pi-remote.
+    @ObservationIgnored private let offer: (() -> PiRemoteOffer?)?
+    @ObservationIgnored private var joining: PiRemotePairing?
+    @ObservationIgnored private var failedOffer: PiRemoteOffer?
+
     /// Whether the server and this device can notify at all.
     var canNotify: Bool { serverNotifies && push != nil }
     /// What the person chose, for this account on this device.
@@ -168,7 +202,8 @@ final class PiRemoteLibrary {
     @ObservationIgnored private var wanted: PiRemoteNotice?
 
     init(vault: PiRemoteVault = PiRemoteKeychain(), verifier: PiRemoteVerifier? = nil, timing: PiRemoteTiming = .init(),
-         defaults: UserDefaults = .standard, moment: @escaping () -> PiRemoteEntry.Moment = { .now }, connect: @escaping PiRemoteConnect = { PiRemoteWebSocket(ticket: $0) }, api: @escaping () -> PiRemoteAPI?) {
+         defaults: UserDefaults = .standard, moment: @escaping () -> PiRemoteEntry.Moment = { .now }, connect: @escaping PiRemoteConnect = { PiRemoteWebSocket(ticket: $0) },
+         offer: (() -> PiRemoteOffer?)? = nil, api: @escaping () -> PiRemoteAPI?) {
         self.vault = vault
         self.verifier = verifier ?? PiRemoteVerifier()
         self.timing = timing
@@ -176,6 +211,7 @@ final class PiRemoteLibrary {
         modelShelf = PiRemoteModelShelf(defaults: defaults)
         self.moment = moment
         self.connect = connect
+        self.offer = offer
         makeAPI = api
         switchAccount()
     }
@@ -195,6 +231,10 @@ final class PiRemoteLibrary {
         drafts = [:]
         attempts = PiRemoteWorkAttempts()
         cancelPairing()
+        joining?.cancel()
+        joining = nil
+        failedOffer = nil
+        here = .absent
         verifier.clear()
         presented = false
         unlocked = false
@@ -233,6 +273,8 @@ final class PiRemoteLibrary {
             follow()
             for mac in macs where !registered(mac) { drafts[mac.id] = nil }
             error = nil
+            failedOffer = nil
+            Task { await joinHere() }
             await subscribe()
         } catch {
             guard current == revision, !Task.isCancelled else { return }
@@ -250,10 +292,14 @@ final class PiRemoteLibrary {
     // MARK: - Adding and removing
 
     func pair(_ link: PiRemoteLink, label: String) {
-        guard let api else { return }
         cancelPairing()
+        pairing = start(link, label: label)
+    }
+
+    private func start(_ link: PiRemoteLink, proof: String? = nil, label: String) -> PiRemotePairing? {
+        guard let api else { return nil }
         let current = revision
-        pairing = PiRemotePairing(link, label: label, api: api, timing: timing, connect: connect) { [weak self] mac in
+        return PiRemotePairing(link, proof: proof, label: label, api: api, timing: timing, connect: connect) { [weak self] mac in
             guard let self, current == revision, let store else { throw CancellationError() }
             let old = macs.first { $0.id == mac.id }
             do {
@@ -266,10 +312,51 @@ final class PiRemoteLibrary {
             disconnect(mac.id)
             drafts[mac.id] = nil
             subscribed.remove(mac.id)
+            leave(mac.id, false)
             // A Mac holds only a few phones, so the key this one replaced must not stay.
             if let old { try? await Self.unregister(old, api) }
             await refresh()
         }
+    }
+
+    /// Connects to the computer that the app runs on, which needs no answer there.
+    /// Not after the person removed it, unless they ask for it `again`.
+    func joinHere(again: Bool = false) async {
+        guard let offer, presented, unlocked, !inBackground, joining == nil, pairing == nil, let hosts else { return }
+        guard let found = offer() else { return here = .absent }
+        if again { failedOffer = nil }
+        if macs.contains(where: { $0.id == found.link.host && $0.macKey == found.link.key && registered($0) }) {
+            return here = .joined
+        }
+        guard again || !left.contains(found.link.host) else { return here = .left }
+        guard found != failedOffer, enabled else { return }
+        guard hosts.contains(where: { $0.id == found.link.host }) else {
+            failedOffer = found
+            return here = .failed("このコンピュータの pi-remote は、別のアカウントかテナントで登録されています。アプリと同じものか確かめてください。")
+        }
+        guard let attempt = start(found.link, proof: found.proof, label: ThisDevice.name) else { return }
+        joining = attempt
+        here = .joining
+        let end = await attempt.end()
+        guard joining === attempt else { return }
+        joining = nil
+        switch end {
+        case .done: here = .joined
+        case .failed(let reason):
+            failedOffer = found
+            here = .failed(reason)
+        default: here = .absent
+        }
+        follow()
+    }
+
+    /// Computers that the person removed in this app.
+    private var leftKey: String? { api.map { "piRemoteLeft.\($0.scope)" } }
+    private var left: [String] { leftKey.flatMap { defaults.stringArray(forKey: $0) } ?? [] }
+
+    private func leave(_ id: String, _ leaves: Bool) {
+        guard let leftKey, leaves != left.contains(id) else { return }
+        defaults.set(leaves ? left + [id] : left.filter { $0 != id }, forKey: leftKey)
     }
 
     func cancelPairing() {
@@ -282,6 +369,7 @@ final class PiRemoteLibrary {
         let current = revision
         try await Self.unregister(mac, api)
         guard current == revision else { return }
+        leave(mac.id, true)
         disconnect(mac.id)
         drafts[mac.id] = nil
         subscribed.remove(mac.id)

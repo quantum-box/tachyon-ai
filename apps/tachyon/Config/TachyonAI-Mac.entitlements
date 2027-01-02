@@ -24,10 +24,12 @@
     <!-- Notices that a computer waits for permission or is done. -->
     <key>com.apple.developer.aps-environment</key>
     <string>$(APS_ENVIRONMENT)</string>
-    <!-- Importing Chrome's cookies into the browser pane without asking for the folder. -->
+    <!-- Importing Chrome's cookies into the browser pane without asking for the folder,
+         and connecting to pi-remote on this Mac by itself. -->
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
     <array>
         <string>/Library/Application Support/Google/Chrome/</string>
+        <string>/.pi-rs/remote/app/</string>
     </array>
 </dict>
 </plist>

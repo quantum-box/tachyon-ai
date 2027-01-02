@@ -117,6 +117,8 @@ struct PiRemoteTiming: Sendable {
     var offline: Duration = .seconds(20)
     /// How long the owner has to agree on the Mac.
     var pairing: Duration = .seconds(300)
+    /// How long the computer that the app runs on may take to let it in.
+    var joining: Duration = .seconds(30)
 }
 
 /// A connection after its handshake: sealed messages in both directions.

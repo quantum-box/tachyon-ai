@@ -519,9 +519,76 @@ final class PiRemoteConnectionTests: XCTestCase {
         return timing
     }
 
-    private func makeLibrary(_ timing: PiRemoteTiming? = nil) {
+    private func makeLibrary(_ timing: PiRemoteTiming? = nil, defaults: UserDefaults = .standard,
+                             offer: (() -> PiRemoteOffer?)? = nil) {
         library = PiRemoteLibrary(vault: vault, verifier: PiRemoteVerifier(authenticate: { await MainActor.run { self.asked += 1 } }),
-                                  timing: timing ?? self.timing, connect: mac.connect, api: { [mac] in mac.api() })
+                                  timing: timing ?? self.timing, defaults: defaults, connect: mac.connect, offer: offer,
+                                  api: { [mac] in mac.api() })
+    }
+
+    func testTheComputerOfTheAppJoinsByItselfUntilItIsRemoved() async throws {
+        let suite = "here-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let link = try PiRemoteLink(mac.link)
+        makeLibrary(defaults: defaults) { [mac] in mac.proof.map { PiRemoteOffer(link: link, proof: $0) } }
+        mac.proof = "first"
+        await library.refresh()
+        await library.joinHere()
+        XCTAssertTrue(mac.phones.isEmpty, "not before the owner opened Workspace")
+
+        library.presented = true
+        await library.unlock()
+        await library.refresh()
+        await eventually("joined") { self.library.here == .joined }
+        XCTAssertNil(mac.digits)
+        XCTAssertNil(library.pairing)
+        XCTAssertEqual(library.macs.map(\.id), [mac.hostID])
+        await eventually("online") { self.library.connections[self.mac.hostID]?.online == true }
+
+        mac.proof = "second"
+        await library.joinHere()
+        XCTAssertEqual(mac.phones.count, 1, "one that is connected needs no other place")
+
+        try await library.remove(try XCTUnwrap(library.macs.first))
+        await library.joinHere()
+        XCTAssertEqual(library.here, .left)
+        XCTAssertTrue(library.macs.isEmpty)
+        await library.joinHere(again: true)
+        XCTAssertEqual(library.here, .joined)
+        XCTAssertEqual(library.macs.count, 1)
+    }
+
+    func testAnOfferThatIsNotForThisAppIsLeftAlone() async throws {
+        let suite = "here-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let other = mac.link.replacingOccurrences(of: mac.hostID, with: "rh_" + String(repeating: "b", count: 26))
+        var link = try PiRemoteLink(other)
+        makeLibrary(defaults: defaults) { PiRemoteOffer(link: link, proof: "wrong") }
+        library.presented = true
+        await library.unlock()
+        await library.refresh()
+        await library.joinHere()
+        guard case .failed = library.here else { return XCTFail("\(library.here)") }
+        XCTAssertEqual(mac.tickets, 0)
+
+        link = try PiRemoteLink(mac.link)
+        mac.proof = "right"
+        await library.joinHere()
+        guard case .failed = library.here else { return XCTFail("\(library.here)") }
+        let tickets = mac.tickets
+        await library.joinHere()
+        XCTAssertEqual(mac.tickets, tickets, "the same offer is not tried again and again")
+        XCTAssertTrue(mac.phones.isEmpty)
+    }
+
+    func testTheFileOfAComputer() throws {
+        let file = { (link: String, v: Int) in Data(#"{"v":\#(v),"link":"\#(link)","proof":"p"}"#.utf8) }
+        XCTAssertEqual(PiRemoteOffer(file(mac.link, 1)), PiRemoteOffer(link: try PiRemoteLink(mac.link), proof: "p"))
+        XCTAssertNil(PiRemoteOffer(file(mac.link, 2)))
+        XCTAssertNil(PiRemoteOffer(file("https://example.com", 1)))
+        XCTAssertNil(PiRemoteOffer(Data("{}".utf8)))
     }
 
     override func tearDown() async throws {

@@ -52,6 +52,8 @@ final class PiRemoteFakeMac {
     var losing: Set<String> = []
     /// Agrees to a pairing without waiting for `decide`.
     var agrees = false
+    /// Lets the app on the same computer in, once.
+    var proof: String?
 
     private(set) var phones: [(id: String, key: String, label: String)] = []
     private(set) var requests: [Request] = []
@@ -217,9 +219,14 @@ final class PiRemoteFakeMac {
             if !noise.finished { pipe?.push(.data(try noise.write())) }
             guard noise.finished else { return phase = .handshake(noise, pairing: pairing) }
             let (channel, hash) = try noise.finish()
-            let label = (try? JSONSerialization.jsonObject(with: introduction) as? [String: Any])?["label"] as? String
+            let said = try? JSONSerialization.jsonObject(with: introduction) as? [String: Any]
+            let label = said?["label"] as? String
             phase = .open(channel, key: noise.peer!.hex, label: label ?? "")
-            if pairing {
+            if pairing, let shown = said?["proof"] as? String {
+                guard shown == proof else { return drop(4004) }
+                proof = shown + "+"
+                decide(true)
+            } else if pairing {
                 digits = PiRemotePairing.digits(hash)
                 if agrees { decide(true) }
             }
