@@ -141,7 +141,9 @@ struct PiRemoteNewSessionScreen: View {
     /// newer session or reorders the available folders during editing.
     private func selectFolder() {
         guard let connection, draft.folder == nil, let sessions = connection.sessions else { return }
-        let last = sessions.max { $0.updatedAt < $1.updatedAt }?.folder
+        // The one used last, and a worktree only without another.
+        let last = (sessions.filter { $0.worktree != true }.max { $0.updatedAt < $1.updatedAt }
+            ?? sessions.max { $0.updatedAt < $1.updatedAt })?.folder
         if let last, connection.folders.contains(where: { $0.path == last }) { draft.folder = last }
         else if connection.folders.count == 1 { draft.folder = connection.folders.first?.path }
     }

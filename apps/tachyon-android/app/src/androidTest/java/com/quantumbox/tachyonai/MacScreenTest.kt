@@ -131,6 +131,12 @@ class MacScreenTest {
         ui.onNodeWithText("ログインのテストを追加").assertIsDisplayed()
         ui.onNodeWithText("login-fix").assertDoesNotExist()
         ui.onAllNodesWithText("tachyon-ai").assertCountEquals(1)
+        // Only the session says that it works in a worktree, also once it is open.
+        ui.onAllNodes(hasStateDescription("worktree、Codex")).assertCountEquals(1)
+        ui.onNodeWithText("ログインのテストを追加").performClick()
+        ui.onNodeWithText("tachyon-ai").assertIsDisplayed()
+        ui.onNodeWithContentDescription("worktree").assertIsDisplayed()
+        ui.onNodeWithText("login-fix").assertDoesNotExist()
     }
 
     @Test fun aLongPressArchivesRestoresAndDeletesAfterAQuestion() {

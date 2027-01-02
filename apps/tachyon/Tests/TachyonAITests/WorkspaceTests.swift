@@ -403,6 +403,18 @@ final class WorkspaceStateTests: XCTestCase {
         XCTAssertNil(try agent("another"))
     }
 
+    func testAWorktreeIsReadAndAnOlderComputerDoesNotSay() throws {
+        func session(_ more: [String: Any]) throws -> PiRemoteSession {
+            let row: [String: Any] = ["id": "s", "title": "", "folder": "/a/app/.claude/worktrees/calm-1a2b3c", "folder_name": "app",
+                                      "updated_at": 0, "state": "idle", "in_terminal": false]
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(PiRemoteSession.self, from: JSONSerialization.data(withJSONObject: row.merging(more) { $1 }))
+        }
+        XCTAssertEqual(try session(["worktree": true]).worktree, true)
+        XCTAssertNil(try session([:]).worktree)
+    }
+
     @MainActor func testAnAgentIsChosenBeforeItsModel() {
         let claude = PiRemoteModel(provider: "claude-code", id: "default", name: "Default")
         let codex = PiRemoteModel(provider: "codex", id: "gpt-6", name: "GPT-6")

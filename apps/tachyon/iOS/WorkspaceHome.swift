@@ -11,6 +11,7 @@ private struct WorkPlace {
     let label: String
     let location: String
     var branch: String?
+    var worktree = false
     let canStart: Bool
     let rows: [WorkRow]
 
@@ -37,6 +38,9 @@ private struct WorkRow: Identifiable {
         case .local(let session, _): WorkAgent(session.agent ?? "pi")
         case .cloud(let session): session.latest.agent.flatMap { WorkAgent($0) }
         }
+    }
+    var worktree: Bool {
+        if case .local(let session, _) = session { session.worktree == true } else { false }
     }
     var active: Bool {
         switch session {
@@ -65,8 +69,8 @@ private struct WorkProject: Identifiable {
     var owner: String? { repository.map { PiRemoteText.line($0.dropLast().joined(separator: "/")) } }
     var location: String { places.map(\.location).joined(separator: "、") }
     var computers: Set<WorkComputer> { Set(places.map(\.computer)) }
-    /// The one used last. The next screen can switch to another.
-    var start: WorkPlace? { places.first(where: \.canStart) }
+    /// The one used last, and a worktree only without another. The next screen can switch to another.
+    var start: WorkPlace? { places.first { $0.canStart && !$0.worktree } ?? places.first(where: \.canStart) }
     var updated: Date { rows.first?.updated ?? .distantPast }
 }
 
@@ -103,6 +107,7 @@ struct WorkspaceHome: View {
                 places.append(WorkPlace(computer: .mac(mac.id), path: path, name: name,
                                         repository: sessions.lazy.compactMap(\.repository).first,
                                         label: label, location: PiRemoteText.line(location),
+                                        worktree: sessions.contains { $0.worktree == true },
                                         canStart: folder != nil && connection.online && connection.supportsAIReview,
                                         rows: sessions.sorted { $0.updatedAt > $1.updatedAt }
                                             .map { WorkRow(session: .local($0, mac: mac.id), updated: $0.updated, label: label) }))
@@ -317,7 +322,7 @@ struct WorkspaceHome: View {
                     sessionRow(session.title.isEmpty ? "名前のないセッション" : PiRemoteText.line(session.title),
                                session.state == .waiting ? .waiting : session.state == .running ? .running("実行中")
                                    : session.bot != nil ? .bot : nil,
-                               bot: session.bot != nil && session.state != .idle, agent: row.agent,
+                               bot: session.bot != nil && session.state != .idle, worktree: row.worktree, agent: row.agent,
                                place: several ? row.label : nil) {
                         workspace.open(session, host: id, in: library)
                     }
@@ -388,13 +393,16 @@ struct WorkspaceHome: View {
 
     /// One line for each session. Its state is only a mark at the end of the line, and
     /// its agent a faint one under the folder, where it takes no room from the title.
-    private func sessionRow(_ name: String, _ mark: Mark?, bot: Bool = false, agent: WorkAgent?, place: String? = nil,
+    private func sessionRow(_ name: String, _ mark: Mark?, bot: Bool = false, worktree: Bool = false, agent: WorkAgent?, place: String? = nil,
                             open: @escaping () -> Void) -> some View {
         Button(action: open) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.callout).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
-                        .multilineTextAlignment(.leading)
+                    HStack(spacing: 5) {
+                        Text(name).font(.callout).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                            .multilineTextAlignment(.leading)
+                        if worktree { WorktreeMark().font(.footnote) }
+                    }
                     if typeSize.isAccessibilitySize, let place { placeLabel(place) }
                 }
                 Spacer(minLength: 0)
@@ -416,7 +424,7 @@ struct WorkspaceHome: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(name)
-        .accessibilityValue([mark?.label, bot ? "Botの依頼" : nil, agent?.name, place].compactMap { $0 }.joined(separator: "、"))
+        .accessibilityValue([mark?.label, bot ? "Botの依頼" : nil, worktree ? "worktree" : nil, agent?.name, place].compactMap { $0 }.joined(separator: "、"))
     }
 
     private func placeLabel(_ place: String) -> some View {

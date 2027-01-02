@@ -129,6 +129,8 @@ struct HomeButton: View {
 struct HomeHeader<Leading: View, Trailing: View>: View {
     let title: String
     var subtitle: String?
+    /// Work in a worktree, marked as in the list.
+    var worktree = false
     var openSubtitle: (() -> Void)?
     var trailingButtons = 1
     @ViewBuilder let leading: () -> Leading
@@ -151,7 +153,11 @@ struct HomeHeader<Leading: View, Trailing: View>: View {
                     .lineLimit(1).truncationMode(.tail).accessibilityAddTraits(.isHeader)
                     .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.7 : 1)
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(subtitle).lineLimit(1)
+                        if worktree { WorktreeMark() }
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
                 }
             }
             // Between two buttons the largest sizes would leave a few letters, so they stop here as in a system bar.
@@ -179,6 +185,14 @@ extension View {
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
         }
+    }
+}
+
+/// Says that a session works in a worktree, whose own name would say nothing.
+struct WorktreeMark: View {
+    var body: some View {
+        Image(systemName: "arrow.triangle.branch").imageScale(.small).foregroundStyle(.secondary)
+            .accessibilityLabel("worktree")
     }
 }
 

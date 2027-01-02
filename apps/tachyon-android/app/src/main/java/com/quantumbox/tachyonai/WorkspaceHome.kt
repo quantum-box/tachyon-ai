@@ -136,9 +136,10 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                             val id = row.getString("id")
                             WorkRow("${host.id}\n$id", visible(row.optString("title").ifBlank { "名前のないセッション" }).oneLine(),
                                 when (row.optString("state")) { "waiting" -> Mark.Waiting; "running" -> Mark.Running; else -> null },
-                                MacBotWork.from(row) != null, WorkAgent.of(row), row.optLong("updated_at"), visible(host.name),
+                                MacBotWork.from(row) != null, row.optBoolean("worktree"), WorkAgent.of(row), row.optLong("updated_at"), visible(host.name),
                                 macActions(work, mac, row, archived = false)) { work.selected = mac; mac.open(id) }
-                        }, if (canStart) ({ work.begin(Place.Mac(host.id), folder = path) }) else null))
+                        }, if (canStart) ({ work.begin(Place.Mac(host.id), folder = path) }) else null,
+                        sessions.any { it.optBoolean("worktree") }))
                 }
             }
             if (includeCloud) cloud?.sessions.orEmpty().groupBy { it.repo }.forEach { (repo, sessions) ->
@@ -147,7 +148,7 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                     sessions.map { session ->
                         WorkRow(session.latest.key, visible(session.title).oneLine(),
                             if (session.latest.active) Mark.Running else if (session.latest.status == "failed") Mark.Failed else null,
-                            false, WorkAgent.of(session.latest.agent), runCatching { java.time.Instant.parse(session.latest.updated).toEpochMilli() }.getOrDefault(0),
+                            false, false, WorkAgent.of(session.latest.agent), runCatching { java.time.Instant.parse(session.latest.updated).toEpochMilli() }.getOrDefault(0),
                             "クラウド", listOf(cloudArchiveAction(session, archiveCloud))) {
                             work.cloudKey = session.latest.key
                         }
@@ -274,7 +275,7 @@ internal fun AgentPicker(current: WorkAgent, agents: List<WorkAgent>, enabled: B
     }
 }
 
-private class WorkRow(val id: String, val title: String, val mark: Mark?, val bot: Boolean, val agent: WorkAgent?,
+private class WorkRow(val id: String, val title: String, val mark: Mark?, val bot: Boolean, val worktree: Boolean, val agent: WorkAgent?,
                       val updated: Long, val computer: String, val actions: List<RowAction>, val open: () -> Unit) {
     val active get() = mark == Mark.Running || mark == Mark.Waiting
 }
@@ -286,11 +287,11 @@ private class WorkRow(val id: String, val title: String, val mark: Mark?, val bo
 internal open class ProjectPlace(val id: String, val name: String, val path: String, val repository: String?)
 
 private class WorkPlace(id: String, name: String, val computer: String, path: String, repository: String?,
-                        val rows: List<WorkRow>, val start: (() -> Unit)?) : ProjectPlace(id, name, path, repository) {
+                        val rows: List<WorkRow>, val start: (() -> Unit)?, val worktree: Boolean = false) : ProjectPlace(id, name, path, repository) {
     val updated get() = rows.maxOf { it.updated }
 }
 
-/** One repository, whichever folders and computers work on it. [start] is in the one used last. */
+/** One repository, whichever folders and computers work on it. [start] is in the one used last, and in a worktree only without another. */
 private data class WorkProject(val key: String, val name: String, val owner: String?, val place: WorkPlace,
                                val several: Boolean, val updated: Long, val rows: List<WorkRow>, val start: (() -> Unit)?)
 
@@ -299,7 +300,7 @@ private fun project(key: String, places: List<WorkPlace>): WorkProject {
     val repository = latest.firstNotNullOfOrNull { place -> place.repository?.takeIf { it.isNotEmpty() } }
     return WorkProject(key, visible(repository?.substringAfterLast('/') ?: latest.first().name),
         repository?.substringBeforeLast('/', "")?.let(::visible), latest.first(), places.distinctBy { it.id }.size > 1,
-        latest.first().updated, places.flatMap { it.rows }.sortedByDescending { it.updated }, latest.firstNotNullOfOrNull { it.start })
+        latest.first().updated, places.flatMap { it.rows }.sortedByDescending { it.updated }, latest.sortedBy { it.worktree }.firstNotNullOfOrNull { it.start })
 }
 
 /**
@@ -355,6 +356,11 @@ private fun ProjectHeader(name: String, note: String?, open: Boolean, mark: Mark
     }
 }
 
+/** Says that a session works in a worktree, whose own name would say nothing. */
+@Composable
+internal fun WorktreeMark(description: String? = "worktree") =
+    Glyph(R.drawable.ic_branch, description, 14.dp, MaterialTheme.colorScheme.onSurfaceVariant)
+
 @Composable
 private fun MarkIcon(mark: Mark) {
     val colors = MaterialTheme.colorScheme
@@ -388,7 +394,7 @@ private fun TemporaryHeader(count: Int, open: Boolean, toggle: () -> Unit) {
 @Composable
 private fun SessionRow(row: WorkRow, enabled: Boolean, showComputer: Boolean) {
     val colors = MaterialTheme.colorScheme
-    val state = listOfNotNull(row.mark?.label, if (row.bot) "Botの依頼" else null, row.agent?.label,
+    val state = listOfNotNull(row.mark?.label, if (row.bot) "Botの依頼" else null, if (row.worktree) "worktree" else null, row.agent?.label,
         row.computer.takeIf { showComputer }).joinToString("、")
     var menu by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
@@ -400,7 +406,10 @@ private fun SessionRow(row: WorkRow, enabled: Boolean, showComputer: Boolean) {
                 modifier = Modifier.padding(start = 4.5.dp)) }
         }
         RowMenu(row.actions, menu) { menu = false }
-        Text(row.title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(row.title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (row.worktree) WorktreeMark(null)
+        }
         if (showComputer) Text(row.computer, Modifier.padding(start = 8.dp).widthIn(max = 92.dp).clearAndSetSemantics {},
             color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
