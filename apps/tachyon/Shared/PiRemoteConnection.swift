@@ -159,6 +159,8 @@ final class PiRemoteConnection {
     /// Something the person has to know or check.
     var notice: String?
     var drafts: [String: String] = [:]
+    /// What a refusal says to the agent, until it arrived.
+    private var refusing: [String: String] = [:]
     /// The key of the draft for a session that has not started. No session has it.
     static let newDraft = "new"
     /// Text that the Mac has not confirmed yet, by session.
@@ -172,7 +174,11 @@ final class PiRemoteConnection {
     /// Drafts on their way to the work of a Bot, by session.
     @ObservationIgnored private var working: [String: String] = [:]
     /// What to keep when the screens close. Sending one of `working` again is safe.
-    var unsent: [String: String] { drafts.merging(working) { draft, _ in draft } }
+    var unsent: [String: String] {
+        var all = drafts.merging(working) { draft, _ in draft }
+        for (id, text) in refusing { all[id] = Self.join(all[id], text) }
+        return all
+    }
     /// The end of the conversation when an accepted text was first tried.
     @ObservationIgnored private var acceptedAfter: [String: String?] = [:]
     @ObservationIgnored private let api: PiRemoteAPI
@@ -244,6 +250,7 @@ final class PiRemoteConnection {
         drafts = [:]
         sending = [:]
         working = [:]
+        refusing = [:]
         accepted = [:]
         notice = nil
     }
@@ -583,7 +590,7 @@ final class PiRemoteConnection {
     func canSend(_ id: String) -> Bool {
         if transcript?.session.bot != nil,
            workJob == nil || transcript?.session.state != .idle || accepted[id] != nil { return false }
-        return online && transcript != nil && sending[id] == nil
+        return online && transcript != nil && sending[id] == nil && refusing[id] == nil
             && !(drafts[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -792,29 +799,32 @@ final class PiRemoteConnection {
         }
     }
 
-    /// Refuses, and tells the agent what to do instead. Until that arrived, it is in the composer.
+    /// Refuses, and tells the agent what to do instead. What does not arrive goes to the composer.
     func refuse(_ approval: PiRemoteApproval, saying text: String, verifier: PiRemoteVerifier) async {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let id = openID, !text.isEmpty else {
             return await answer(approval, .deny, seenAll: false, verifier: verifier)
         }
-        var before = drafts[id] ?? ""
-        // An earlier try left it there.
-        if before == text { before = "" }
-        if before.hasSuffix("\n\n" + text) { before.removeLast(text.count + 2) }
-        let kept = before.isEmpty ? text : before + "\n\n" + text
-        drafts[id] = kept
+        guard refusing[id] == nil else { return }
+        refusing[id] = text
+        defer { refusing[id] = nil }
         await answer(approval, .deny, seenAll: false, verifier: verifier)
-        guard openID == id,
-              transcript?.outcomes[approval.id] == .init(decision: .denied, by: .phone) else { return }
-        do {
-            let _: Nothing = try await call(.prompt, ["session": id, "text": text, "aiReview": true])
-            if drafts[id] == kept { drafts[id] = before.isEmpty ? nil : before }
-        } catch PiRemoteFailure.ended {
-            return
-        } catch {
-            if openID == id { notice = PiRemoteFailure.text(error) }
+        if transcript?.outcomes[approval.id] == .init(decision: .denied, by: .phone) {
+            do {
+                let _: Nothing = try await call(.prompt, ["session": id, "text": text, "aiReview": true])
+                return
+            } catch {
+                if openID == id { notice = PiRemoteFailure.text(error) }
+            }
         }
+        // The screens closed, and kept it.
+        guard refusing[id] != nil else { return }
+        drafts[id] = Self.join(drafts[id], text)
+    }
+
+    private static func join(_ draft: String?, _ text: String) -> String {
+        guard let draft, !draft.isEmpty else { return text }
+        return draft + "\n\n" + text
     }
 
     /// Keeps what the Mac said, which knows better who answered.

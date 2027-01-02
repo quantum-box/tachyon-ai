@@ -1007,8 +1007,6 @@ final class PiRemoteConnectionTests: XCTestCase {
         connection.drafts["s1"] = "書きかけ"
         await connection.refuse(approvals[0], saying: " ", verifier: library.verifier)
         XCTAssertEqual(count("session.prompt"), 0)
-        // As if an earlier try had not arrived.
-        connection.drafts["s1"] = "書きかけ\n\n先にテストを書いて"
         await connection.refuse(approvals[1], saying: "先にテストを書いて", verifier: library.verifier)
         XCTAssertEqual(count("approval.answer"), 2)
         XCTAssertEqual(count("session.prompt"), 1)

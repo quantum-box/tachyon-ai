@@ -771,6 +771,8 @@ struct PiRemoteApprovalScreen: View {
                 Task {
                     if decision == .deny {
                         await connection.refuse(approval, saying: instruction, verifier: verifier)
+                        // It arrived, or the composer has it.
+                        instruction = ""
                     } else {
                         await connection.answer(approval, decision, seenAll: seenAll, verifier: verifier)
                     }
