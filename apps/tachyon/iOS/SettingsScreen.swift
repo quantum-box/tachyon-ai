@@ -22,7 +22,7 @@ struct SettingsScreen: View {
                             HomeRow(symbol: "sparkle", title: "チャットのモデル", detail: model.selectedModelName.mobileModelName)
                         }
                         Divider().padding(.leading, 44)
-                        NavigationLink { Form { UsagePane(model: model) }.navigationTitle("使用量") } label: {
+                        NavigationLink { Form { UsagePane(model: model, remote: app.remote) }.navigationTitle("使用量") } label: {
                             HomeRow(symbol: "chart.bar", title: "使用量")
                         }
                         section("音声入力")

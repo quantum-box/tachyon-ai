@@ -23,6 +23,101 @@ internal data class MacAllowed(val id: String, val folder: String, val command: 
     }
 }
 
+internal data class MacUsageCredits(val hasCredits: Boolean, val unlimited: Boolean, val balance: String?) {
+    val summary: String?
+        get() = when {
+            unlimited -> "クレジット: 無制限"
+            hasCredits && !balance.isNullOrBlank() -> "クレジット残高: $balance"
+            else -> null
+        }
+
+    companion object {
+        fun from(obj: JSONObject?) = obj?.let {
+            MacUsageCredits(
+                hasCredits = it.optBoolean("has_credits"),
+                unlimited = it.optBoolean("unlimited"),
+                balance = it.opt("balance")?.toString()?.takeIf { s -> s.isNotBlank() && s != "null" },
+            )
+        }
+    }
+}
+
+internal data class MacUsageWindow(
+    val id: String,
+    val window: String,
+    val windowMinutes: Int?,
+    val remainingPercent: Double,
+    val usedPercent: Double,
+    val resetsAt: Long?,
+) {
+    val label: String
+        get() = when (window) {
+            "5h" -> "5時間枠"
+            "weekly" -> "週間枠"
+            "daily" -> "日次枠"
+            else -> when {
+                windowMinutes != null && windowMinutes >= 1440 && windowMinutes % 1440 == 0 -> "${windowMinutes / 1440}日枠"
+                windowMinutes != null && windowMinutes >= 60 && windowMinutes % 60 == 0 -> "${windowMinutes / 60}時間枠"
+                windowMinutes != null -> "${windowMinutes}分枠"
+                else -> window
+            }
+        }
+
+    val remainingText: String get() = "残り ${Math.round(remainingPercent)}%"
+
+    companion object {
+        fun from(obj: JSONObject) = MacUsageWindow(
+            id = obj.optString("id").ifBlank { obj.optString("window", "quota") },
+            window = obj.optString("window", "quota"),
+            windowMinutes = if (obj.has("window_minutes") && !obj.isNull("window_minutes")) obj.optInt("window_minutes") else null,
+            remainingPercent = obj.optDouble("remaining_percent", 0.0).coerceIn(0.0, 100.0),
+            usedPercent = obj.optDouble("used_percent", 0.0).coerceIn(0.0, 100.0),
+            resetsAt = if (obj.has("resets_at") && !obj.isNull("resets_at")) obj.optLong("resets_at") else null,
+        )
+    }
+}
+
+internal data class MacUsageGroup(val name: String, val detail: String?, val windows: List<MacUsageWindow>) {
+    companion object {
+        fun from(obj: JSONObject) = MacUsageGroup(
+            name = obj.optString("name"),
+            detail = obj.opt("detail")?.toString()?.takeIf { it.isNotBlank() && it != "null" },
+            windows = obj.objects("windows").map(MacUsageWindow::from),
+        )
+    }
+}
+
+internal data class MacProviderUsage(
+    val agent: String,
+    val name: String,
+    val plan: String?,
+    val groups: List<MacUsageGroup>,
+    val credits: MacUsageCredits?,
+    val note: String?,
+) {
+    val workAgent: WorkAgent? get() = WorkAgent.of(agent)
+
+    companion object {
+        fun from(obj: JSONObject) = MacProviderUsage(
+            agent = obj.optString("agent"),
+            name = obj.optString("name"),
+            plan = obj.opt("plan")?.toString()?.takeIf { it.isNotBlank() && it != "null" },
+            groups = obj.objects("groups").map(MacUsageGroup::from),
+            credits = MacUsageCredits.from(obj.optJSONObject("credits")),
+            note = obj.opt("note")?.toString()?.takeIf { it.isNotBlank() && it != "null" },
+        )
+    }
+}
+
+internal data class MacUsage(val checkedAt: Long?, val providers: List<MacProviderUsage>) {
+    companion object {
+        fun from(obj: JSONObject) = MacUsage(
+            checkedAt = if (obj.has("checked_at") && !obj.isNull("checked_at")) obj.optLong("checked_at") else null,
+            providers = obj.objects("providers").map(MacProviderUsage::from),
+        )
+    }
+}
+
 /** What a new session in a folder could use. Not every Mac tells the default. */
 /** [whole] is false when an agent could not be asked. Its models may be there the next time. */
 internal class FolderModels(val rows: List<JSONObject>, private val current: MacModel?, val whole: Boolean = true) {
@@ -75,6 +170,11 @@ internal class MacController(
         private set
     /** What runs without asking. Null until it was asked for. */
     var allowed by mutableStateOf<List<MacAllowed>?>(null)
+        private set
+    var supportsUsage by mutableStateOf(false)
+        private set
+    /** Account quota usage reported by installed agents. Null until asked for. */
+    var usage by mutableStateOf<MacUsage?>(null)
         private set
     /** The empty chat of a session that starts with its first message. */
     var creating by mutableStateOf(false)
@@ -220,6 +320,8 @@ internal class MacController(
         archived = null
         supportsAllowAlways = false
         allowed = null
+        supportsUsage = false
+        usage = null
         starting = null
         power = null
         asking = null
@@ -330,6 +432,7 @@ internal class MacController(
                 supportsModeChoice = hello.opt("mode_selection") == true
                 supportsArchive = hello.opt("session_archive") == true
                 supportsAllowAlways = hello.opt("allow_always") == true
+                supportsUsage = hello.opt("usage") == true
                 folders = hello.objects("folders")
                 session?.id?.let { id ->
                     try {
@@ -397,6 +500,18 @@ internal class MacController(
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             "常に許可したコマンドをコンピュータから読み込めませんでした。"
+        }
+    }
+
+    /** Null, or why quota usage could not be read. */
+    suspend fun loadUsage(): String? {
+        if (!supportsUsage) return null
+        return try {
+            usage = MacUsage.from(call("usage.read", patience = 30_000))
+            null
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            "AI の利用枠をコンピュータから読み込めませんでした。"
         }
     }
 

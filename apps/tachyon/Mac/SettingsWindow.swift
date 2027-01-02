@@ -107,7 +107,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .background: return "あなたの仕事や使う言葉を書いておくと、聞き間違いを文脈から直します。"
         case .models: return "チャットのモデルメニューに表示するモデルを選びます。"
         case .workspace: return "開く時の本人確認と、作業に使うモデルの表示を設定します。"
-        case .usage: return "チャットで使ったトークン数と料金を確認します。"
+        case .usage: return "チャットの使用量と、各 AI プランの利用枠を確認します。"
         case .updates: return "アプリのバージョンと更新を確認します。"
         }
     }
@@ -187,7 +187,7 @@ private struct SettingsView: View {
                         } else {
                             Text("個人アカウントでログインすると利用できます。").foregroundStyle(.secondary)
                         }
-                    case .usage: UsagePane(model: model)
+                    case .usage: UsagePane(model: model, remote: remote)
                     case .updates: EmptyView()
                     }
                 }

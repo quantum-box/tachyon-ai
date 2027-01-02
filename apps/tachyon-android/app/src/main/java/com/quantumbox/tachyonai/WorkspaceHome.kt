@@ -80,6 +80,9 @@ internal fun ColumnScope.WorkspaceHome(chat: Chat, work: Workspace, cloud: Works
                 if (work.computers.values.any { it.supportsAllowAlways }) IconButton(onClick = { work.allowed = true }) {
                     Glyph(R.drawable.ic_shield, "常に許可したコマンド", 20.dp, colors.onSurfaceVariant)
                 }
+                if (work.computers.values.any { it.supportsUsage }) IconButton(onClick = { work.usage = true }) {
+                    Glyph(R.drawable.ic_usage, "AI の利用枠", 20.dp, colors.onSurfaceVariant)
+                }
             }
         }
         var count = 0

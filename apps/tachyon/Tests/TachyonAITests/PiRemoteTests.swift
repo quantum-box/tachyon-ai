@@ -1162,6 +1162,35 @@ final class PiRemoteConnectionTests: XCTestCase {
         XCTAssertEqual(count("rules.list"), 0)
     }
 
+    func testUsageReadsProvidersAndFormatsWindows() async throws {
+        let connection = try await open()
+        XCTAssertTrue(connection.supportsUsage)
+        XCTAssertNil(connection.usage)
+
+        try await connection.refreshUsage()
+        let usage = try XCTUnwrap(connection.usage)
+        XCTAssertEqual(usage.providers.count, 2)
+        XCTAssertEqual(usage.providers[0].agent, "antigravity")
+        XCTAssertEqual(usage.providers[0].groups[0].windows[0].label, "5時間枠")
+        XCTAssertEqual(usage.providers[0].groups[0].windows[0].remainingText, "残り 92%")
+        XCTAssertEqual(usage.providers[0].groups[0].windows[1].label, "週間枠")
+        XCTAssertEqual(usage.providers[1].agent, "codex")
+        XCTAssertEqual(usage.providers[1].plan, "Pro")
+
+        let now = Date(timeIntervalSince1970: 1_799_000_000)
+        let later = Date(timeIntervalSince1970: 1_799_000_000 + 3 * 3600 + 15 * 60)
+        XCTAssertTrue(UsageWindowRow.formatReset(later, now: now).hasPrefix("あと3時間15分"))
+    }
+
+    func testAnOlderMacIsNotAskedForUsage() async throws {
+        mac.supportsUsage = false
+        let connection = try await open()
+        do { try await connection.refreshUsage(); XCTFail("an older Mac") } catch {
+            XCTAssertEqual(error as? PiRemoteFailure, .version)
+        }
+        XCTAssertEqual(count("usage.read"), 0)
+    }
+
     func testAConversationOpenAtTheComputerGoesOnInACopy() async throws {
         let connection = try await open()
         mac.openElsewhere = ["s1"]
