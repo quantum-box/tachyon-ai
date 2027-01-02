@@ -34,10 +34,14 @@ jobs:
           mkdir -p shots
           app="$(ls -d build/dd/Build/Products/Debug/*.app | head -1)"
           binary="$app/Contents/MacOS/$(defaults read "$PWD/$app/Contents/Info" CFBundleExecutable)"
+          plutil -insert TachyonChatOnly -bool YES "$app/Contents/Info.plist"
+          osascript -e 'tell application "System Events" to set autohide of dock preferences to true' || true
           for look in light dark; do
-            [[ $look == dark ]] && defaults write -g AppleInterfaceStyle Dark || defaults delete -g AppleInterfaceStyle 2>/dev/null || true
-            for scene in session new bot busy archive list; do
-              "$binary" --chat --pi-remote-demo $scene > "shots/$look-$scene.log" 2>&1 &
+            dark=false; [[ $look == dark ]] && dark=true
+            osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $dark" || echo "no $look"
+            for scene in session new bot list login; do
+              demo=(--pi-remote-demo $scene); [[ $scene == login ]] && demo=()
+              "$binary" --chat ${demo[@]+"${demo[@]}"} > "shots/$look-$scene.log" 2>&1 &
               pid=$!
               sleep 9
               screencapture -x "shots/$look-$scene.png" || true

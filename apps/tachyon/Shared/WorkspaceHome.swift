@@ -189,6 +189,8 @@ struct WorkspaceHome: View {
             Section { problems }
         }
         .listStyle(.sidebar)
+        // The glass of the sidebar shows behind the list as behind its bars.
+        .scrollContentBackground(.hidden)
         .searchable(text: $search, placement: .sidebar, prompt: "会話を検索")
         .overlay {
             if !query.isEmpty && !places.isEmpty && !(list + temporary).contains(where: { found($0, query) }) {
@@ -581,8 +583,8 @@ struct WorkspaceHome: View {
     @ViewBuilder private func icon(_ mark: Mark) -> some View {
         switch mark {
         case .running: ProgressView().controlSize(.small)
-        case .waiting: Image(systemName: "hand.raised.fill").foregroundStyle(.orange)
-        case .failed: Image(systemName: "exclamationmark.circle").foregroundStyle(.red)
+        case .waiting: ColoredMark(symbol: "hand.raised.fill", color: .orange)
+        case .failed: ColoredMark(symbol: "exclamationmark.circle", color: .red)
         case .bot: Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(.secondary)
         }
     }
@@ -745,3 +747,14 @@ private struct WorkProjectLabel<Mark: View>: View {
     }
 }
 #endif
+
+/// White on a selected line, where its own color would be lost.
+private struct ColoredMark: View {
+    let symbol: String
+    let color: Color
+    @Environment(\.backgroundProminence) private var prominence
+
+    var body: some View {
+        Image(systemName: symbol).foregroundStyle(prominence == .increased ? .white : color)
+    }
+}

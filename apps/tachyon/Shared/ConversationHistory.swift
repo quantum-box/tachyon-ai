@@ -158,9 +158,7 @@ struct ConversationHistory<ProjectHeader: View>: View {
                 .listRowBackground(Color.clear)
             }
         }
-        #if os(iOS)
         .scrollContentBackground(.hidden)
-        #endif
         #if os(macOS)
         .listStyle(.sidebar)
         .searchable(text: $search, placement: .sidebar, prompt: "チャット名・Bot 名を検索")
