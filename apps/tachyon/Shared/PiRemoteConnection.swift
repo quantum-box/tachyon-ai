@@ -160,7 +160,7 @@ final class PiRemoteConnection {
     var notice: String?
     var drafts: [String: String] = [:]
     /// What a refusal says to the agent, until it arrived.
-    private var refusing: [String: String] = [:]
+    private var refusing: [String: (approval: String, text: String)] = [:]
     /// The key of the draft for a session that has not started. No session has it.
     static let newDraft = "new"
     /// Text that the Mac has not confirmed yet, by session.
@@ -176,7 +176,7 @@ final class PiRemoteConnection {
     /// What to keep when the screens close. Sending one of `working` again is safe.
     var unsent: [String: String] {
         var all = drafts.merging(working) { draft, _ in draft }
-        for (id, text) in refusing { all[id] = Self.join(all[id], text) }
+        for (id, refusal) in refusing { all[id] = Self.join(all[id], refusal.text) }
         return all
     }
     /// The end of the conversation when an accepted text was first tried.
@@ -755,10 +755,12 @@ final class PiRemoteConnection {
     }
 
     func rules(for approval: PiRemoteApproval, seenAll: Bool, at date: Date = Date()) -> PiRemoteApprovalRules {
-        PiRemoteApprovalRules(complete: approval.complete,
-                              canAllowSession: allowsSessionGrant(approval),
-                              seenAll: seenAll, expired: approval.expires <= date,
-                              connected: online, answering: answering != nil)
+        // Its words are still on their way.
+        let refusesAnother = openID.flatMap { refusing[$0] }.map { $0.approval != approval.id } ?? false
+        return PiRemoteApprovalRules(complete: approval.complete,
+                                     canAllowSession: allowsSessionGrant(approval),
+                                     seenAll: seenAll, expired: approval.expires <= date,
+                                     connected: online, answering: answering != nil || refusesAnother)
     }
 
     /// `approval` is what was on screen. If the Mac changed it since, nothing is sent.
@@ -806,7 +808,7 @@ final class PiRemoteConnection {
             return await answer(approval, .deny, seenAll: false, verifier: verifier)
         }
         guard refusing[id] == nil else { return }
-        refusing[id] = text
+        refusing[id] = (approval.id, text)
         defer { refusing[id] = nil }
         await answer(approval, .deny, seenAll: false, verifier: verifier)
         if transcript?.outcomes[approval.id] == .init(decision: .denied, by: .phone) {
