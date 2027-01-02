@@ -572,7 +572,7 @@ struct PiRemoteRoundButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: ChatLayout.target * 0.45, weight: .bold))
+                .font(.system(size: ChatLayout.send, weight: .bold))
                 #if os(macOS)
                 // Glass loses its tint in a window behind others, and the white symbol with it.
                 .foregroundStyle(enabled ? Color.white : .secondary)

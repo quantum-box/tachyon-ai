@@ -14,7 +14,7 @@ struct HomeMicrophone: View {
             }
         } label: {
             if dictation.phase == .transcribing {
-                ProgressView().controlSize(.small).frame(width: ChatLayout.target, height: ChatLayout.target)
+                ProgressView().controlSize(ChatLayout.target < 44 ? .small : .regular).frame(width: ChatLayout.target, height: ChatLayout.target)
             } else {
                 HomeIcon(symbol: dictation.phase == .recording ? "stop.circle.fill" : "mic", size: 21, surrounded: false)
                     .foregroundStyle(dictation.phase == .recording ? .red : HomeStyle.ink)

@@ -12,6 +12,8 @@ enum ChatLayout {
     /// The margins of the screens in Workspace, and the symbols on their buttons.
     static let column: CGFloat = 16
     static let symbol: CGFloat = 14
+    /// The arrow on a button that sends.
+    static let send: CGFloat = 13
     /// Around the name of a choice in the composer.
     static let choice: CGFloat = 6
     #else
@@ -19,6 +21,7 @@ enum ChatLayout {
     static let target: CGFloat = 44
     static let column: CGFloat = 24
     static let symbol: CGFloat = 19
+    static let send: CGFloat = 16
     static let choice: CGFloat = 12
     #endif
     static var placeholder: Text { Text("メッセージを入力").foregroundColor(.primary.opacity(0.56)) }

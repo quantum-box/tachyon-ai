@@ -90,7 +90,7 @@ struct SendButton: View {
             }
         } label: {
             Image(systemName: model.isRunning ? "stop.fill" : "arrow.up")
-                .font(.system(size: ChatLayout.target * 0.45, weight: .bold))
+                .font(.system(size: ChatLayout.send, weight: .bold))
                 .foregroundStyle(enabled ? Color.white : .primary.opacity(0.68))
                 .frame(width: ChatLayout.target, height: ChatLayout.target)
                 .background(enabled ? (model.isRunning ? Color.red : ChatLayout.blue) : Color.primary.opacity(0.1),
