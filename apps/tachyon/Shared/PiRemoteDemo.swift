@@ -154,6 +154,7 @@ final class PiRemoteDemo {
         if scene == "busy" {
             mac.sessions[0]["state"] = "running"
             mac.approvals["s1"] = []
+            mac.items["s1"]! += (1...12).map { ["id": "x\($0)", "kind": "assistant", "done": true, "text": "途中の報告 \($0)\n\n二行目\n\n三行目"] }
             mac.items["s1"]! += [
                 ["id": "7", "kind": "user", "text": "https://github.com/quantum-box/pi-rs/pull/30 も見て"],
                 ["id": "8", "kind": "assistant", "done": true,

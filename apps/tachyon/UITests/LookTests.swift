@@ -22,7 +22,9 @@ final class LookTests: XCTestCase {
         }
         drag(0.4, 0.55); sleep(1); shot("near"); XCTAssertFalse(jump.exists)
         drag(0.25, 0.85); drag(0.25, 0.85); sleep(1); shot("far"); print("FAR", jump.exists)
-        if jump.exists { jump.tap(); sleep(1) } else { drag(0.85, 0.2); drag(0.85, 0.2); sleep(1) }
+        XCTAssertTrue(jump.exists)
+        if jump.exists { jump.tap(); sleep(2) }
+        shot("back"); XCTAssertFalse(jump.exists)
         print("LINKS", app.links.allElementsBoundByIndex.map(\.label), app.debugDescription)
         let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
         for (i, text) in ["tachyon-ai/pull/79", "pi-rs/pull/30"].enumerated() {
